@@ -563,7 +563,7 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .veChip { height: 42px; line-height: 42px; padding: 0 20px; margin-right: 10px; border-radius: 21px; background: #2A2F37; font-size: 19px; font-weight: bold; box-sizing: border-box; }
 .veChip.sel { box-shadow: inset 0 0 0 3px #fff; }
 .veChip.focus { background: #fff; color: #000; }
-.veStrip { position: relative; margin-top: 24px; overflow: hidden; }
+.veStrip { position: relative; margin: 18px -8px 0; padding: 6px 8px; overflow: hidden; } /* 16-12: aire para que el anillo del foco no se corte arriba ni a la izquierda */
 #veList { white-space: nowrap; transition: transform .2s; }
 .veCard { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; white-space: normal; }
 .veImg { position: relative; width: 240px; height: 135px; border-radius: 8px; overflow: hidden; background: #22262C; box-sizing: border-box; }
@@ -571,6 +571,7 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .veCard.cur .veImg { box-shadow: inset 0 0 0 2px #fff; }
 .veCard.cur .veImg img { padding: 2px; box-sizing: border-box; border-radius: 8px; }
 .veCard.focus .veImg { box-shadow: 0 0 0 4px #fff; }
+.veCard.cur.focus .veImg img { padding: 0; } /* 16-12: enfocado, solo el anillo (sin el borde fino ni el hueco oscuro) */
 .veBar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.4); }
 .veBar div { height: 100%; background: #1E88E5; }
 .vePlay { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
