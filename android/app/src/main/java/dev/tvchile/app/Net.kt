@@ -183,6 +183,12 @@ object Net {
     }
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
+    /**
+     * 17-12: un video que se cortó por la red se vuelve a pedir por una conexión NUEVA (las libres del cliente de siempre
+     * se cierran; las que están en uso no se tocan). Con HTTP/2 OkHttp 3.12 seguía usando una conexión muerta (ver
+     * liveClient) y cada reintento esperaba ahí. De fondo (cerrar un socket toca la red).
+     */
+    fun videoFresh() { dev.tvchile.app.Bg.thread("conexiones", android.os.Process.THREAD_PRIORITY_BACKGROUND) { runCatching { client.connectionPool().evictAll() } } }
 
     /**
      * 16-12 (el usuario: «al abrir después de una suspensión anda extremadamente pegada… y demora demasiado en cargar

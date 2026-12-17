@@ -21,11 +21,27 @@ class App : Application() {
         // 16-12: los hilos de imágenes de Glide se crean en el hilo de arranque (de fondo) y no cuando la pantalla pide la
         // primera imagen (ThreadPoolExecutor crea el hilo en quien pide el trabajo: era la pantalla). Un trabajo vacío por
         // hilo; si ya hay un hilo libre, el trabajo vacío solo se pone en la fila (no hace nada)
+        // 17-12 (cierre real en la 1.9.485: «ClassCastException: prestartGlide$noop cannot be cast to DecodeJob»): la fila de
+        // Glide ordena sus trabajos comparándolos entre sí y el de Glide solo sabe compararse con otro de Glide: si el
+        // trabajo vacío quedaba esperando en la fila (hilos ocupados) y llegaba una imagen, la app se cerraba. Ahora no se
+        // pone nada en la fila: se le pide al ThreadPoolExecutor de adentro que cree sus hilos (prestartCoreThread)
         internal fun prestartGlide() {
-            val noop = object : Runnable, Comparable<Any> { override fun run() {}; override fun compareTo(other: Any) = 0 }
-            diskExec?.let { e -> repeat(3) { runCatching { e.execute(noop) } } }
-            sourceExec?.let { e -> repeat(4) { runCatching { e.execute(noop) } } }
+            diskExec?.let { e -> poolOf(e)?.let { t -> repeat(3) { runCatching { t.prestartCoreThread() } } } }
+            sourceExec?.let { e -> poolOf(e)?.let { t -> repeat(4) { runCatching { t.prestartCoreThread() } } } }
         }
+        /** El ThreadPoolExecutor que GlideExecutor lleva adentro (por tipo: los nombres de Glide cambian al achicar la app). */
+        private fun poolOf(e: Any): java.util.concurrent.ThreadPoolExecutor? = runCatching {
+            var c: Class<*>? = e.javaClass
+            while (c != null && c != Any::class.java) {
+                for (f in c.declaredFields) {
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers) || !java.util.concurrent.Executor::class.java.isAssignableFrom(f.type)) continue
+                    f.isAccessible = true
+                    (f.get(e) as? java.util.concurrent.ThreadPoolExecutor)?.let { return@runCatching it }
+                }
+                c = c.superclass
+            }
+            null
+        }.getOrNull()
 
         // 1.9.262: hasta la 1.9.261 el AV1 de 10 bits de Nuve+ no se veía en equipos sin AV1 propio; lo que se recordó por esos
         // fallos (otra fuente «que funcionó», enlaces de Nuve+ marcados como malos) se olvida una vez, para volver a Nuve+

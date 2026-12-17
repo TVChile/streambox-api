@@ -134,7 +134,7 @@ var Vod = (function () {
     my++;
     d = o.d; req = o;
     eps = []; (d.seasons || []).forEach(function (s) { s.episodes.forEach(function (e) { eps.push(e); }); });
-    speed = 1; nextDismissed = false; nextShown = false; seenSent = null; nextPrepped = false;
+    speed = 1; nextDismissed = false; nextShown = false; seenSent = null; nextPrepped = false; autoRetried = false;
     root.classList.remove('hidden');
     fitUi();
     resetSession();
@@ -311,8 +311,8 @@ var Vod = (function () {
   // 11-12 (el usuario: «en la LG no reproduce el capítulo 1 y 2 de La casa de la pradera, la de Mi fuente»): la LG no
   // avisaba por qué fallaba un título. Ahora, cuando nada reproduce, manda 1 reporte (/v1/diag?src=tiempos, k «reproducir»,
   // ok false, ui «lg») con cada opción probada y su error. Se lee en /v1/diag?list=1 → tiempos. 1 petición por falla.
-  function reportFail() {
-    timing(false, 'nada reprodujo', failures.slice(0, 12).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 220); }));
+  function reportFail(motivo) {
+    timing(false, motivo || 'nada reprodujo', failures.slice(0, 12).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 220); }));
   }
   function hostOf(u) { var m = /^https?:\/\/([^\/:?#]+)/i.exec(String(u || '')); return m ? m[1] : null; }
   function kindOf(l) { return !l ? null : l.torrent ? 'torrent' : l.nuve ? 'nuve' : l.telegram ? 'telegram' : isHls(l) ? 'hls' : 'archivo'; }
@@ -356,8 +356,14 @@ var Vod = (function () {
     if (!Net.online()) return showErr('offline');
     // 11-12: la que arrancaba lenta funcionaba: mejor lenta que nada
     if (slowBack) { var sb = slowBack; slowBack = null; sb.l.slowBack = true; return play(sb.l, sb.at); }
-    reportFail();
     var sure = failures.length > 0 && !unsure && failures.every(function (f) { return f.nf; });
+    // 17-12 (Android 1.9.487, el usuario: «One Piece me dio error, puse Reintentar y funcionó: no debe marcar error si
+    // funciona»): si no es definitivo (alguna falla no fue «no lo tengo», o ya se estaba viendo), antes del error se hace
+    // UNA vez, sin preguntar, lo mismo que Reintentar (desde cero: enlace guardado, preparado o la API), en el mismo
+    // minuto si ya se veía. El reporte «reproducir» de este intento va con motivo «reintento solo»
+    var auto = !sure && !autoRetried;
+    reportFail(auto ? 'reintento solo' : null);
+    if (auto) { autoRetried = true; var at = req.start || 0; my++; resetSession(); req.start = at; showArt(); begin(); return; }
     // Ningún enlace reprodujo y TODAS dijeron que no lo tienen: la API lo oculta al instante (REGLA 2)
     if (sure) Api.get(Api.url(playPath() + '/dead' + epPath()), 10000).catch(function () {});
     showErr('generic');
@@ -866,7 +872,7 @@ var Vod = (function () {
     saveProgress();
     hideNext(); hidePanel(); setControls(false);
     req = { d: d, season: e.season, episode: e.episode, start: 0 };
-    nextDismissed = false; seenSent = null; nextPrepped = false;
+    nextDismissed = false; seenSent = null; nextPrepped = false; autoRetried = false;
     resetSession(); showArt(); begin();
   }
 
@@ -1071,6 +1077,7 @@ var Vod = (function () {
 
   // ---------- error (ErrorScreen.kt) ----------
   var errIdx = 0;
+  var autoRetried = false; // 17-12: ya se hizo el «Reintentar» solo en este título/episodio
   function showErr(kind) {
     failed = true; stopVideo(); setControls(false); hidePanel(); hideNext(); hidePause();
     $('vLoad').classList.add('hidden');
@@ -1088,7 +1095,8 @@ var Vod = (function () {
   }
   function paintErr() { $('veRetry').classList.toggle('focus', errIdx === 0); $('veBack').classList.toggle('focus', errIdx === 1); }
   function hideErr() { failed = false; var e = $('vErr'); e.classList.remove('on'); e.classList.add('hidden'); }
-  function retry() { hideErr(); resetSession(); showArt(); loadPlay(0); }
+  // Reintentar de la persona: sin otro reintento solo detrás (si vuelve a fallar, el error sale a la primera)
+  function retry() { autoRetried = true; hideErr(); resetSession(); showArt(); loadPlay(0); }
 
   // ---------- teclas ----------
   var K = { PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, RW: 412, FF: 417, SPACE: 32, SUBS: 460 };

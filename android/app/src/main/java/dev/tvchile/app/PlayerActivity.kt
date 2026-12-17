@@ -93,6 +93,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val ART_ALPHA = 0.4f
         const val LOGO_AREA_DP = 240f * 80f // superficie del logo de la carga (14-12)
         const val EXTRA_REQUEST = "request"
+        const val EXTRA_AUTO_RETRY = "autoRetry" // 17-12: este reproductor es el «Reintentar» solo de otro que falló
+        const val EXTRA_USER_RETRY = "userRetry" // 17-12: abierto con el botón Reintentar de la pantalla de error
         // 12-12: eventos de lucha libre y MMA (nunca están en CineCalidad; lo mismo que `SPORT_EVENT` de cinecalidad.js)
         private val CC_NEVER = Regex("^(WWE|WWF|AEW|NXT|WCW|ECW|TNA|ROH|NJPW|UFC|Bellator|Impact Wrestling|Lucha Underground|AAA)\\b", RegexOption.IGNORE_CASE)
 
@@ -166,6 +168,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private lateinit var bufLogoBack: ImageView
     private var logoReady = false // hay logo: la carga lo muestra (si no, el círculo)
     private var loaded = false // el video ya empezó una vez (el fondo ya no se muestra)
+    // 17-12 (el usuario: «entré a un capítulo de One Piece, me dio error, puse Reintentar y funcionó: no debe marcar error
+    // si funciona»): el enlace que YA mostró video en este título/episodio. Si falla al poco de partir, se vuelve a abrir
+    // ese mismo (como hacía Reintentar) en vez de saltar a otra fuente o al error; y nunca se avisa /dead de un título que
+    // se estaba viendo
+    private var playedUrl: String? = null
+    private var playedItem: String? = null
     private lateinit var loading: View
     private lateinit var spinner: View
     private lateinit var status: TextView
@@ -544,8 +552,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                         if (!isFinishing) load()
                     } else {
                         netFails = 0
+                        // 17-12: definitivo (sin «Reintentar» solo): la API dijo que no queda ningún enlace y lo probado antes
+                        // también dijo que no lo tiene, o las cuentas llegaron a su límite. Si la API no contestó, no
+                        val definitive = e is ApiError && playedItem != itemKey() &&
+                            (e.code == "limited" || (e.code == "unavailable" && !extractFailed && !unsure))
                         // 12-12: con internet en la casa, lo que no contestó fue la API: no es «sin conexión»
-                        fail(if (e is IOException && !homeOnline()) "Sin conexión a internet. Pulsa OK para reintentar." else if (showSources) e.message ?: "No se pudo reproducir" else "No se pudo reproducir este título")
+                        fail(if (e is IOException && !homeOnline()) "Sin conexión a internet. Pulsa OK para reintentar." else if (showSources) e.message ?: "No se pudo reproducir" else "No se pudo reproducir este título", definitive)
                     }
                 }
         }
@@ -1622,6 +1634,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                             // 11-12: partió bien (en menos de 8 s desde que tuvo el enlace): su servidor ya no es «lento»
                             if (startAt > 0 && SystemClock.elapsedRealtime() - startAt < 8_000) SlowHosts.forget(SlowHosts.hostOf(link?.url))
                             timing(true, null)
+                            playedUrl = link?.url; playedItem = itemKey() // 17-12: este enlace sí da video
                             sourceShown = true; source?.takeIf { showSources }?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             // 1.9.262: si Nuve+ falló solo porque ESTE equipo no sabía mostrar su video, la otra fuente no
@@ -2245,9 +2258,21 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             return
         }
         if (isNetwork(error)) {
+            // 17-12: con internet en la casa, un enlace que ya se veía y no conecta 2 veces se pide de nuevo (otro token u
+            // otro servidor) en vez de insistir 45 s con el mismo y terminar en «Sin conexión»
+            if (l != null && netFails >= 2 && !refetched && homeOnline() && !req.optBoolean("live") && l.torrent == null) {
+                refetched = true
+                refetchedAt = SystemClock.elapsedRealtime()
+                netFails = 0
+                reconnects = 0
+                Net.videoFresh()
+                load()
+                return
+            }
             if (netFails < NET_RETRIES) {
                 netFails++
                 showStatus("Reconectando…")
+                Net.videoFresh() // 17-12: las conexiones libres del video se cierran: el reintento abre una nueva
                 lifecycleScope.launch {
                     delay(backoff())
                     if (!isFinishing && player === p) { if (l != null) play(l) else load() }
@@ -2289,13 +2314,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             } else next()
             return
         }
-        if (l != null && (position > 3000 || resumed) && reconnects < RECONNECTS) {
+        // 17-12: también si ESTE enlace ya mostró video en este título aunque vaya en los primeros 3 s (antes saltaba
+        // directo a otra fuente y, sin otra, al error; One Piece de AnimeNeon partió, falló al segundo y con Reintentar,
+        // el mismo enlace, se vio bien). Una pausa corta: el servidor de Filemoon a veces da un 404 que se pasa solo
+        val shown = l != null && l.url == playedUrl && playedItem == itemKey()
+        if (l != null && (position > 3000 || resumed || shown) && reconnects < RECONNECTS) {
             reconnects++
             showStatus("Reconectando…")
-            play(l)
+            playErrors.add("${source ?: "?"}: se cortó ya visto (${error.errorCodeName}); se reabre")
+            lifecycleScope.launch { delay(if (reconnects > 1) 1_500L else 500L); if (!isFinishing && link === l && !failed) play(l) }
             return
         }
-        if (l != null && (position > 3000 || resumed) && (!refetched || SystemClock.elapsedRealtime() - refetchedAt > 10 * 60_000L)) {
+        if (l != null && (position > 3000 || resumed || shown) && (!refetched || SystemClock.elapsedRealtime() - refetchedAt > 10 * 60_000L)) {
             refetched = true
             refetchedAt = SystemClock.elapsedRealtime()
             reconnects = 0
@@ -2438,19 +2468,22 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         player?.release()
         player = null
+        // 17-12: definitivo = todas dijeron que no lo tienen y nada mostró video en este título. Solo ahí se avisa /dead y
+        // se muestra el error de una; si no, primero un «Reintentar» solo (autoRestart)
+        val definitive = !extractFailed && !unsure && playedItem != itemKey()
+        // 1.9.199: al registro de la API, qué fuentes se probaron y por qué fallaron (sin esto no se ve qué pasa en la casa)
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.distinct().joinToString(" | ").take(1400)}")
+        reportBroken()
         // NetMirror ocupado (bloqueo temporal) y no hubo otra fuente: no es que el título esté caído, solo hay que
         // esperar. Se avisa "servidores saturados" y NO se marca /dead.
         if (nmBusy) {
             fail("Servidores saturados, espera un momento…")
             return
         }
-        fail("No se pudo reproducir este título")
-        // 1.9.199: al registro de la API, qué fuentes se probaron y por qué fallaron (sin esto no se ve qué pasa en la casa)
-        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.distinct().joinToString(" | ").take(1400)}")
-        reportBroken()
+        fail("No se pudo reproducir este título", definitive)
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
-        if (!extractFailed && !unsure) {
+        if (definitive) {
             val nvNo = nuveSaidNo
             lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam().let { k -> if (nvNo) (if (k.isEmpty()) "?nv=miss" else "$k&nv=miss") else k }) } }
         }
@@ -2944,6 +2977,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }
+        intent.getStringExtra(EXTRA_AUTO_RETRY)?.let { ev.put("reintentoSolo", it.take(300)) } // 17-12: lo que falló la 1.ª vez
         // 14-12: lo que falló antes de la que se vio (o de todas). Antes solo iba al registro si NADA se veía, y una
         // fuente que fallaba en la casa pero tenía otra detrás no dejaba rastro (Pro Flixs)
         if (playErrors.isNotEmpty()) ev.put("fallas", org.json.JSONArray(playErrors.distinct().take(8).map { it.take(160) }))
@@ -2962,7 +2996,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         tListAt = -1; tListMs = 0; tDecAt = -1; tDecMs = 0; tDiskKb = -1; VideoStart.diskRead.set(0)
     }
 
-    private fun fail(message: String) {
+    private fun fail(message: String, definitive: Boolean = false) {
+        if (!definitive && autoRestart()) return // 17-12: antes del error, un «Reintentar» solo
         hideArt()
         failed = true
         timing(false, "error")
@@ -2993,9 +3028,45 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (isFinishing || isDestroyed || !failed) return@launch
             ErrorScreen.show(this@PlayerActivity, root, kind, b, l,
                 // Reintentar: desde cero, como al tocar Reproducir (misma pantalla, sin animación)
-                retry = { startActivity(intent); finish(); overridePendingTransition(0, 0) },
+                // 17-12: con el episodio que se estaba viendo (antes volvía al primero que se abrió) y, si lo pide la
+                // persona, sin otro «Reintentar» solo detrás (ya eligió reintentar: el error sale a la primera)
+                retry = { startActivity(restartIntent(retryStartMs()).apply { removeExtra(EXTRA_AUTO_RETRY); putExtra(EXTRA_USER_RETRY, true) }); finish(); overridePendingTransition(0, 0) },
                 back = { finish() })
         }
+    }
+
+    // ---------- Reintentar solo (17-12) ----------
+    // El usuario: «entré a ver un capítulo de One Piece y me dio error, puse Reintentar y funcionó, pésimo eso, no debe
+    // marcar error si funciona». Antes de mostrar la pantalla de error se hace UNA vez, sin preguntar, lo mismo que el
+    // botón: abrir el reproductor de nuevo desde cero (pedido a la API, enlaces nuevos, reproductor nuevo), en el mismo
+    // minuto si ya se estaba viendo. El usuario solo ve la pantalla de carga un rato más. No se hace si todas las fuentes
+    // dijeron que no lo tienen (definitivo), sin internet de verdad, con la fuente elegida a mano, En vivo, en la ventanita
+    // ni con la app atrás. El segundo intento lleva la marca (EXTRA_AUTO_RETRY): si también falla, sale el error de siempre.
+    // Cada vez va 1 aviso al registro («reintento-solo» en /v1/diag) con lo que falló, para arreglar la causa
+    private fun autoRestart(): Boolean {
+        if (req.optBoolean("live") || intent.hasExtra(EXTRA_AUTO_RETRY) || intent.getBooleanExtra(EXTRA_USER_RETRY, false) || forcedSource != null || isFinishing || inPip) return false
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) || !homeOnline()) return false
+        val seen = playedItem == itemKey()
+        val pos = if (seen) (runCatching { player?.currentPosition }.getOrNull()?.takeIf { it > 0 } ?: position) else retryStartMs()
+        val why = playErrors.distinct().takeLast(4).joinToString(" | ").ifEmpty { "sin detalle" }.take(400)
+        timing(false, "reintento solo")
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reintento-solo",
+            "${itemKey()} ${if (seen) "ya se veía (seg ${pos / 1000})" else "no partió"} · $why · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        failed = true
+        runCatching { player?.release() }; player = null
+        startActivity(restartIntent(pos).putExtra(EXTRA_AUTO_RETRY, why))
+        finish(); overridePendingTransition(0, 0)
+        return true
+    }
+    /** El mismo pedido de ahora (el episodio que se está viendo, no el primero que se abrió) desde [posMs]. */
+    private fun restartIntent(posMs: Long): Intent =
+        Intent(intent).putExtra(EXTRA_REQUEST, JSONObject(req.toString()).put("start", posMs.coerceAtLeast(0) / 1000.0).toString())
+    /** Desde dónde reintentar: donde iba si este título ya se veía; si no, donde se pidió (o el comienzo, en otro episodio). */
+    private fun retryStartMs(): Long {
+        if (playedItem == itemKey()) return (runCatching { player?.currentPosition }.getOrNull()?.takeIf { it > 0 } ?: position)
+        val first = runCatching { JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}") }.getOrNull()
+        val same = first == null || (first.optInt("season", -1) == req.optInt("season", -1) && first.optInt("episode", -1) == req.optInt("episode", -1))
+        return if (same) (req.optDouble("start", 0.0) * 1000).toLong() else 0L
     }
 
     // ---------- Controles ----------

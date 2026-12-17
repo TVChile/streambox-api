@@ -77,6 +77,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   trabadas: `abandonos` y `parteCon`.
 - **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min); con 2 seguidas, calidad más
   baja; cambiar de fuente solo si la fuente está MUERTA (30 s sin llegar nada).
+- **Nunca un error si reintentar funciona** (17-12, 1.9.487 / LG 1.11.52; el usuario: «no debe marcar error si
+  funciona»): un enlace que ya mostró video y falla se reabre (aunque vaya en los primeros segundos) antes de pasar a
+  otra fuente; y antes de mostrar la pantalla de error, si la falla no es definitiva (no todas dijeron «no lo tengo»), se
+  hace UNA vez lo mismo que el botón Reintentar, en el mismo minuto. Registro: «reintento-solo» en `/v1/diag`.
 
 ### 4. Saltar (adelantar y atrasar) — lo nuevo del 15-12
 Leído en el código de Media3 1.8:
