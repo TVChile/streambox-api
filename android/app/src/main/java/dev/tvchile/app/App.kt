@@ -160,6 +160,8 @@ class App : Application() {
             override fun onActivityStarted(a: android.app.Activity) {
                 // 16-12: la app vuelve a la vista después de un rato fuera (suspensión de la TV box): fuera las conexiones
                 // guardadas (murieron con el wifi dormido) y se mide qué traba esos primeros segundos y cómo se dibuja
+                // 17-12: quién usa el procesador los primeros 30 s (al abrir la app y al volver a ella tras un rato fuera)
+                if (started == 0) CpuWatch.visible(this@App, if (backAt > 0) android.os.SystemClock.elapsedRealtime() - backAt else 0L)
                 if (started == 0 && backAt > 0 && android.os.SystemClock.elapsedRealtime() - backAt > 30_000L) {
                     Net.wakeFresh(); FrameWatch.wake()
                     MainWatch.watch(a, "despertar", 12_000)

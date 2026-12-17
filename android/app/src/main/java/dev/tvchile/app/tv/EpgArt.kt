@@ -57,6 +57,11 @@ object EpgArt {
         // Tamaño del recuadro (300x169 dp en la TV)
         w = c.resources.displayMetrics.density.let { (300 * it).toInt() }; h = c.resources.displayMetrics.density.let { (169 * it).toInt() }
         dir = d
+        // 17-12 (el usuario: «la app se pega harto al inicio… luego anda mejor»): en equipos lentos, de a UNA imagen (bajar,
+        // leer, achicar y guardar en JPEG es trabajo de procesador: al abrir tras unas horas faltan las de los programas
+        // nuevos de todos los canales y dos a la vez le quitaban procesador al canal). La que se necesita en pantalla sigue
+        // pasando primera (fetchNow); las de adelanto tardan un poco más en quedar listas. 0 peticiones nuevas
+        if (LiveLight.weakDevice(c)) runCatching { io.corePoolSize = 1; io.maximumPoolSize = 1 }
         // 1.9.152: ya no pasan TODAS las guardadas a memoria al abrir (hasta 32 MB, con las de programas siguientes y de
         // días anteriores): solo las que están al aire y los fondos de cada canal (prefetch, `warm`). Las demás se leen
         // del equipo al pedirlas (get, ~30 KB: milisegundos, en el mismo cuadro)

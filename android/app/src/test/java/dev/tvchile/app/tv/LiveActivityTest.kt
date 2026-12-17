@@ -1507,4 +1507,41 @@ class LiveActivityTest {
         java.io.File(ctx.filesDir, "live_cache.bin").delete()
         for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
+
+    // 17-12 (el usuario: «la app se pega harto al inicio… luego anda mejor»): ARRANQUE TRANQUILO. Lo pesado de fondo (imágenes
+    // y logos de todos los canales, DNS, guía por internet, banner del Catálogo) no sale hasta que el canal anda un rato, y
+    // después sale de a una, en orden de importancia y con espacio entre cada una. Antes salía todo junto a los 1,5 s
+    @Test fun arranqueTranquiloDeAUna() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        val cls = LiveActivity::class.java
+        @Suppress("UNCHECKED_CAST")
+        val queue = cls.getDeclaredField("heavyQueue").apply { isAccessible = true }.get(act) as Map<String, Any>
+        // Que la lista (sin red) termine de pedir lo suyo
+        val until = System.currentTimeMillis() + 8_000
+        while ("banner" !in queue && System.currentTimeMillis() < until) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(30) }
+        org.junit.Assert.assertTrue("la lista pidió sus tareas de fondo", "banner" in queue)
+        val after = cls.getDeclaredMethod("afterStart", String::class.java, Function0::class.java).apply { isAccessible = true }
+        val ran = ArrayList<Pair<String, Long>>()
+        fun job(k: String): () -> Unit = { ran.add(k to android.os.SystemClock.uptimeMillis()) }
+        for (k in listOf("banner", "dns", "epg", "logos")) after.invoke(act, k, job(k))
+        val slow = cls.getDeclaredMethod("getCalmSlow").apply { isAccessible = true }.invoke(act) as Boolean
+        val calm = if (slow) 15_000L else 3_000L; val gap = if (slow) 3_000L else 800L
+        // Se ve la primera imagen del canal
+        cls.getDeclaredMethod("startedSoon").apply { isAccessible = true }.invoke(act)
+        val t0 = android.os.SystemClock.uptimeMillis()
+        loop.idleFor(java.time.Duration.ofMillis(calm - 300))
+        org.junit.Assert.assertTrue("nada de fondo antes de que el canal ande un rato: $ran", ran.isEmpty())
+        loop.idleFor(java.time.Duration.ofSeconds(60))
+        org.junit.Assert.assertEquals("en orden de importancia", listOf("epg", "logos", "dns", "banner"), ran.map { it.first })
+        org.junit.Assert.assertTrue("la primera, recién cuando el canal anduvo un rato", ran[0].second - t0 >= calm)
+        ran.zipWithNext().forEach { (a, b) -> org.junit.Assert.assertTrue("de a una (${a.first} → ${b.first})", b.second - a.second >= gap) }
+        // Ya salió todo: lo nuevo corre al instante
+        after.invoke(act, "otra", job("otra"))
+        org.junit.Assert.assertEquals("otra", ran.last().first)
+        c.pause().stop().destroy(); loop.idle()
+    }
 }

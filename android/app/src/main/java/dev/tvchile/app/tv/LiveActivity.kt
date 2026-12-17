@@ -145,6 +145,9 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val ev = org.json.JSONObject().put("ms", ms).put("canal", LiveMonitor.startName.take(60)).put("como", LiveMonitor.lastStartKind)
         if (tFirstZap) ev.put("desdeAbrir", SystemClock.elapsedRealtime() - tOpen)
         LiveMonitor.lastPhases.forEach { (k, v) -> ev.put(k, v) } // 1.9.278: cada paso del arranque
+        // 17-12: con qué decodificador partió (¿por software al abrir la app? se come el procesador y traba el sonido)
+        main?.let { b -> b.dec?.let { d -> ev.put("decoNombre", d.take(60))
+            if (LiveDecoder.isSoftware(d, b.p.videoFormat?.sampleMimeType)) ev.put("software", true) } }
         tFirstZap = false
         dev.tvchile.app.TimingReport.add(this, "canal", ev)
     }
@@ -283,7 +286,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
             // 1.9.235 (TV box lentos): los logos de la guía, 4 s más tarde (no en el mismo momento que las imágenes y las
             // pantallas de carga, cuando el canal recién arranca); si se abre la guía antes, cada fila pide el suyo primero
-            afterStart("logos") { ui.postDelayed({ if (!isDestroyed) LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO) }, 4000); prefetchHeroArt() }
+            afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() } // 17-12: de a una tarea (antes +4 s)
             // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
             // servidor no espera la consulta de DNS. Solo DNS: 0 peticiones a los servidores de video
             // Pase de NetMirror (1.9.172): desde la 1.9.180 se saca al entrar al catálogo (TvActivity), no al abrir En vivo
@@ -295,7 +298,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             // 1.9.177: cuando el canal que suena ya se ve (afterStart), no mientras arranca: si el camino rápido de Mega falla
             // se abre una ventana web escondida, que en una TV lenta pesa varios segundos
-            afterStart("banner") { ui.postDelayed({ if (!isDestroyed) TvBanner.prewarm(this@LiveActivity) }, 5000) } // 15-12: el banner del Catálogo, listo antes de entrar
+            afterStart("banner") { TvBanner.prewarm(this@LiveActivity) } // 15-12: el banner del Catálogo, listo antes de entrar (17-12: la última tarea; antes +5 s)
             afterStart("mega") { all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) } }
             // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
             all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
@@ -338,7 +341,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 }
                 Unit
             }
-            if (Epg.ready) { onEpgReady(); afterStart("epgnet") { ui.postDelayed({ if (!isDestroyed) epgNet() }, 3000) } } else epgNet()
+            if (Epg.ready) { onEpgReady(); afterStart("epgnet") { epgNet() } } else epgNet() // 17-12: de a una tarea (antes +3 s)
         }
     }
 
@@ -880,7 +883,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
-            override fun onRenderedFirstFrame() { (main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p })?.framed = true; if (main?.p === p) { reportZap(LiveMonitor.firstFrame()); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
+            override fun onRenderedFirstFrame() { (main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p })?.framed = true; if (main?.p === p) { reportZap(LiveMonitor.firstFrame()); dev.tvchile.app.CpuWatch.mark("canal visto"); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) policy.startup = false // ya se ve: el reproductor aguanta solo los cortes (LiveErrorPolicy)
                 if (main?.p !== p) return
@@ -1977,7 +1980,10 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         // Logo blanco de la pantalla de carga de los vecinos (±2), listo de fondo (1.9.234: ya no están todos en memoria)
         if (all.isNotEmpty()) {
             val ids = nearIds(all, ch)
-            WhiteLogos.prepareAsync(this, all.filter { it.id in ids && it.whiteLogo != null }.map { c -> loadLogoSize(c).let { (w, h) -> Triple(c, w, h) } })
+            val jobs = all.filter { it.id in ids && it.whiteLogo != null }.map { c -> loadLogoSize(c).let { (w, h) -> Triple(c, w, h) } }
+            // 17-12 (arranque tranquilo): al abrir, dibujar los vectores de los vecinos espera su turno con lo demás de fondo
+            // (si se cambia de canal antes, la pantalla de carga pone el suyo al momento, como siempre)
+            afterStart("vecinos") { WhiteLogos.prepareAsync(this, jobs) }
             if (heavyOk) prepareLoadCards() // fondos de carga de los nuevos vecinos (1.9.235)
         }
     }
@@ -1994,22 +2000,53 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     }
 
     // Al abrir, lo que es para más tarde (logos en todos los tamaños, imágenes de todos los canales, pantallas de carga)
-    // espera a que el canal ya se vea + 1,5 s (o 5 s como máximo), para no competir con él por la red y el procesador
-    // (1.9.152). Lo pedido antes se junta y corre una sola vez (la última versión de cada tarea)
-    private var heavyOk = false
+    // espera a que el canal ya se vea (1.9.152). Lo pedido antes se junta y corre una sola vez (la última versión de cada
+    // tarea).
+    // 17-12, ARRANQUE TRANQUILO (el usuario: «la app se pega harto, anda lenta, a tirones, las animaciones trabadas, el canal
+    // pegado con sonido entrecortado… al abrir la app; luego con el paso del tiempo anda mejor»). Los reportes de la TV box de
+    // Entel: en los primeros 20 s, 8 de cada 10 cuadros lentos; la lista del canal tardaba 5–13 s (después 0,1–0,5 s), el
+    // decodificador 2 s (después 0,3 s) y hasta un hilo nuevo tardaba 1,4 s en partir. Y todo lo pesado de fondo (imágenes y
+    // logos de todos los canales, la guía por internet, el banner del Catálogo, DNS, Mega) partía JUNTO: a los 5 s aunque el
+    // canal siguiera cargando, o 1,5 s después de verse. Ahora:
+    // - espera a que el canal ANDE un rato: 15 s después de su primera imagen en equipos lentos (3 s en los demás); si el canal
+    //   no parte, como mucho 40 s (12 s) desde que se pidió la primera tarea;
+    // - y sale DE A UNA, en orden de importancia ([HEAVY_ORDER]), con 3 s (0,8 s) entre una y otra.
+    // Lo que se ve no cambia: si se abre la guía o se cambia de canal antes, cada fila, la franja y la pantalla de carga piden
+    // lo suyo al momento (como siempre). Solo cambia CUÁNDO se prepara lo de fondo. 0 peticiones nuevas.
+    private var heavyOk = false // ya salió todo lo pendiente: lo que llegue corre al instante
+    private var heavyStaging = false // saliendo de a una
+    private var heavySince = 0L // cuándo se pidió la primera tarea pendiente (para el tope)
     private val heavyQueue = LinkedHashMap<String, () -> Unit>()
-    private val heavyRun = Runnable {
-        heavyOk = true
-        val jobs = heavyQueue.values.toList(); heavyQueue.clear()
-        if (!isDestroyed) jobs.forEach { it() }
+    private val calmSlow by lazy { LiveLight.weakDevice(this) || dev.tvchile.app.FrameWatch.slowUi(this) }
+    private val heavyRun = Runnable { if (!heavyOk && !heavyStaging) { heavyStaging = true; heavyNext() } }
+    private val heavyStep = Runnable { heavyNext() }
+    private fun heavyNext() {
+        if (isDestroyed || !heavyStaging) return
+        val key = HEAVY_ORDER.firstNotNullOfOrNull { k -> heavyQueue.keys.firstOrNull { it == k || it.startsWith("$k:") } }
+            ?: heavyQueue.keys.firstOrNull()
+        if (key == null) { heavyStaging = false; heavyOk = true; return }
+        val job = heavyQueue.remove(key) ?: return
+        dev.tvchile.app.CpuWatch.mark("tarea $key")
+        job()
+        ui.postDelayed(heavyStep, if (calmSlow) HEAVY_GAP_SLOW_MS else HEAVY_GAP_MS)
     }
     private var heavyTimer = false
     private fun afterStart(key: String, job: () -> Unit) {
         if (heavyOk) { job(); return }
         heavyQueue[key] = job
-        if (!heavyTimer) { heavyTimer = true; ui.postDelayed(heavyRun, 5000) }
+        if (!heavyTimer) {
+            heavyTimer = true; heavySince = SystemClock.elapsedRealtime()
+            ui.postDelayed(heavyRun, if (calmSlow) CALM_MAX_SLOW_MS else CALM_MAX_MS)
+        }
     }
-    private fun startedSoon() { if (!heavyOk) { heavyTimer = true; ui.removeCallbacks(heavyRun); ui.postDelayed(heavyRun, 1500) } }
+    // El canal ya se ve: lo de fondo sale después de que ande un rato (sin pasar el tope desde la primera tarea pedida)
+    private fun startedSoon() {
+        if (heavyOk || heavyStaging) return
+        val calm = if (calmSlow) CALM_SLOW_MS else CALM_MS
+        val left = if (heavySince > 0) (if (calmSlow) CALM_MAX_SLOW_MS else CALM_MAX_MS) - (SystemClock.elapsedRealtime() - heavySince) else calm
+        heavyTimer = true; if (heavySince == 0L) heavySince = SystemClock.elapsedRealtime()
+        ui.removeCallbacks(heavyRun); ui.postDelayed(heavyRun, minOf(calm, left).coerceAtLeast(0))
+    }
 
     // La franja de abajo sale cuando el canal YA se ve (1.9.154, pedido del usuario con foto: salía sobre la pantalla de
     // carga): si está cargando, espera a la primera imagen (hideLoadCard); si ya suena, sale al momento. Vale para
@@ -2596,7 +2633,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         // de fondo (imágenes de la franja y del recuadro de todos los canales, pantallas de carga, logos, la guía por
         // internet) espera a que el canal se vea, como al abrir la app (afterStart). Antes, al volver, todo partía junto con
         // la recarga del canal y las imágenes a la vista
-        if (away > 60_000L) { heavyOk = false; heavyTimer = false; ui.removeCallbacks(heavyRun) }
+        if (away > 60_000L) { heavyOk = false; heavyStaging = false; heavyTimer = false; heavySince = 0L; ui.removeCallbacks(heavyRun); ui.removeCallbacks(heavyStep) }
         startedAt = SystemClock.elapsedRealtime()
         if (surfaceHidden) showSurfaceAfterDraw()
         // 04-12 (el usuario: «sigue glitcheando al ir de Catálogo a En vivo»): la pantalla de carga sale ya, pero el canal se
@@ -3189,4 +3226,14 @@ class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ct
 }
 
 private const val WARM_ROWS = 16
+// Arranque tranquilo (17-12): cuánto anda el canal antes de lo de fondo, el tope si no parte y el espacio entre tareas
+private const val CALM_SLOW_MS = 15_000L
+private const val CALM_MS = 3_000L
+private const val CALM_MAX_SLOW_MS = 40_000L
+private const val CALM_MAX_MS = 12_000L
+private const val HEAVY_GAP_SLOW_MS = 3_000L
+private const val HEAVY_GAP_MS = 800L
+// En orden: lo que se ve primero al usar la guía o el zapping (imágenes y logos), después lo de la red y al final lo que es
+// para otra sección (el banner del Catálogo)
+private val HEAVY_ORDER = listOf("epg", "vecinos", "logos", "dns", "epgnet", "mega", "page", "banner")
 private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
