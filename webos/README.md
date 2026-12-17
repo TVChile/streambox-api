@@ -500,3 +500,12 @@ decisiones en `PERFILES.md`.
 **1.11.27:** el perfil va primero en el grupo centrado del menú (no pegado arriba) y al abrirse dice «Mi perfil».
 **1.11.28:** títulos ocultos por la API (`/v1/edits` → `hidden`): no se muestran en «Continuar viendo» pero se recuerdan (`Cat.cwVisible`, `cwTrim`), como Android 1.9.446.
 **1.11.29:** sin familia (o sin perfil) la TV es su propio perfil `dev` (`Fam.sendId`, `Fam.DEV`): lo que se ve, Mi lista y lo buscado se manda igual (`fam_q:dev`, con `p: "dev"`; no se trae nada de vuelta) y el inicio se pide con `p=dev` + `X-Dev`; la 1.ª vez se manda lo que ya tenía (`seedDevice`, `fam_devSeeded`). Así el inicio se adapta y cambia cada día también sin familia (algoritmo en la API, `recomienda.js`), como Android 1.9.447.
+
+## Sin datos a mitad del video (1.11.54, 17-12, como Android 1.9.489)
+
+El usuario con «Your Honor»: el video partió y a los 14 s el servidor dejó de mandar datos sin dar error; quedó cargando
+para siempre. En `js/vod.js` (`watch`, cada 1 s a mitad del video): sin avanzar ni llegar datos (`lastMove`, `lastNet`) en
+8 s se reabre el MISMO enlace en el mismo punto (`reopenStalled`); tras reabrir o tras un salto, 12 s. Hasta 2 veces y,
+si sigue sin llegar nada, otra fuente en el mismo punto (`linkDead`). Las reaperturas se olvidan tras 30 s de video bien.
+Antes: 30 s sin nada y directo a otra fuente (sin otra, el error). Probado en Chromium con un servidor que se queda callado
+a mitad del archivo: reabre a los ~8,5 s y el video sigue. **Sin probar en una LG.**

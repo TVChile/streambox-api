@@ -132,8 +132,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
-        const val LONG_STALL_MS = 15_000L // 1.9.248: trabada que no vuelve en 15 s → se revisa si la fuente está muerta
-        const val DEAD_SOURCE_MS = 30_000L // 1.9.250: muerta = 30 s sin llegar ni un trozo (solo ahí se cambia de fuente)
+        // 17-12: video ya empezado que se queda sin datos (stallWatch): sin llegar NADA en 6 s se reabre el mismo enlace
+        // en el mismo punto (tras reabrir o cambiar, 10 s: conectar a un servidor lejano y su primera respuesta tardan);
+        // llegando a gotas (menos de 1/4 de lo que pide el video), a los 12 s. 2 reaperturas por enlace y, si no, otra fuente
+        const val STALL_SILENT_MS = 6_000L
+        const val STALL_SILENT_AFTER_MS = 10_000L
+        const val STALL_SLOW_MS = 12_000L
+        const val STALL_REOPENS = 2
         // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
         const val START_QUIET_MS = 20_000L // sin imagen a los 20 s y sin llegar NADA de la red en los últimos 10 s → muda
         const val START_QUIET_GAP_MS = 10_000L
@@ -1598,7 +1603,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 if (data.dataType == C.DATA_TYPE_MANIFEST && tListAt < 0 && !tDone) { tListAt = TimingReport.since(tOpen); tListMs = info.loadDurationMs }
                 if (data.dataType == C.DATA_TYPE_MANIFEST && player === p && !loaded) { fillBase = maxOf(fillBase, 0.45f); setFill(fillBase) }
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
-                lastLoadAt = SystemClock.elapsedRealtime()
                 nuveDeniedN = 0 // solo cuentan los 403 seguidos (13-12)
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
@@ -1621,6 +1625,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_READY -> {
+                        stallWatchDone(p)
                         stallEnd(false)
                         seekReady() // 15-12: cuánto tardó el salto (reporte «saltos»)
                         hideArt()
@@ -1657,6 +1662,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     }
                     Player.STATE_BUFFERING -> {
                         showStatus("")
+                        armStallWatch()
                         stallBegin(p)
                         onStall()
                     }
@@ -1742,7 +1748,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // El usuario: «En mi celular intenté reproducir VisionQuest, esperé y esperé y no pasó nada, tuve que salir y volver».
     // El reporte: el enlace preparado de GnulaHD (Vidara) entregó la lista a los 9,7 s y después NINGÚN trozo; el
     // reproductor siguió esperando 105 s sin pasar a otra fuente. Las revisiones que cambian de fuente solo miraban un
-    // video YA empezado (longStallCheck) o uno que suena sin imagen; antes de la primera imagen nada se daba cuenta, y
+    // video YA empezado (stallWatch) o uno que suena sin imagen; antes de la primera imagen nada se daba cuenta, y
     // el reproductor reintenta el mismo trozo varias veces con esperas de hasta ~50 s cada una (se ve como «para siempre»).
     // Ahora, mientras no hay imagen: lenta ≠ muda. Si a los 20 s no llegó nada de la red en los últimos 10 s (muda), o a
     // los 45 s todavía no parte (lo normal es < 20 s; medido en los reportes: máx. 18 s), ese enlace se deja y se pasa a
@@ -1762,8 +1768,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     /** El enlace es de un servidor que ya no partió en este título (y el video aún no empezó): se salta. */
     private fun deadHost(l: Link): Boolean {
-        if (loaded || l.torrent != null || l.telegram != null) return false
+        if (l.torrent != null || l.telegram != null) return false
         val h = runCatching { URL(l.url).authority }.getOrNull() ?: return false
+        if (goneHosts?.takeIf { it.first == itemKey() }?.second?.contains(h) == true) return true // 17-12: sin datos a mitad
+        if (loaded) return false
         return deadHosts?.takeIf { it.first == itemKey() }?.second?.contains(h) == true
     }
 
@@ -1897,7 +1905,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     // ---------- Reporte de trabadas (1.9.241, StallReport) ----------
     private var bwMeter: DefaultBandwidthMeter? = null
-    @Volatile private var lastLoadAt = 0L // 1.9.250: cuándo llegó el último trozo (fuente lenta ≠ muerta)
     private val recentLoads = ArrayDeque<LongArray>() // [bytes, ms que tardó, ms de video] de los últimos trozos
     private var loadErrors = 0
     private var lastLoadError: String? = null
@@ -1911,8 +1918,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (now - lastSeekAt < 3000) return
         stallAt = now
         stallSnap = runCatching { stallSnapshot(p) }.getOrNull()
-        ui.removeCallbacks(longStallCheck)
-        ui.postDelayed(longStallCheck, LONG_STALL_MS)
+        stallFixes.clear()
         recentStalls.addLast(now)
         applyRebufferGoal()
         probeHome()
@@ -2009,29 +2015,148 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         return (left * (1.25 - r)).toLong().coerceIn(6_000L, 120_000L)
     }
 
-    // 1.9.248 (reportes de trabadas: Nuve+ quedó 76 s sin video hasta que se salió): si una trabada dura más de 15 s, no
-    // se espera la 2.ª trabada para hacer algo. videoapi.la: otro de sus servidores (onStall); las demás: otra fuente que
-    // la carrera ya dejó lista (nunca Nuve+: REGLA 4), en el mismo punto. 0 peticiones a la API
-    private val longStallCheck: Runnable = object : Runnable {
+    // ---------- Sin datos a mitad del video (17-12) ----------
+    // El usuario con «Your Honor» (AllCalidad, servidor de Vimeos): partió bien y a los 14 s el servidor dejó de mandar
+    // video SIN dar ningún error; 2 minutos cargando «para siempre». Antes solo se hacía algo a los 30 s sin trozos y
+    // únicamente si la carrera había dejado otra fuente lista; partiendo con el enlace preparado al abrir la ficha no hay
+    // carrera, así que nada. Ahora se mira al segundo si llega algo (cualquier byte de video, de internet o del disco):
+    // 1) sin llegar NADA en 6 s (o a gotas: menos de 1/4 de lo que pide el video), se REABRE EL MISMO enlace en el mismo
+    //    punto con una conexión nueva (lo mismo que salir y volver a entrar, pero solo: casi siempre la conexión quedó
+    //    colgada, la fuente sirve); hasta 2 veces, con 10 s de espera tras reabrir;
+    // 2) si su servidor sigue sin mandar nada, como último recurso otra fuente en el mismo punto: la que dejó lista la
+    //    carrera o, si no hay, la siguiente opción de la API, nunca en el mismo servidor (videoapi.la, AllCalidad y
+    //    LaMovie entregan el MISMO video de Vimeos). Si nada más sirve, se vuelve a este (mejor lento que nada).
+    // Vale para cualquier espera a mitad del video, también tras adelantar o atrasar (un salto a un punto donde el
+    // servidor se colgó quedaba igual: con 10 s, lo que tarda en contestar un pedido nuevo a un servidor lejano). Las
+    // reaperturas se olvidan tras 30 s de video bien. Lento pero llegando no se toca (lo junta el colchón según el ritmo).
+    // Sin internet, en pausa o con la app atrás no cuenta. Nunca torrents (esperan gente), Telegram (tiene su revisión) ni En vivo; con Mi fuente o la fuente elegida a
+    // mano solo se reabre (no se cambia). 0 peticiones a la API salvo, en el último recurso, el play de la otra opción
+    private var watchOn = false // vigilando una espera a mitad del video (cualquiera: trabada o salto)
+    private var watchFrom = 0L
+    private var watchTick = 0L // última vuelta de la vigilancia (si se cortó sola, se vuelve a armar)
+    private var reopenPos = 0L // dónde se reabrió por última vez (las reaperturas se olvidan tras 30 s de video bien)
+    private var stallNetSeen = 0L
+    private var stallNetAt = 0L // última vez que llegó algo (o que se reabrió el enlace)
+    private var stallReopens = 0 // reaperturas del enlace actual en esta trabada
+    private var stallUrl: String? = null
+    private var stallOpenedAt = 0L // cuándo se (re)abrió el enlace que suena, dentro de esta trabada (0 = el de antes)
+    private val stallFixes = ArrayList<String>() // qué se hizo (va en el reporte de trabadas)
+    private val stallRate = ArrayDeque<LongArray>() // [cuándo, bytes]: lo que llegó en los últimos ~8 s
+    // Servidores que se quedaron sin mandar nada a mitad en este título: no se vuelven a probar (salvo como último recurso)
+    private var goneHosts: Pair<String, MutableSet<String>>? = null
+
+    private fun stallBytes() = ParallelHttpDataSource.received.get() + VideoStart.diskRead.get()
+
+    /** Empieza a vigilar una espera a mitad del video (también tras un salto: adelantar a un punto donde el servidor se colgó). */
+    private fun armStallWatch() {
+        if (!loaded || req.optBoolean("live")) return
+        val now = SystemClock.elapsedRealtime()
+        if (watchOn && now - watchTick < 3_000) return // ya vigila (sigue tras reabrir o cambiar de fuente)
+        watchOn = true; watchFrom = now; watchTick = now
+        stallNetSeen = stallBytes(); stallNetAt = now
+        stallRate.clear(); stallRate.addLast(longArrayOf(now, stallNetSeen))
+        // Tras un salto el pedido es nuevo (conectar y la 1.ª respuesta de un servidor lejano): la espera larga
+        stallOpenedAt = if (now - lastSeekAt < 3_000) now else 0L
+        if (link?.url != stallUrl) { stallUrl = link?.url; stallReopens = 0 }
+        ui.removeCallbacks(stallWatch)
+        ui.postDelayed(stallWatch, 1000)
+    }
+
+    /** Volvió el video: termina la vigilancia. Las reaperturas se olvidan recién con 30 s de video bien (si vuelve a
+     *  trabarse enseguida en el mismo punto, sigue la cuenta y se pasa a otra fuente en vez de reabrir para siempre). */
+    private fun stallWatchDone(p: ExoPlayer) {
+        watchOn = false
+        ui.removeCallbacks(stallWatch)
+        if (stallReopens > 0 && p.currentPosition - reopenPos > 30_000) stallReopens = 0
+    }
+
+    private val stallWatch: Runnable = object : Runnable {
         override fun run() {
-            val p = player ?: return
-            if (stallAt <= 0 || p.playbackState != Player.STATE_BUFFERING || isFinishing) return
-            val l = link ?: return
-            if (l.torrent != null) return
-            // 1.9.250: lenta no es muerta. Si siguen llegando trozos, se espera (el búfer se va juntando); solo si en 30 s
-            // no llegó NADA la fuente está muerta y, como última opción, se cambia
-            if (SystemClock.elapsedRealtime() - lastLoadAt < DEAD_SOURCE_MS) { ui.postDelayed(this, 10_000); return }
-            switchToReadyAlt(p) // videoapi.la incluida: su servidor es fijo por video (06-12)
+            if (!watchOn || isFinishing || isDestroyed || failed) { watchOn = false; return }
+            val p = player
+            val l = link
+            val now = SystemClock.elapsedRealtime()
+            watchTick = now
+            val got = stallBytes()
+            if (got != stallNetSeen) { stallNetSeen = got; stallNetAt = now }
+            stallRate.addLast(longArrayOf(now, got))
+            while (stallRate.size > 2 && now - stallRate.first()[0] > 8_000) stallRate.removeFirst()
+            // Otra fuente (cambió el enlace): cuenta propia desde que se abrió
+            if (l != null && l.url != stallUrl) { stallUrl = l.url; stallReopens = 0; stallOpenedAt = now; stallNetAt = now }
+            if (p != null && p.playbackState == Player.STATE_ENDED) { watchOn = false; return }
+            // No es culpa de este servidor: en pausa, la app atrás, sin internet (o un tipo que tiene su propia revisión)
+            val waiting = p == null || l == null || !p.playWhenReady || !started ||
+                l.torrent != null || l.telegram != null || req.optBoolean("live") || !dev.tvchile.app.tv.NetWatch.online(this@PlayerActivity)
+            if (waiting) {
+                stallNetAt = now
+                stallRate.clear(); stallRate.addLast(longArrayOf(now, got))
+                ui.postDelayed(this, 1000); return
+            }
+            p!!; l!!
+            // Reabriendo (tras un error del reproductor, lo de siempre): se sigue contando, pero no se hace nada todavía
+            if (p.playbackState != Player.STATE_BUFFERING) { ui.postDelayed(this, 1000); return }
+            val silent = now - stallNetAt
+            val limit = if (stallOpenedAt > 0) STALL_SILENT_AFTER_MS else STALL_SILENT_MS
+            val first = stallRate.first()
+            val span = now - first[0]
+            val bps = if (span >= 6_000) (got - first[1]).coerceAtLeast(0) * 8_000 / span else -1L
+            val since = now - (if (stallOpenedAt > 0) stallOpenedAt else watchFrom)
+            val trickle = since >= STALL_SLOW_MS && bps >= 0 && bps < (neededBps(p) + 128_000L) / 4
+            if (silent < limit && !trickle) { ui.postDelayed(this, 1000); return }
+            val why = if (silent >= limit) "no llegó nada en ${silent / 1000} s" else "llega a gotas (${bps / 1000} kb/s)"
+            if (stallReopens < STALL_REOPENS || forcedSource != null || sourceId == "mifuente") stallReopen(p, l, why) else stallSwitch(p, l, why)
         }
     }
 
+    /** El mismo enlace, en el mismo punto, con una conexión nueva (la colgada se corta y las libres se cierran). */
+    private fun stallReopen(p: ExoPlayer, l: Link, why: String) {
+        stallReopens++
+        stallFixes.add("reabre: $why")
+        val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+        playErrors.add("${source ?: host} ($host): sin datos a mitad ($why), se reabre")
+        if (p.currentPosition > 0) position = p.currentPosition
+        reopenPos = position
+        p.stop() // el reproductor corta el pedido colgado
+        Net.videoFresh() // y las conexiones que quedaron libres se cierran: la reapertura abre una nueva
+        val now = SystemClock.elapsedRealtime()
+        stallOpenedAt = now; stallNetAt = now
+        stallRate.clear(); stallRate.addLast(longArrayOf(now, stallBytes()))
+        ui.postDelayed({
+            if (isFinishing || failed || link !== l || !watchOn) return@postDelayed
+            play(l)
+            ui.removeCallbacks(startWatch) // esta vigilancia (stallWatch) se encarga mientras dure la trabada
+        }, 300)
+        ui.postDelayed(stallWatch, 1000)
+    }
+
+    /** Último recurso: otra fuente en el mismo punto (la lista de la carrera o la siguiente opción), nunca este servidor. */
+    private fun stallSwitch(p: ExoPlayer, l: Link, why: String) {
+        stallFixes.add("otra fuente: $why")
+        ui.postDelayed(stallWatch, 1000) // la vigilancia sigue con la otra fuente (cuenta propia: stallUrl)
+        val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+        playErrors.add("${source ?: host} ($host): sin datos a mitad ($why) tras reabrir $stallReopens veces, se pasa a otra")
+        unsure = true // una demora no prueba que el título no exista
+        SlowHosts.mark(SlowHosts.hostOf(l.url))
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-datos", "${itemKey()} ${source ?: ""} $host: $why, reabierto $stallReopens · via $tVia · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        val item = itemKey()
+        if (goneHosts?.first != item) goneHosts = item to HashSet()
+        runCatching { URL(l.url).authority }.getOrNull()?.let { goneHosts!!.second.add(it) }
+        slowFallbacks.add(SlowLink(item, l, attempt, source, sourceId, 1)) // si nada más sirve, se vuelve a este
+        if (p.currentPosition > 0) position = p.currentPosition
+        if (switchToReadyAlt(p)) return
+        p.stop()
+        if (fromPrep) sourceId?.let { prepDead = item to it } // la API no la vuelve a ofrecer primero
+        showStatus(dbg("Probando otra fuente…"))
+        next()
+    }
+
     private fun stallEnd(exited: Boolean) {
-        ui.removeCallbacks(longStallCheck)
         val at = stallAt; if (at <= 0) return
         stallAt = 0
         val ev = stallSnap ?: return
         stallSnap = null
         ev.put("ms", SystemClock.elapsedRealtime() - at)
+        if (stallFixes.isNotEmpty()) ev.put("arreglos", org.json.JSONArray(stallFixes)) // 17-12: reabrió / otra fuente
         if (homeKbps > 0) ev.put("casa", homeKbps) // internet de la casa medido contra Cloudflare (kb/s)
         if (exited) ev.put("salio", true) // se salió del reproductor sin que volviera el video
         StallReport.add(this, ev)
@@ -2088,13 +2213,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val l = link ?: return
         // 1.9.250 (el usuario: «cambiar de fuentes es tonto, debe ser la última opción»): una trabada ya no cambia de
         // fuente ni de servidor (eso recargaba el video y casi nunca era mejor). Con 2 trabadas seguidas se baja la calidad
-        // si el video trae varias (stallFix); cambiar queda solo para una fuente MUERTA (deadCheck: 30 s sin llegar nada)
+        // si el video trae varias (stallFix); cambiar queda solo para una fuente MUERTA (stallWatch, 17-12: antes se reabre)
         stallFix(l)
     }
 
     // Trabadas seguidas en cualquier fuente: con 2 trabadas en 90 s se baja la calidad (si el video trae varias), así el
     // internet alcanza. 1.9.250: ya NO se pasa a otra fuente por esto (pedido del usuario); solo si la fuente está muerta
-    // (longStallCheck). 0 peticiones a la API
+    // (stallWatch). 0 peticiones a la API
     private var stallStep = 0
     private fun stallFix(l: Link) {
         val p = player ?: return
@@ -2147,7 +2272,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     /** Pasa a otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+. */
     private fun switchToReadyAlt(p: ExoPlayer): Boolean {
-        val ready = runs.entries.filter { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null }
+        val ready = runs.entries.filter { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null && !deadHost(r.link!!) }
         // 13-12: primero las que no están en un servidor lento (Futurama: al morir Nuve+ pasó a «Filemoon guardado», el
         // mismo video del mismo servidor que GnulaHD, rescatado por lento al partir, y se trabó igual). Si solo quedan
         // lentas, la lenta (mejor lenta que nada)
@@ -2446,7 +2571,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 11-12: no queda nada más: se vuelve a la que arrancaba lenta (funcionaba; mejor lenta que nada)
         slowFallbacks.filter { it.item == itemKey() }.maxByOrNull { it.kbps }?.let { sf ->
             slowFallbacks.clear()
-            runCatching { URL(sf.link.url).authority }.getOrNull()?.let { deadHosts?.second?.remove(it) } // esta vez sí se usa
+            runCatching { URL(sf.link.url).authority }.getOrNull()?.let { deadHosts?.second?.remove(it); goneHosts?.second?.remove(it) } // esta vez sí se usa
             attempt = sf.attempt
             pendingSource = sf.source
             pendingSourceId = sf.sourceId

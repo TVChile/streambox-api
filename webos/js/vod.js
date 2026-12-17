@@ -21,6 +21,12 @@ var Vod = (function () {
   // los 12 s el enlace no partió y OTRA opción de la carrera ya está sacada, se pasa a esa (antes se esperaba hasta 45 s).
   // El lento no se pierde: si todo lo demás falla, se vuelve a él (slowBack). 0 peticiones
   var RESCUE_MS = 12000, slowBack = null;
+  // 17-12 (como Android: «Your Honor» partió bien y a los 14 s el servidor dejó de mandar video sin error; quedó cargando
+  // para siempre): a mitad del video (también tras un salto), sin llegar nada en 8 s se REABRE EL MISMO enlace en el mismo
+  // punto (lo mismo que salir y volver a entrar); tras reabrir o saltar, 12 s (pedido nuevo a un servidor lejano). 2 veces
+  // y, si sigue sin llegar nada, otra fuente en el mismo punto (antes: 30 s y directo a otra fuente). 0 peticiones
+  var STALL_SILENT = 8000, STALL_SILENT_AFTER = 12000, STALL_REOPENS = 2;
+  var reo = { n: 0, url: null, at: 0, pos: 0 };
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
   var ICON = {
     play: '<path d="M8,5v14l11,-7z"/>',
@@ -490,6 +496,7 @@ var Vod = (function () {
   function onPlaying() {
     if (!cur) return;
     if (!loaded) {
+      stallEnd(false); // volvió tras reabrir el mismo enlace (si no había trabada, no hace nada)
       loaded = true; started = true;
       setFill(1);
       timing(true);
@@ -508,6 +515,7 @@ var Vod = (function () {
     if (!cur) return;
     var t = video.currentTime;
     if (t !== lastTime) { lastTime = t; lastMove = Date.now(); lastNet = Date.now(); }
+    if (reo.n && loaded && t - reo.pos > 30) reo.n = 0; // 30 s de video bien: las reaperturas se olvidan
     if (!video.seeking) sk.pos = t; // 15-12: desde dónde parte el próximo salto (reporte de saltos)
     if (loaded) { showLoad(false); }
     updateProgress();
@@ -520,13 +528,34 @@ var Vod = (function () {
   // Ya visto: 30 s sin avanzar nada (muerto) → siguiente opción en el mismo punto
   var watchTimer = 0;
   function watch() {
-    clearTimeout(watchTimer); watchTimer = setTimeout(watch, 2500);
-    if (!cur || failed || document.hidden || App.section() !== 'vod') return;
+    clearTimeout(watchTimer);
     var now = Date.now();
-    if (!loaded) {
+    // A mitad: ya se veía, o se está reabriendo el mismo enlace (vigilancia cada 1 s; al abrir, cada 2,5 s)
+    var mid = !!cur && (loaded || (reo.url === cur.url && reo.at > 0 && now - reo.at < 120000));
+    watchTimer = setTimeout(watch, mid ? 1000 : 2500);
+    if (!cur || failed || document.hidden || App.section() !== 'vod') return;
+    if (!mid) {
       if (now - startAt > RESCUE_MS && !cur.slowBack && !cur.good && readyAlt()) return rescue();
       if ((now - startAt > START_QUIET && now - lastNet > 10000) || now - startAt > START_MAX) linkDead();
-    } else if (!video.paused && now - lastMove > DEAD_MS && now - lastNet > DEAD_MS) linkDead();
+      return;
+    }
+    if (loaded && video.paused) return; // en pausa no cuenta
+    if (loaded && video.readyState >= 3 && !video.seeking) return; // andando
+    if (!Net.online()) return; // sin internet no es la fuente (al volver, el aviso de siempre)
+    if (reo.url !== cur.url) reo = { n: 0, url: cur.url, at: 0, pos: 0 };
+    var quiet = now - Math.max(lastMove, lastNet, lastSeek, reo.at);
+    var lim = (reo.at && now - reo.at < 120000) || now - lastSeek < 15000 ? STALL_SILENT_AFTER : STALL_SILENT;
+    if (quiet < lim) return;
+    if (reo.n < STALL_REOPENS || cur.sourceId === 'mifuente') reopenStalled(); else linkDead();
+  }
+  // El mismo enlace en el mismo punto, como salir y volver a entrar (la conexión colgada se corta al soltar el video)
+  function reopenStalled() {
+    var l = cur, at = loaded ? video.currentTime : (reo.pos || req.start || 0);
+    reo.n++; reo.at = Date.now(); reo.pos = at; req.start = at;
+    if (stallSnap) stallSnap.reabre = reo.n;
+    failures.push({ src: l.sourceId, nf: false, why: 'sin datos a mitad, se reabre (' + reo.n + ')' });
+    stopVideo(); showLoad(true);
+    play(l, at);
   }
   // Otra opción ya sacada en la carrera (sin pedirle nada a nadie), que todavía no se probó
   function readyAlt() {

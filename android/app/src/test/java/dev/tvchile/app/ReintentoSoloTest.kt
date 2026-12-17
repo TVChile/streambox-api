@@ -64,7 +64,12 @@ class ReintentoSoloTest {
             org.robolectric.shadows.ShadowMediaCodecList.addCodec(org.robolectric.shadows.MediaCodecInfoBuilder.newBuilder().setName(name).setIsEncoder(false).setCapabilities(caps).build())
             org.robolectric.shadows.ShadowMediaCodec.addDecoder(name, org.robolectric.shadows.ShadowMediaCodec.CodecConfig(256 * 1024, 256 * 1024) { i, o -> i.position(i.limit()); if (video) o.put(0) else o.put(ByteArray(4096)) })
         }
+        // Media3 recuerda qué decodificadores hay (para todas las pruebas de la misma tanda): sin esto, una prueba anterior
+        // sin decodificadores dejaba «video no compatible» y una posterior heredaba los de mentira (fallas según el orden)
+        androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache()
     }
+
+    @org.junit.After fun limpiaDecodificadores() { androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache() }
 
     /** Arma el pedido de un capítulo de One Piece contra la API de mentira. */
     private fun intent(ctx: Context, port: Int): Intent {

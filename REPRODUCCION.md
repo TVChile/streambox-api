@@ -76,7 +76,17 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   calidades por encima de lo que llega. Nunca con más de 6 s por delante; como mucho 1 cada 6 s y 3 en 2 min. Reporte de
   trabadas: `abandonos` y `parteCon`.
 - **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min); con 2 seguidas, calidad más
-  baja; cambiar de fuente solo si la fuente está MUERTA (30 s sin llegar nada).
+  baja. **Sin llegar nada a mitad del video** (17-12, 1.9.489 / LG 1.11.54; «Your Honor»: el servidor de Vimeos dejó de
+  mandar video SIN error y la app quedó cargando para siempre, porque solo actuaba a los 30 s y únicamente si la carrera
+  había dejado otra fuente lista): `stallWatch` mira cada segundo si llega algún byte de video (de internet o del disco,
+  `stallBytes`). Sin llegar NADA en 6 s (o a gotas: menos de 1/4 de lo que pide el video, desde los 12 s) se **reabre el
+  mismo enlace en el mismo punto** con una conexión nueva (`stallReopen`: el reproductor corta el pedido colgado y
+  `Net.videoFresh` cierra las libres); tras reabrir o tras un salto, 10 s (pedido nuevo a un servidor lejano). Hasta 2
+  veces y, si su servidor sigue sin mandar nada, **otra fuente en el mismo punto** (`stallSwitch`: la lista de la carrera
+  o la siguiente opción de la API), nunca en el mismo servidor (`goneHosts`: videoapi.la, AllCalidad y LaMovie en línea
+  entregan el MISMO video de Vimeos); si nada más sirve, se vuelve a él. Vale también tras adelantar o atrasar. Las
+  reaperturas se olvidan tras 30 s de video bien. Con Mi fuente o la fuente elegida a mano solo se reabre. El reporte de
+  trabadas trae `arreglos`. Prueba `SinDatosAMitadTest` (con el código anterior se queda en el segundo 12 para siempre).
 - **Nunca un error si reintentar funciona** (17-12, 1.9.487 / LG 1.11.52; el usuario: «no debe marcar error si
   funciona»): un enlace que ya mostró video y falla se reabre (aunque vaya en los primeros segundos) antes de pasar a
   otra fuente; y antes de mostrar la pantalla de error, si la falla no es definitiva (no todas dijeron «no lo tengo»), se
@@ -126,6 +136,10 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   computador, de 2,5 s a 1 ms) y un **salto** corta lo que el adelanto bajaba para el punto viejo y le deja la conexión
   3 s al reproductor (antes seguía bajando el trozo viejo, peleándole el internet).
 - Toques de ±10 s juntados (0,4 s) como Android.
+- **Sin llegar nada a mitad** (17-12, LG 1.11.54, como Android 1.9.489): sin avanzar ni llegar datos en 8 s (12 s tras
+  reabrir o saltar) se reabre el mismo enlace en el mismo punto (`reopenStalled`), hasta 2 veces, y después otra fuente
+  (`linkDead`). Antes: 30 s y directo a otra fuente. Probado en Chromium con un servidor que se calla a mitad: reabre a
+  los ~8,5 s y sigue.
 - **Reporte de saltos** (`saltos`, `ui: lg` o `samsung`), como Android.
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
   calidad de partida y dejar un trozo que llega tarde (`HostSpeed`/`FastAbr` de Android) no se pueden: la calidad la
