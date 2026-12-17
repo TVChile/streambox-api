@@ -227,6 +227,19 @@ class UploadService : Service() {
                     Jobs.update(this@UploadService, job)
                 }
             }
+            // 17-12 (Avengers: Doomsday no se podía adelantar): un MKV sin índice de saltos se pasa a MP4 antes de
+            // subirlo (Remux.kt; el video no se vuelve a comprimir). El que trae índice se sube tal cual
+            if (!job.o.optBoolean("mkvChecked") && job.msgs.isEmpty() && job.name.endsWith(".mkv", true)) {
+                show(job, "Revisando el video…", -1)
+                val read = reader(job, remote, torrent, dir)
+                val has = withContext(Dispatchers.IO) { read(0, minOf(65_536L, job.size).toInt())?.let { Remux.mkvHasIndex(it, read) } }
+                if (has == false && convertMkv(job, dir, remote, torrent)) {
+                    torrent?.let { t -> withContext(Dispatchers.IO) { t.stop(); t.file?.delete() } }
+                    torrent = null; remote = null
+                }
+                job.o.put("mkvChecked", true)
+                Jobs.update(this@UploadService, job)
+            }
             val n = job.parts
             fun partFile(i: Int): File {
                 val name = if (n == 1) job.name else "${job.name}.${(i + 1).toString().padStart(3, '0')}"
@@ -324,6 +337,78 @@ class UploadService : Service() {
             try { withContext(Dispatchers.IO) { Cfg.ensure(this@UploadService); Cfg.post("/v1/mifuente", body) }; return@coroutineScope } catch (e: Exception) { err = e; delay(3000L * (k + 1)) }
         }
         throw Exception("Se subió a Telegram, pero no se pudo guardar en Mi fuente: ${err?.message}. Toca «Seguir» para reintentar.")
+    }
+
+    // Lee bytes del video (para revisar si el MKV trae índice), venga de donde venga
+    private fun reader(job: UploadJob, remote: Fetch.Remote?, torrent: Fetch.TorrentRun?, dir: File): (Long, Int) -> ByteArray? = { at, n ->
+        runCatching {
+            val t = torrent
+            when {
+                job.local.isNotEmpty() -> java.io.RandomAccessFile(job.local, "r").use { r -> ByteArray(n).also { r.seek(at); r.readFully(it) } }
+                t != null -> {
+                    t.focus(at, at + n)
+                    val until = System.currentTimeMillis() + 10 * 60_000L
+                    while (!t.have(at, at + n)) {
+                        t.error?.let { throw it }
+                        if (stopping || System.currentTimeMillis() > until) throw IOException("detenido")
+                        Thread.sleep(1000)
+                    }
+                    java.io.RandomAccessFile(t.file!!, "r").use { r -> ByteArray(n).also { r.seek(at); r.readFully(it) } }
+                }
+                remote != null -> {
+                    val tmp = File(dir, "revisar.bin")
+                    try { Fetch.range(remote, at, n.toLong(), tmp, { stopping }) {}; tmp.readBytes().takeIf { it.size == n } } finally { tmp.delete() }
+                }
+                else -> (contentResolver.openFileDescriptor(job.uri, "r") ?: return@runCatching null).use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { inp -> inp.channel.position(at); ByteArray(n).also { b ->
+                        var d = 0; while (d < n) { val r = inp.read(b, d, n - d); if (r < 0) return@runCatching null; d += r } } }
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** MKV sin índice → MP4 (el video se copia tal cual). true = quedó convertido; false = se sube el MKV como venía. */
+    private suspend fun convertMkv(job: UploadJob, dir: File, remote: Fetch.Remote?, torrent: Fetch.TorrentRun?): Boolean {
+        val tag = "Convirtiendo a MP4 para poder adelantar"
+        var ours: File? = null // lo bajado para convertir (se borra al terminar)
+        val input: Uri = when {
+            job.local.isNotEmpty() -> Uri.fromFile(File(job.local))
+            torrent != null -> {
+                torrent.focus(0, job.size)
+                while (!torrent.have(0, job.size)) {
+                    torrent.error?.let { throw it }
+                    if (stopping) throw IOException("detenido")
+                    show(job, "Bajando entero para convertirlo: ${torrent.status}", -1); delay(1000)
+                }
+                Uri.fromFile(torrent.file!!)
+            }
+            remote != null -> {
+                val need = job.size * 2 + 300_000_000L
+                if (dir.usableSpace < need) { show(job, "Sin espacio para convertirlo: se sube el MKV como viene", -1); return false }
+                val whole = File(dir, "entero/${job.name}").apply { parentFile?.mkdirs() }
+                val rate = Fetch.Rate()
+                withContext(Dispatchers.IO) { Fetch.range(remote, 0, job.size, whole, { stopping }) { d -> val bps = rate.update(d); show(job, "Bajando para convertirlo: ${d * 100 / job.size}% · ${Fetch.mbs(bps)} · ${Fetch.left(job.size - d, bps)}", (d * 100 / job.size).toInt()) } }
+                job.o.put("local", whole.absolutePath).put("localDone", true); Jobs.update(this, job)
+                ours = whole
+                Uri.fromFile(whole)
+            }
+            else -> job.uri
+        }
+        if (dir.usableSpace < job.size + 300_000_000L) { show(job, "Sin espacio para convertirlo: se sube el MKV como viene", -1); return false }
+        val out = File(dir, "mp4/" + job.name.dropLast(4) + ".mp4")
+        return try {
+            show(job, "$tag…", -1)
+            withContext(Dispatchers.IO) { Remux.toMp4(this@UploadService, input, out, { stopping }) { p -> show(job, "$tag: $p%", p) } }
+            ours?.delete()
+            job.o.put("local", out.absolutePath).put("localDone", true).put("name", out.name).put("size", out.length()).put("converted", true)
+            Jobs.update(this, job)
+            true
+        } catch (e: Remux.Failed) {
+            // No se pudo (formato raro, el teléfono no tiene el decodificador del audio…): se sube el MKV como venía
+            job.o.put("convertError", e.message ?: "")
+            show(job, "No se pudo convertir (${e.message}): se sube el MKV", -1)
+            false
+        }
     }
 
     // Copia [from, from+len) del video a la memoria de la app (Telegram necesita un archivo propio)

@@ -19,8 +19,8 @@ android {
         applicationId = "tv.chile.subir"
         minSdk = 23
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
@@ -58,6 +58,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("dev.g000sha256:tdl-coroutines-android:18.0.0")
+    // 17-12: MKV sin índice de saltos → MP4 antes de subir (Remux.kt): copia el video sin recomprimir
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
     // Torrents (magnet o .torrent): libtorrent, la misma de la app de TV, sin compartir (Fetch.kt). Solo ARM
     val libtorrent = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent")
