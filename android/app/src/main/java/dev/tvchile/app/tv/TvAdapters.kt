@@ -41,7 +41,7 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
 // para que la portada de arriba muestre ese título. tall = alto de las tarjetas en dp (los pósters; "Continuar
 // viendo" usa el mismo alto, apaisada).
 class TvCardsAdapter(
-    private val cards: List<Card>, private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit,
+    private var cards: List<Card>, private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit,
     private val tall: Int = 189, private val gapV: Int = 0,
     // 1.9.237 (inicio estilo Disney+): aire entre tarjetas (dp a cada lado), cuánto crece la enfocada y su sombra
     private val gapH: Int = 4, private val focusScale: Float = FOCUS_SCALE, private val lift: Int = 10,
@@ -62,6 +62,14 @@ class TvCardsAdapter(
     override fun moveItem(from: Int, to: Int) {
         val l = cards as? MutableList<Card> ?: return
         l.add(to, l.removeAt(from)); notifyItemMoved(from, to)
+    }
+    /** 17-12 (el usuario: «el catálogo se recarga y se pierde el foco»): cambia las tarjetas en el lugar (HomeDiff): solo
+     *  se repintan las que cambiaron, la enfocada no pierde el foco y la fila no vuelve al inicio. */
+    fun update(next: List<Card>) {
+        if (next == cards) { cards = next; return }
+        val d = dev.tvchile.app.phone.HomeDiff.cards(cards, next)
+        cards = next
+        d.dispatchUpdatesTo(this)
     }
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) {
         val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName)
@@ -438,8 +446,17 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // se armaban otras desde cero (inflar el XML era el 55–60 % del trabajo). Con espacio para 3–4 filas se reusan.
     private val pool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 36); setMaxRecycledViews(1, 12); setMaxRecycledViews(2, 36) }
     private val scrolls = HashMap<String, Parcelable?>()
-    // 15-12: la tarjeta en que quedó cada fila se recuerda también al rearmar (lo que llega de fondo no la manda al inicio)
-    fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); notifyDataSetChanged() }
+    // 17-12 (el usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba»):
+    // antes se rearmaban TODAS las filas (notifyDataSetChanged, una fila nueva para cada una y se olvidaba hasta dónde se
+    // había deslizado cada una): el foco se perdía y todo se volvía a pintar. Ahora solo cambia lo que cambió (HomeDiff):
+    // las filas iguales no se tocan, las que cambiaron solo cambian sus tarjetas (la enfocada y la fila quedan donde
+    // estaban) y las nuevas o quitadas entran o salen sin mover lo que se ve. La 1.ª vez (desde el esqueleto) se arma todo
+    fun submit(list: List<RowModel>) {
+        val old = rows
+        rows = list
+        if (!dev.tvchile.app.phone.HomeDiff.comparable(old, list)) { scrolls.clear(); notifyDataSetChanged(); return }
+        dev.tvchile.app.phone.HomeDiff.rows(old, list).dispatchUpdatesTo(this)
+    }
     /** 08-12: deja tarjetas de póster armadas de antemano en el depósito, de a 2 y solo con la pantalla libre (sin
      *  teclas ni dibujo pendiente): las filas de arriba no se desarman al bajar, así que el depósito empezaba vacío y cada
      *  fila nueva inflaba ~10 tarjetas en el momento de bajar. 0 peticiones; ~24 vistas vacías en memoria. */
@@ -489,9 +506,13 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     fun cardCount(row: Int): Int = rows.getOrNull(row)?.cards?.size ?: 0
     fun cardsAt(row: Int): List<Card> = rows.getOrNull(row)?.cards ?: emptyList()
     // 08-12: la tarjeta en que quedó cada fila (por su título): al volver a esa fila con arriba/abajo se va a esa
-    private val spots = HashMap<String, Int>()
-    fun setSpot(row: Int, card: Int) { rows.getOrNull(row)?.let { spots[it.title] = card } }
-    fun spotOf(row: Int): Int? = rows.getOrNull(row)?.let { spots[it.title] }?.takeIf { it < cardCount(row) }
+    // 17-12: también por su id (si la fila cambió de orden, p. ej. «Continuar viendo», se va a la misma tarjeta)
+    private val spots = HashMap<String, Pair<Int, String>>()
+    fun setSpot(row: Int, card: Int) { rows.getOrNull(row)?.let { r -> spots[r.title] = card to (r.cards.getOrNull(card)?.id ?: "") } }
+    fun spotOf(row: Int): Int? = rows.getOrNull(row)?.let { r ->
+        val (i, id) = spots[r.title] ?: return null
+        r.cards.indexOfFirst { it.id == id }.takeIf { id.isNotEmpty() && it >= 0 } ?: i.takeIf { it < r.cards.size }
+    }
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
         val title: TextView = v.findViewById(R.id.rowTitle); val list: RecyclerView = v.findViewById(R.id.rowList)
@@ -532,6 +553,13 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         // anillo blanco (sin sombras: TV box lentas)
         holder.list.adapter = cardsAdapter(r.cards, if (r.title == CW_ROW) onLongCw else null)
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
+    }
+
+    // 17-12: una fila que cambió (mismo nombre, otras tarjetas) solo cambia sus tarjetas, sin rearmarse
+    override fun onBindViewHolder(holder: VH, position: Int, payloads: MutableList<Any>) {
+        val a = holder.list.adapter as? TvCardsAdapter
+        if (payloads.isNotEmpty() && a != null && holder.key == rows[position].title) { a.update(rows[position].cards); return }
+        onBindViewHolder(holder, position)
     }
 
     // 09-12 (opción «A» elegida por el usuario con video: «lo de ampliar horizontalmente el título enfocado no queda bien

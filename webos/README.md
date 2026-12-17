@@ -138,6 +138,10 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
   IMDb; se va al bajar a la 2.ª fila (1.9.237). La tarjeta enfocada se abre a lo ancho con imagen y logo juntos
   (1.9.378/380); la fila queda anclada y se desliza por debajo; sin animación con la flecha mantenida. Inicio guardado
   en el equipo con huella (304), fichas pedidas de a 12 con el foco quieto (`/v1/details?ids=`).
+  **1.11.53 (17-12, como Android 1.9.488; el usuario: «el catálogo se recarga y se pierde el foco»):** lo que llega de
+  fondo (inicio de internet, novedades, cambios de /mifuente o de la familia) ya no rearma el Catálogo mientras se
+  navega: tras la primera tecla se guarda y se pone al dejar el Catálogo (`bgRender`, `pending`); antes de tocar nada,
+  al instante; y si llegó lo mismo que se ve (`rowsSig`), no se rearma nada.
 - **Ficha** (`js/detail.js`): medidas de `disneySizes` (`u(px) = px · alto/600`), fondo desde el 28 % con el degradado
   coseno hasta el 95 %, línea de etiquetas (año, edad, duración/temporadas, IMDb), géneros, sinopsis cortada en una
   frase (nunca «…»), botones REPRODUCIR/CONTINUAR, REINICIAR, TRÁILER (YouTube de la TV) y Mi lista; pestañas

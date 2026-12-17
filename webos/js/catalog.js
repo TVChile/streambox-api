@@ -56,7 +56,7 @@ var Catalog = (function () {
     if (ri >= 0 && keepId) { var ci = rows[ri].cards.map(function (c) { return c.id; }).indexOf(keepId); if (ci >= 0) rows[ri].idx = ci; }
     rows.forEach(function (r, i) { placeRow(r, true); });
     bSet(bannerItems());
-    built = true;
+    built = true; shownSig = rowsSig(); pending = false;
     if (rows.length) focusCard(true, true);
   }
 
@@ -415,6 +415,7 @@ var Catalog = (function () {
 
   // ---------- teclas ----------
   function key(e) {
+    used = true; // 17-12: ya se está navegando (lo que llegue de fondo espera, bgRender)
     var k = keyName(e);
     if (zone === 'side') {
       var r0 = Sidebar.key(k);
@@ -469,33 +470,55 @@ var Catalog = (function () {
   }
   function openDetail(c) { App.go('detail', { type: c.type, id: c.id }); }
 
+  // ---------- lo que llega de fondo (17-12, Android 1.9.488) ----------
+  // El usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba de nuevo».
+  // Lo que llega de fondo (el inicio de internet, las novedades, cambios de /mifuente o de la familia) rearmaba todo el
+  // Catálogo mientras se navegaba (las tarjetas se volvían a armar y los pósters a pedir). Ahora, como Netflix, no cambia
+  // mientras se está usando: después de la primera tecla se guarda y se pone al dejar el Catálogo (abrir una ficha, otra
+  // sección); antes de tocar nada, al instante. Y si lo que llegó es igual a lo que se ve, no se toca nada
+  var used = false, pending = false, shownSig = '';
+  function rowsSig() {
+    var cw = Cat.cwCards().map(function (c) { return c.id + ':' + c.subtitle + ':' + c.progress + ':' + (c.pinned ? 1 : 0); }).join(',');
+    var my = Cat.myList().map(function (c) { return c.id; }).join(',');
+    var bc = Cat.because();
+    var h = LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).map(function (r) { return r.id + '=' + r.title + ':' + r.items.map(function (i) { return i.id + '/' + i.title + '/' + (i.poster || ''); }).join(','); }).join('|');
+    return cw + '#' + my + '#' + (bc ? bc.id : '') + '#' + h;
+  }
+  function bgRender() {
+    if (App.section() !== 'catalog') { built = false; return; }
+    if (built && rowsSig() === shownSig) return;
+    if (built && used) { pending = true; return; }
+    render();
+  }
+
   // ---------- carga ----------
   function load() {
     // 14-12: si la API ocultó o devolvió títulos, Continuar viendo se vuelve a pintar (editsCheck es de fondo y compartido)
-    Cat.editsCheck().then(function (ch) { if (ch.length && home) { if (App.section() === 'catalog') render(); else built = false; } });
+    Cat.editsCheck().then(function (ch) { if (ch.length && home) bgRender(); });
     // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas
     var t0 = Date.now(), rep = { guardado: null, internet: null }, sendRep = function () { rep.filas = rows.length; Report.add('catalogo', rep); Report.shown('catalogo'); };
     var cached = Cat.homeCached();
     if (cached && cached !== home) { home = cached; render(); rep.guardado = Date.now() - t0; }
     if (!Cat.homeFresh()) {
-      Cat.home().then(function (h) { rep.internet = Date.now() - t0; if (h !== home) { home = h; if (App.section() === 'catalog') render(); else built = false; } sendRep(); }, function (e) { rep.error = String(e && e.message || e).slice(0, 120); sendRep(); throw e; })
+      Cat.home().then(function (h) { rep.internet = Date.now() - t0; if (h !== home) { home = h; bgRender(); } sendRep(); }, function (e) { rep.error = String(e && e.message || e).slice(0, 120); sendRep(); throw e; })
         .catch(function () { if (!home) { App.toast('No se pudo cargar el catálogo. Revisa tu internet.', 3500); } });
     } else if (rep.guardado != null) sendRep();
     // Novedades del día (como mucho 1 vez por hora): al llegar se repinta
-    LiveSearch.novedades.refresh().then(function (rows) { if (rows && home) { if (App.section() === 'catalog') render(); else built = false; } });
+    LiveSearch.novedades.refresh().then(function (rows) { if (rows && home) bgRender(); });
   }
 
   // 14-12 (familias): otro perfil → otro inicio; lo del mismo perfil que llegó de otro equipo → se redibuja
   var famPid = Fam.activeId();
   Fam.listen(function () {
     var p = Fam.activeId();
-    if (p !== famPid) { famPid = p; home = null; built = false; load(); }
-    if (App.section() === 'catalog') render(); else built = false;
+    if (p !== famPid) { famPid = p; home = null; built = false; used = false; load(); return; } // otro perfil: otro inicio entero
+    bgRender();
   });
 
   // ---------- sección ----------
   App.register('catalog', {
     enter: function () {
+      used = false;
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
       zone = 'banner'; rowIdx = 0; // 11-12: el Catálogo parte en el banner de destacados
@@ -504,13 +527,15 @@ var Catalog = (function () {
       load();
     },
     resume: function () {
+      used = false;
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
       if (zone === 'side') zone = sideFrom;
       // «Continuar viendo» y «Mi lista» pudieron cambiar: se rearma (vuelve a la misma fila y tarjeta)
       render();
     },
-    leave: function (to) { if (to !== 'detail') root.classList.add('hidden'); Sidebar.leave(); }, // la ficha va encima (fondo negro entero)
+    // 17-12: lo que llegó de fondo mientras se navegaba se pone al volver (resume rearma; enter, si built = false)
+    leave: function (to) { if (to !== 'detail') root.classList.add('hidden'); Sidebar.leave(); if (pending) { pending = false; built = false; } }, // la ficha va encima (fondo negro entero)
     // Tocar «Catálogo» estando en él: arriba, a la 1.ª fila
     home: function () { Sidebar.leave(); rowIdx = 0; if (rows[0]) rows[0].idx = 0; if (bItems.length) toBanner(); else { zone = 'rows'; focusCard(false, true); } },
     sideBack: function () { zone = sideFrom; focusCard(false, true); },

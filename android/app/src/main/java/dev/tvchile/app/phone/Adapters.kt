@@ -63,7 +63,42 @@ fun posterFit(url: String?, heightPx: Int): String? {
 
 // Fila de inicio. heroes != null -> es la portada (carrusel de destacados); si no, una fila de tarjetas.
 // type: "movie" | "series" | "" (para el filtro Todo / Películas / Series).
-class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>? = null, val type: String = "")
+class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>? = null, val type: String = "") {
+    /** 17-12: cómo se reconoce la fila al comparar dos inicios (la portada es una sola; las demás, por su nombre). */
+    val key: String get() = if (heroes != null) "\u0000portada" else title
+    fun sameAs(o: RowModel) = title == o.title && type == o.type && cards == o.cards && heroes == o.heroes
+}
+
+/**
+ * 17-12 (el usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba de nuevo,
+ * es pésima experiencia de usuario»): antes cada cambio del inicio rearmaba TODAS las filas (notifyDataSetChanged y una
+ * fila nueva para cada una): se perdían el foco, el lugar de cada fila y los pósters se volvían a pintar. Ahora se
+ * comparan el inicio dibujado y el nuevo: las filas iguales no se tocan, las que cambiaron solo cambian las tarjetas que
+ * cambiaron (la enfocada y la fila quedan donde estaban), y las filas nuevas o quitadas entran o salen sin mover lo que se
+ * está viendo. 0 peticiones; comparar ~25 filas de 30 tarjetas toma menos de 1 ms.
+ */
+object HomeDiff {
+    /** Aviso para la fila que cambió: actualizar sus tarjetas en el lugar (sin rearmarla). */
+    val CARDS = Any()
+    fun rows(old: List<RowModel>, next: List<RowModel>): androidx.recyclerview.widget.DiffUtil.DiffResult =
+        androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize() = old.size
+            override fun getNewListSize() = next.size
+            override fun areItemsTheSame(o: Int, n: Int) = old[o].key == next[n].key
+            override fun areContentsTheSame(o: Int, n: Int) = old[o].sameAs(next[n])
+            override fun getChangePayload(o: Int, n: Int): Any = CARDS
+        }, true)
+    fun cards(old: List<Card>, next: List<Card>): androidx.recyclerview.widget.DiffUtil.DiffResult =
+        androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize() = old.size
+            override fun getNewListSize() = next.size
+            override fun areItemsTheSame(o: Int, n: Int) = old[o].id == next[n].id && old[o].wide == next[n].wide
+            override fun areContentsTheSame(o: Int, n: Int) = old[o] == next[n]
+        }, true)
+    /** ¿Se puede comparar? Con las filas vacías del esqueleto de carga (sin nombre) se arma todo de nuevo. */
+    fun comparable(old: List<RowModel>, next: List<RowModel>) =
+        old.isNotEmpty() && next.isNotEmpty() && old.none { it.heroes == null && it.title.isEmpty() } && next.none { it.heroes == null && it.title.isEmpty() }
+}
 
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -128,7 +163,14 @@ fun ImageView.loadPoster(name: TextView, url: String?, alt: String?, w: Int, h: 
 }
 
 // Fila horizontal de tarjetas (póster 2:3, o apaisada para "Continuar viendo"). gridWidth>0 = modo cuadrícula.
-class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
+class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
+    /** 17-12: cambia las tarjetas en el lugar: solo se repintan las que cambiaron y la fila no vuelve al inicio (HomeDiff). */
+    fun update(next: List<Card>) {
+        if (next == cards) { cards = next; return }
+        val d = HomeDiff.cards(cards, next)
+        cards = next
+        d.dispatchUpdatesTo(this)
+    }
     // 13-12: «Reordenar» de «Continuar viendo» (CwReorder)
     override var moving: String? = null
     override fun idAt(pos: Int) = cards.getOrNull(pos)?.id
@@ -201,8 +243,16 @@ class HomeAdapter(
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<RowModel> = emptyList()
     private val pool = RecyclerView.RecycledViewPool()
+    // 17-12: hasta dónde se deslizó cada fila (por su nombre): al volver a verla (bajando y subiendo) sigue ahí, como en la TV
+    private val scrolls = HashMap<String, android.os.Parcelable?>()
 
-    fun submit(list: List<RowModel>) { rows = list; notifyDataSetChanged() }
+    // 17-12: solo cambia lo que cambió (HomeDiff): las filas iguales no se tocan y lo que se está viendo no se mueve
+    fun submit(list: List<RowModel>) {
+        val old = rows
+        rows = list
+        if (!HomeDiff.comparable(old, list)) { notifyDataSetChanged(); return }
+        HomeDiff.rows(old, list).dispatchUpdatesTo(this)
+    }
     // 15-12: ningún destacado tiene carátula vertical: el inicio se rearma sin carrusel (lo pone MainActivity)
     var onNoHeroes: () -> Unit = {}
 
@@ -277,16 +327,25 @@ class HomeAdapter(
         }
 
         var pool: List<Card> = emptyList()
-        fun bind(heroes: List<Card>) {
+        // keep (17-12): el título que estaba al centro sigue al centro si está entre los nuevos
+        fun bind(heroes: List<Card>, keep: String? = null) {
             count = heroes.size; this.heroes = heroes; page = -1; raw = -1
             pager.adapter = HeroPagesAdapter(heroes, ::drop) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
             dots.removeAllViews() // 15-12 (demo «B»): sin puntitos, como Netflix
             // Los géneros de cada destacado salen de su ficha: se piden juntas (1 pedido; las ya guardadas, no)
             dev.tvchile.app.tv.Api.prefetchDetails(heroes.map { it.type to it.id })
             // En bucle: se parte en el medio de una lista muy larga (al primer título), así hay vecinos a los dos lados
-            val first = HeroPagesAdapter.startOf(count)
+            val first = HeroPagesAdapter.startOf(count) + heroes.indexOfFirst { it.id == keep }.coerceAtLeast(0)
             (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(first, 0)
             show(first, animate = false); prepSoon(); start()
+        }
+        /** 17-12: llegaron otros destacados: si los que se muestran son los mismos no se toca nada (antes el carrusel
+         *  volvía al primero cada vez que se redibujaba el inicio); si cambiaron, sigue en el mismo título si está. */
+        fun update(all: List<Card>) {
+            pool = all
+            val next = all.filter { it.id !in brokenHeroes }.take(5).ifEmpty { all.take(5) }
+            if (next.map { it.id } == heroes.map { it.id }) return
+            bind(next, keep = heroes.getOrNull(page)?.id)
         }
 
         // Un destacado sin carátula sale del carrusel (y no vuelve a entrar mientras la app siga abierta): se rearma con
@@ -297,10 +356,7 @@ class HomeAdapter(
             // 15-12: entra el siguiente de los de reserva (los que sobran de la fila de destacados)
             val rest = pool.filter { it.id !in brokenHeroes }.take(5)
             if (rest.isEmpty()) { itemView.post { onNoHeroes() }; return } // 15-12: ninguno con carátula vertical: sin carrusel
-            val keep = heroes.getOrNull(page)?.id?.takeIf { it != c.id }
-            bind(rest)
-            val i = rest.indexOfFirst { it.id == keep }
-            if (i > 0) { val r = HeroPagesAdapter.startOf(rest.size) + i; (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(r, 0); show(r, animate = false) }
+            bind(rest, keep = heroes.getOrNull(page)?.id?.takeIf { it != c.id })
         }
 
         private fun fit() { pager.setPadding(0, 0, 0, 0) } // 15-12 (demo «B»): cada página ocupa todo el ancho
@@ -383,6 +439,7 @@ class HomeAdapter(
 
     inner class RowVH(v: View) : RecyclerView.ViewHolder(v) {
         val title: TextView = v.findViewById(R.id.rowTitle); val list: RecyclerView = v.findViewById(R.id.rowList)
+        var key: String? = null
     }
 
     override fun getItemViewType(position: Int) = if (rows[position].heroes != null) 0 else 1
@@ -401,11 +458,29 @@ class HomeAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val r = rows[position]
-        if (holder is HeroVH && r.heroes != null) { holder.pool = r.heroes; holder.bind(r.heroes.filter { it.id !in brokenHeroes }.take(5).ifEmpty { r.heroes.take(5) }) }
+        // 17-12: con los mismos destacados (p. ej. al volver a subir) el carrusel sigue en el título en que estaba
+        if (holder is HeroVH && r.heroes != null) holder.update(r.heroes)
         else if (holder is RowVH) {
             holder.title.text = r.title
+            holder.key = r.title
             holder.list.adapter = CardsAdapter(r.cards, onLong = if (r.title == "Continuar viendo") onLongCw else null) { c -> onCard(c.type, c.id) }
+            scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
         }
+    }
+
+    // 17-12: una fila que cambió solo cambia sus tarjetas (sin volver al inicio de la fila); la portada solo si cambiaron sus títulos
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        val r = rows[position]
+        if (payloads.isNotEmpty()) {
+            if (holder is HeroVH && r.heroes != null) { holder.update(r.heroes); return }
+            val a = (holder as? RowVH)?.takeIf { it.key == r.title }?.list?.adapter as? CardsAdapter
+            if (a != null) { a.update(r.cards); return }
+        }
+        onBindViewHolder(holder, position)
+    }
+
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        if (holder is RowVH) holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }
     }
 
     // La portada solo avanza sola mientras está en pantalla

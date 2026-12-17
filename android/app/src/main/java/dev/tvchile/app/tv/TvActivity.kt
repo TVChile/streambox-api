@@ -195,9 +195,16 @@ class TvActivity : FragmentActivity() {
         return true
     }
 
+    // 17-12: con el dedo (celular en modo TV) también cuenta como «ya está navegando» (antes solo las teclas: deslizando
+    // con el dedo, lo que llegaba de fondo se dibujaba al instante y la lista volvía arriba del todo)
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) used = true
+        return super.dispatchTouchEvent(ev)
+    }
+
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) navAt = SystemClock.uptimeMillis()
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) used = true
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
@@ -285,6 +292,7 @@ class TvActivity : FragmentActivity() {
     // vuelve a la tarjeta en que estaba y el menú se cierra al instante (al volver no se ve cerrarse; como En vivo)
     override fun onStop() {
         super.onStop()
+        stopped = true
         CatalogPics.report(this) // 16-12: lo medido hasta aquí (se sale antes de los 15 s)
         if (!::sidebar.isInitialized) return
         var f = window.decorView.findFocus()
@@ -293,7 +301,13 @@ class TvActivity : FragmentActivity() {
             if (TvSidebar.returnTarget(sidebar)?.requestFocus() != true && !focusSpot()) focusFirst()
             rows.post { TvSidebar.collapseNow(this, sidebar) }
         }
+        // 17-12: lo que llegó de fondo mientras se navegaba se pone ahora, con la pantalla tapada (al volver ya está y el
+        // foco sigue en la misma tarjeta); la próxima vez que se muestre se vuelve a esperar a que se navegue
+        if (pendingBg && home.isNotEmpty()) render()
+        used = false
     }
+
+    override fun onStart() { super.onStart(); stopped = false }
 
     override fun onResume() {
         super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
@@ -406,14 +420,18 @@ class TvActivity : FragmentActivity() {
 
     // 15-12 (el usuario: «a veces navegando por el catálogo como que se recarga y cambia el foco hacia otro lado»): lo que
     // llega de fondo (el inicio de internet, las novedades, «Porque viste…», cambios de /mifuente o de la familia) rearmaba
-    // todas las filas en el momento, mientras se navegaba: el foco y la fila saltaban. Ahora, si se está usando el control
-    // (una tecla en los últimos 2,5 s), se espera a que quede quieto; y al aplicarlo el foco se queda donde estaba (en el
-    // banner o en la misma tarjeta, con la fila a la misma altura)
-    private var navAt = 0L
-    private val deferredRender = Runnable { render(bg = true) }
+    // todas las filas en el momento, mientras se navegaba: el foco y la fila saltaban.
+    // 17-12 (el usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba de
+    // nuevo»): esperar 2,5 s quieto no bastaba (al leer una portada se quedaba quieto y ahí se rearmaba todo; con el dedo ni
+    // siquiera se esperaba y la lista volvía arriba). Ahora, como Netflix, el inicio NO cambia mientras se está usando:
+    // lo que llega de fondo después de la primera tecla o el primer toque se guarda y se pone al dejar la pantalla (abrir
+    // una ficha, otra sección, Home). Antes de tocar nada (al abrir, lo guardado y enseguida lo de internet) sí se pone al
+    // instante. Y cuando se pone, solo cambia lo que cambió (TvRowsAdapter.submit): el foco y las filas quedan donde estaban
+    private var used = false      // ya se tocó algo (control o dedo) desde que se mostró la pantalla
+    private var pendingBg = false // llegó algo de fondo mientras se navegaba: se pone al dejar la pantalla
+    private var stopped = false
     private fun render(bg: Boolean = false) {
         if (gone()) return
-        ui.removeCallbacks(deferredRender)
         val list = ArrayList<RowModel>()
         val cw = ContinueWatching.load(this).map { MainActivity.cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
@@ -429,13 +447,15 @@ class TvActivity : FragmentActivity() {
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode()
-        if (key == shownKey) return
-        if (bg && shownKey.isNotEmpty() && SystemClock.uptimeMillis() - navAt < NAV_QUIET_MS) { ui.postDelayed(deferredRender, 1000); return }
+        if (key == shownKey) { if (!bg) pendingBg = false; return }
+        if (bg && shownKey.isNotEmpty() && used && !stopped) { pendingBg = true; return }
+        pendingBg = false
         val first = shownKey.isEmpty()
         shownKey = key
-        // Dónde está el foco ahora (para dejarlo igual después de rearmar)
+        // Dónde está el foco ahora (para dejarlo igual después de cambiar las filas)
         val f = window.decorView.findFocus()
         val onBanner = !first && f != null && banner.view.hasFocus()
+        val inRows = f != null && rows.findContainingItemView(f) != null
         val rowTop = f?.let { rows.findContainingItemView(it) }?.top
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)
         (home.firstOrNull { Api.isBillboard(it) } ?: home.firstOrNull())
@@ -445,11 +465,25 @@ class TvActivity : FragmentActivity() {
         if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 3000) // 16-12: lo de abajo, cuando lo de la pantalla ya llegó
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
         if (quiet) return
-        if (onBanner) { rows.post { banner.view.requestFocus() }; return }
-        // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
-        if (focusSpot(rowTop)) return
-        rows.scrollToPosition(0); setHeroAway(false)
-        focusFirst()
+        // La 1.ª vez parte arriba (o, si Android rearmó la pantalla, en la tarjeta recordada)
+        if (first) { if (!focusSpot()) { rows.scrollToPosition(0); setHeroAway(false); focusFirst() }; return }
+        if (onBanner) { rows.post { if (!banner.view.hasFocus()) banner.view.requestFocus() }; return }
+        // 17-12: las filas que no cambiaron no se tocaron: si el foco sigue en su tarjeta, nada más (antes se volvía a
+        // llevar la fila a su lugar y la tarjeta a su posición: la lista daba un salto). Con el dedo (sin foco) la lista
+        // queda donde estaba: nunca vuelve arriba sola. Solo si el foco se perdió (se quitó su fila), a la tarjeta recordada
+        afterLayout {
+            if (rows.isInTouchMode) return@afterLayout
+            val now = window.decorView.findFocus()
+            if (now != null && (!inRows || rows.findContainingItemView(now) != null)) return@afterLayout
+            if (!focusSpot(rowTop)) focusFirst()
+        }
+    }
+
+    // 17-12: cuando la lista ya acomodó los cambios (sin eso, el foco todavía está en la vista de antes)
+    private fun afterLayout(tries: Int = 0, f: () -> Unit) {
+        if (gone()) return
+        if ((rows.isLayoutRequested || rows.hasPendingAdapterUpdates()) && tries < 10) { rows.postDelayed({ afterLayout(tries + 1, f) }, 16); return }
+        f()
     }
 
     private fun focusFirst() {
@@ -468,14 +502,14 @@ class TvActivity : FragmentActivity() {
     private val famListener: () -> Unit = {
         if (!gone()) {
             val p = Family.activeId(this)
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); load() } else if (home.isNotEmpty()) render(bg = true)
+            // 17-12: otro perfil = otro inicio entero (se arma desde arriba, como al abrir)
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; spotCard = ""; load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 
     override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
-        const val NAV_QUIET_MS = 2500L // 15-12: lo que llega de fondo espera a que el control quede quieto este rato
         val TOKEN = Any()
         const val BANNER_LEFT = 106 // dp: alineado con las tarjetas de las filas (84 de la lista + 22 de su borde)
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)

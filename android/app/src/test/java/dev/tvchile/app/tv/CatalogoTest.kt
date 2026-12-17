@@ -495,6 +495,105 @@ class CatalogoTest {
 
     @Test fun celBusqueda() = abrir(PhoneSearchActivity::class.java)
 
+    // ---------- 17-12 (el usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para
+    // arriba de nuevo, es pésima experiencia de usuario»): lo que llega de fondo no cambia el inicio mientras se usa, y
+    // cuando se pone solo cambia lo que cambió (el foco, la fila y el lugar de la lista se quedan) ----------
+
+    // Llega de fondo un inicio distinto (una fila nueva arriba y otra con una tarjeta menos), como el de internet
+    private fun <A : Activity> llegaOtroInicio(a: A) {
+        val f = a.javaClass.getDeclaredField("home").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST") val home = f.get(a) as List<Api.Row>
+        val todos = home.flatMap { it.items }.distinctBy { it.id }
+        val nueva = Api.Row("Fila nueva de fondo", todos.take(12), "movie", "tema~nueva")
+        val otra = home.map { r -> if (!Api.isBillboard(r) && r.items.size > 3) r.copy(items = r.items.drop(1)) else r }
+        f.set(a, listOf(nueva) + otra)
+        a.javaClass.getDeclaredMethod("render", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true)
+        loop.idleFor(java.time.Duration.ofMillis(800))
+    }
+
+    @Test fun tvNoSeRearmaMientrasSeNavega() {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        val a = c.setup().get()
+        val until = System.currentTimeMillis() + 6000
+        while (System.currentTimeMillis() < until) { loop.idleFor(java.time.Duration.ofMillis(150)); Thread.sleep(40) }
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list.getChildAt(0).requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        // Con el control a la derecha, a la 3.ª tarjeta (como alguien navegando)
+        repeat(2) {
+            val ev = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            if (!a.dispatchKeyEvent(ev)) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus(View.FOCUS_RIGHT)
+            loop.idleFor(java.time.Duration.ofMillis(400))
+        }
+        val antes = a.window.decorView.findFocus()
+        val filaAntes = rows.findContainingViewHolder(antes!!)!!.bindingAdapterPosition
+        val n = rows.adapter!!.itemCount
+        llegaOtroInicio(a)
+        loop.idleFor(java.time.Duration.ofMillis(3000)) // antes, a los 2,5 s quieto se rearmaba todo
+        assertEquals("se rearmó mientras se navegaba", n, rows.adapter!!.itemCount)
+        assertTrue("se perdió el foco", a.window.decorView.findFocus() === antes)
+        // Al dejar la pantalla (abrir una ficha) se pone; al volver, el foco sigue en la misma tarjeta
+        c.pause().stop(); loop.idle()
+        assertEquals("no se puso al dejar la pantalla", n + 1, rows.adapter!!.itemCount)
+        c.start().resume(); loop.idleFor(java.time.Duration.ofMillis(800))
+        val tras = a.window.decorView.findFocus()
+        assertTrue("al volver no está la misma tarjeta (${tras?.getTag(R.id.poster)} vs ${antes.getTag(R.id.poster)})", tras != null && tras.getTag(R.id.poster) == antes.getTag(R.id.poster))
+        assertEquals("cambió de fila", filaAntes + 1, rows.findContainingViewHolder(tras!!)!!.bindingAdapterPosition)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // Con el dedo (celular en modo TV): al llegar algo nuevo la lista no vuelve arriba del todo
+    @Test fun tvConElDedoNoVuelveArriba() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        val lm = rows.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        rows.scrollBy(0, a.resources.displayMetrics.heightPixels * 2); loop.idleFor(java.time.Duration.ofMillis(400))
+        val primera = lm.findFirstVisibleItemPosition()
+        assertTrue("no se pudo bajar", primera > 1)
+        val titulo = titulos(rows).firstOrNull()
+        // Antes de tocar nada: se pone al instante, pero sin mover la lista
+        llegaOtroInicio(a)
+        assertTrue("volvió arriba (${lm.findFirstVisibleItemPosition()})", lm.findFirstVisibleItemPosition() > 1)
+        assertEquals("se movió la lista", titulo, titulos(rows).firstOrNull())
+        // Ya deslizando con el dedo: lo que llega espera
+        val n = rows.adapter!!.itemCount
+        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_CANCEL, 10f, 10f, 0))
+        llegaOtroInicio(a)
+        assertEquals("se rearmó mientras se deslizaba", n, rows.adapter!!.itemCount)
+    }
+
+    @Test fun celNoVuelveArribaNiSeRearma() = abrir(MainActivity::class.java) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.rows)
+        val lm = rows.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        rows.scrollBy(0, a.resources.displayMetrics.heightPixels); loop.idleFor(java.time.Duration.ofMillis(400))
+        val primera = lm.findFirstVisibleItemPosition()
+        assertTrue("no se pudo bajar", primera > 0)
+        // Una fila deslizada a la derecha
+        val fila = (0 until rows.childCount).map { rows.getChildAt(it) }.first { it.findViewById<RecyclerView>(R.id.rowList) != null && it.top >= 0 }
+        val titulo = fila.findViewById<TextView>(R.id.rowTitle).text.toString()
+        val lista = fila.findViewById<RecyclerView>(R.id.rowList)
+        lista.scrollBy(a.resources.displayMetrics.widthPixels, 0); loop.idleFor(java.time.Duration.ofMillis(300))
+        val dentro = (lista.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition()
+        assertTrue("no se pudo deslizar la fila", dentro > 0)
+        val tarjeta = (lista.adapter as dev.tvchile.app.phone.CardsAdapter).idAt(dentro)
+        val top = fila.top
+        // Antes de tocar nada: se pone al instante sin mover lo que se ve
+        llegaOtroInicio(a)
+        val misma = (0 until rows.childCount).map { rows.getChildAt(it) }.first { it.findViewById<TextView>(R.id.rowTitle)?.text?.toString() == titulo }
+        assertEquals("la lista se movió", top, misma.top)
+        val l2 = misma.findViewById<RecyclerView>(R.id.rowList)
+        // La misma tarjeta a la vista (la fila perdió una al comienzo: queda una posición antes, en el mismo lugar)
+        val ahora = (l2.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition()
+        assertEquals("la fila volvió al inicio", tarjeta, (l2.adapter as dev.tvchile.app.phone.CardsAdapter).idAt(ahora))
+        // Ya tocando: lo que llega espera a dejar la pantalla
+        val n = rows.adapter!!.itemCount
+        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 10f, 300f, 0))
+        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_CANCEL, 10f, 300f, 0))
+        llegaOtroInicio(a)
+        assertEquals("se rearmó mientras se usaba", n, rows.adapter!!.itemCount)
+    }
+
     // Sin internet: el inicio no se cierra ni falla (queda vacío con su aviso)
     @Test fun inicioSinRed() {
         api.stop(); SinRed.aplicar()
