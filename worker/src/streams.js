@@ -785,7 +785,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (chosen?.pending) chosen = (await vapi.full)[0] || null;
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.archive && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.ccExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    if (chosen && deadKey && !chosen.archive && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.ccExtract && !chosen.lmExtract && !chosen.mdExtract && !chosen.pool?.playOnly) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {

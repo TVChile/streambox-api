@@ -25,6 +25,7 @@ class Account {
     this.index = def.index;
     this.label = def.label;
     this.latinoOnly = Boolean(def.latinoOnly);
+    this.playOnly = Boolean(def.playOnly);
     this.baseUrl = def.url.replace(/\/manifest\.json$/, '');
     this.manifest = manifest;
     this.pausedUntil = state?.paused_until || 0;
@@ -168,6 +169,11 @@ class Pool {
   // Fuente marcada "+latino" (config.js): solo sus enlaces latinos
   get latinoOnly() {
     return this.accounts.some((a) => a.latinoOnly);
+  }
+
+  // Fuente marcada "+play" (config.js): solo al reproducir, nunca para mostrar títulos
+  get playOnly() {
+    return this.accounts.some((a) => a.playOnly);
   }
 
   supports(resource, type, id) {

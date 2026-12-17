@@ -31,7 +31,7 @@ export const toItem = (m) => {
   };
 };
 
-const usableCatalogs = (pool) => (pool.manifest?.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired));
+const usableCatalogs = (pool) => (pool.playOnly ? [] : pool.manifest?.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired));
 
 // ---------- Catálogos ----------
 
@@ -148,7 +148,7 @@ const SEARCH_TERMS = (
 ).split(' ');
 const SEARCH_REFRESH_MS = 7 * 24 * 3600 * 1000;
 export const searchCatalogs = (pool) =>
-  (pool.manifest?.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search' && e.isRequired));
+  (pool.playOnly ? [] : pool.manifest?.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search' && e.isRequired));
 
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {

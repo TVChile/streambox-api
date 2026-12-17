@@ -290,7 +290,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   // 02-12: las fuentes suspendidas por fallar en varios títulos (srchealth.js) no cuentan para mostrar un título
   const susp = await suspendedIds(c).catch(() => new Set());
   const off = (id) => susp.has(id);
-  const tasks = pools.filter((p) => !limited(p) && !off(p.id) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
+  const tasks = pools.filter((p) => !limited(p) && !p.playOnly && !off(p.id) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
   // videoapi.la: si la tiene, es reproducible (1 subpetición, sin reproducciones)
   const vapiTask = off('videoapi.la') ? Promise.resolve(0) : videoapiHas(c, type, streamId).then((ok) => (ok ? (why.push('videoapi.la: SÍ'), 1) : 0)).catch(() => null);
   // Mi fuente (buckets propios): 1 lectura por índice y 1 byte (sin buckets, nada)

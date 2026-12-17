@@ -17,7 +17,11 @@ export function getConfig(env) {
         const m = /^([^=\s/]+)=(https?:\/\/.+)$/.exec(entry);
         const def = m ? { label: m[1], url: m[2] } : { label: null, url: entry };
         // "nombre+latino=url": de esa fuente solo cuentan los enlaces latinos (streamAllowed en health.js)
+        // "nombre+play=url" (17-12): solo al reproducir. No hace aparecer títulos (verificación, búsqueda, catálogos,
+        // descubrimiento y cosecha no la usan): es una opción más en lo que otra fuente ya confirmó (REGLA 2)
+        if (def.label?.endsWith('+play')) Object.assign(def, { label: def.label.slice(0, -5), playOnly: true });
         if (def.label?.endsWith('+latino')) Object.assign(def, { label: def.label.slice(0, -7), latinoOnly: true });
+        if (def.label?.endsWith('+play')) Object.assign(def, { label: def.label.slice(0, -5), playOnly: true });
         // Solo la dirección del addon ("https://videoapi.la"): se le agrega /manifest.json, como hace Stremio
         if (!/\/manifest\.json$/.test(def.url)) def.url = `${def.url.replace(/\/+$/, '')}/manifest.json`;
         return { ...def, index };

@@ -20,7 +20,7 @@ export async function harvestStep(c, state) {
   const h = state.harvest ? JSON.parse(state.harvest) : {}; // { cursor, at, done }
   if (Date.now() - (h.at || 0) < cfg.harvestEveryMinutes * 60000) return { skipped: 'no toca' };
   if (h.done && Date.now() - h.done < PASS_EVERY_MS) return { skipped: 'pasada al día' };
-  const pools = (await getPools(c)).filter((p) => p.available && !cfg.playLimitedAddons.includes(p.id));
+  const pools = (await getPools(c)).filter((p) => p.available && !p.playOnly && !cfg.playLimitedAddons.includes(p.id));
   if (!pools.length) return { skipped: 'sin fuentes sin límite' };
 
   // Las más nuevas primero, por clave primaria (lee solo harvestPerRun filas)

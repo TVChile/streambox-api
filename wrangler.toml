@@ -42,13 +42,16 @@ ALLOWED_ORIGINS = "https://tvchile.pages.dev,null"
 # Fuentes sin cuenta ni token (públicas), después de SOURCES y SOURCES_EXTRA: "etiqueta=url", separadas por coma.
 # DeepFlix QUITADA el 02-12 (pedido del usuario con «Operación Cachorro»: aparecía y no reproducía): desde Cloudflare
 # su video responde, pero en la casa del usuario NUNCA funcionó (0 de todos los reportes; el proveedor de internet
-# bloquea su servidor http). Como la verificación lo daba por bueno, mostraba títulos que nadie podía ver. No volver a ponerla.
+# bloquea su servidor http). Como la verificación lo daba por bueno, mostraba títulos que nadie podía ver. (Volvió el 17-12 solo al reproducir: ver abajo.)
 # Historia — DeepFlix (20-10): solo enlaces (sin catálogo), películas y series por IMDb, latino, 720p; su video va por http
 # (https: 526), así que en la web solo se usa si no hay otra (proxy, regla 13b); la app lo reproduce directo.
 # NoTorrent (11-11, pedido del usuario): addon gratis (con plan pago aparte) que mezcla inglés, turco, castellano y
 # latino; con "+latino" solo cuentan sus enlaces latinos (🇲🇽 «Audio Latino», 1080p). Sus enlaces pasan por su
 # servidor (llevan token): no se guardan. Algunos dicen "FREE TRIAL": pueden dejar de andar.
-SOURCES_PUBLIC = "notorrent+latino=https://addon.notorrent2.workers.dev/manifest.json"
+# DeepFlix VUELVE el 17-12 (el usuario: «en Stremio sí me funciona», dirección nueva) pero solo al reproducir («+play»):
+# no hace aparecer títulos ni cuenta en la verificación (lo que la quitó el 02-12). Si en la casa falla en varios
+# títulos, srchealth.js la suspende sola. Revisar en /v1/diag?list=1 (reproducir) si gana alguna vez.
+SOURCES_PUBLIC = "notorrent+latino=https://addon.notorrent2.workers.dev/manifest.json,deepflix+play=https://mg.homelabx.qzz.io/manifest.json"
 SOURCE_TIMEOUT_MS = "12000"
 CHECK_TIMEOUT_MS = "8000"
 MIN_VIDEO_MB = "15"

@@ -29,7 +29,7 @@ export async function discoverStep(c, state) {
   if (d.done && Date.now() - d.done < PASS_EVERY_MS) return { skipped: 'pasada al día' };
   if (d.done) Object.assign(d, { pos: {}, done: 0 });
   d.pos ||= {};
-  const pools = (await getPools(c)).filter((p) => p.available && !cfg.playLimitedAddons.includes(p.id));
+  const pools = (await getPools(c)).filter((p) => p.available && !p.playOnly && !cfg.playLimitedAddons.includes(p.id));
   if (!pools.length) return { skipped: 'sin fuentes sin límite' };
 
   // Lista de esta vuelta: se alternan; la que ya llegó al fondo se salta
