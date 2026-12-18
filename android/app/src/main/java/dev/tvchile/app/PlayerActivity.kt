@@ -1496,7 +1496,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 // memoria basta poco: 16 MB (menos RAM en TV box chinos; leer del disco es instantáneo)
                 if (l.telegram != null) 16 * 1024 * 1024 else if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024,
                 // 1.9.202: se guardan los últimos 20 s ya vistos: atrasar 10 s es instantáneo (antes se volvía a bajar)
-                if (req.optBoolean("live")) 0 else BACK_MS.toInt()).also { loadCtl = it; applyRebufferGoal() })
+                if (req.optBoolean("live")) 0 else BACK_MS.toInt(),
+                // 18-12: si una pista (el sonido) se queda sin nada, se sigue bajando hasta este tope (ver RebufferLoadControl)
+                if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 64 * 1024 * 1024 else 96 * 1024 * 1024).also { loadCtl = it; applyRebufferGoal() })
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «partir en calidad
@@ -1564,6 +1566,34 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 }
             }
             ui.postDelayed(tgCheck, 20_000)
+            // 18-12: con la imagen a la vista pero el video quieto (sin avanzar 12 s queriendo sonar), se manda el reporte
+            // con lo que sabe el reproductor: cuánto cargó, si sigue cargando y qué pistas trae (antes no llegaba nada)
+            var tgPos = -1L; var tgSince = 0L
+            lateinit var tgStuck: Runnable
+            tgStuck = Runnable {
+                if (player !== p || isFinishing) return@Runnable
+                val now = android.os.SystemClock.elapsedRealtime()
+                val pos = p.currentPosition
+                if (!tgFramed || !p.playWhenReady || p.playbackState == Player.STATE_ENDED || pos != tgPos) { tgPos = pos; tgSince = now }
+                else if (now - tgSince > 12_000) {
+                    Telegram.playerInfo = runCatching {
+                        val info = org.json.JSONObject().put("estado", p.playbackState).put("pos", pos)
+                            .put("cargadoMs", p.bufferedPosition).put("cargando", p.isLoading).put("duracion", p.duration)
+                            .put("memoriaMb", (loadCtl?.allocator?.totalBytesAllocated ?: 0) / 1048576)
+                        val tracks = org.json.JSONArray()
+                        for (g in p.currentTracks.groups) for (i in 0 until g.length) {
+                            val fm = g.getTrackFormat(i)
+                            tracks.put("${fm.sampleMimeType} ${fm.codecs ?: ""} ${fm.width}x${fm.height} ${fm.bitrate / 1000}kb ${fm.language ?: ""}" +
+                                (if (g.isTrackSelected(i)) " [elegida]" else "") + (if (!g.isTrackSupported(i)) " [NO soportada]" else ""))
+                        }
+                        info.put("pistas", tracks)
+                    }.getOrNull()
+                    Telegram.report(this, "imagen quieta ${(now - tgSince) / 1000} s (estado ${p.playbackState}, cargando ${p.isLoading})", tf)
+                    return@Runnable
+                }
+                ui.postDelayed(tgStuck, 2_000)
+            }
+            ui.postDelayed(tgStuck, 2_000)
         }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {

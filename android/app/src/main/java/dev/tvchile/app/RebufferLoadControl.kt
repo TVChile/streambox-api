@@ -13,6 +13,8 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 class RebufferLoadControl(
     minBufferMs: Int, maxBufferMs: Int, bufferForPlaybackMs: Int, private val baseRebufferMs: Int,
     private val targetBytes: Int, backBufferMs: Int,
+    // 18-12: tope de memoria cuando UNA pista se queda sin nada (ver shouldContinueLoading)
+    private val hungryBytes: Int = targetBytes,
 ) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
     minBufferMs, maxBufferMs, bufferForPlaybackMs, baseRebufferMs,
@@ -33,4 +35,17 @@ class RebufferLoadControl(
         }
         return super.shouldStartPlayback(parameters)
     }
+
+    // 18-12 (el usuario con Avengers: Doomsday en MP4 desde Telegram: «inicia con la imagen congelada, sin audio, la
+    // barra no avanza; al adelantar carga el frame nuevo pero queda congelado»): si en el archivo el sonido va lejos de
+    // la imagen, el reproductor llenaba el tope de memoria (16 MB en Telegram) con imagen antes de llegar al sonido y,
+    // con el tope lleno, DefaultLoadControl dejaba de bajar: sin sonido el reloj no avanza y nunca se vacía nada (quedaba
+    // trabado para siempre, sin pedir nada a la red). Ahora, si a una pista le queda casi nada (lo cargado se mide por la
+    // pista más atrasada), se sigue bajando hasta un tope mayor (hungryBytes); con todas las pistas al día, lo de siempre.
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        if (super.shouldContinueLoading(parameters)) return true
+        return parameters.bufferedDurationUs < HUNGRY_US && allocator.totalBytesAllocated < hungryBytes
+    }
+
+    private companion object { const val HUNGRY_US = 3_000_000L }
 }
