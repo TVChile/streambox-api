@@ -52,6 +52,8 @@ object Telegram {
     private const val TAG = "Telegram"
     private const val READY_WAIT_MS = 30_000L
     private const val DATA_WAIT_MS = 30_000L
+    // Si TDLib ya baja de corrido y le faltan menos de esto para llegar al punto pedido, se le deja seguir (no se corta)
+    private const val NEAR_BYTES = 6L * 1024 * 1024
     // Equipos con poco espacio (04-12, reporte de «El Príncipe de Egipto», SDMC DECO ENTEL con 1,2 GB libres y un archivo
     // de 5,8 GB): TDLib guarda TODO lo que baja, así que al avanzar llena el disco; Android le borra la caché y TDLib ya
     // no puede crear su carpeta temporal → la bajada se cuelga para siempre. Cuando queda poco espacio se borra lo ya
@@ -621,11 +623,19 @@ object Telegram {
             return true
         }
 
-        // Espera hasta que haya algo bajado justo en pos (TDLib avisa cada avance de la bajada)
+        // Espera hasta que haya algo bajado justo en pos (TDLib avisa cada avance de la bajada).
+        // 18-12 (reporte de «Avengers: Doomsday» en MP4: al adelantar iba «frase por frase» y cargaba siempre): antes se
+        // esperaba 3 s antes de pedirle a TDLib el punto nuevo, y después se le volvía a pedir CADA 3 s aunque ya estuviera
+        // bajando justo ahí. Cada pedido nuevo corta lo que TDLib tenía en camino; las respuestas que llegan tarde se botan
+        // y, pasados 256 KB botados, TDLib cierra la conexión («Too many dropped packets») y reconecta: la bajada no
+        // avanzaba nunca. Ahora: si TDLib no está bajando hacia este punto (saltar adelante o atrás), se le pide AL TIRO;
+        // si ya baja hacia aquí, se le deja tranquilo y solo se vuelve a pedir si pasan 10 s sin avanzar nada.
         private fun waitData() {
             val id = f.parts[part].fileId
             val until = System.currentTimeMillis() + DATA_WAIT_MS
-            var asked = System.currentTimeMillis()
+            var asked = 0L
+            var lastPrefix = -1L
+            var movedAt = System.currentTimeMillis()
             while (true) {
                 val inPart = pos - starts[part]
                 avail = try { prefix(id, inPart) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
@@ -636,13 +646,15 @@ object Telegram {
                     if (::app.isInitialized) report(app, "sin datos en 30 s", f)
                     throw DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
                 }
-                // Si TDLib dejó de bajar (o baja otro punto), se le vuelve a pedir este
-                // 02-12: también si TDLib dice que está bajando: puede haber dejado un hueco justo aquí (bajó 36 MB y lo
-                // seguido quedó en 2 MB por 30 s); pedir de nuevo este punto lo pone primero
-                if (now - asked > 3000) {
+                val l = local[id]
+                val front = if (l != null) l.downloadOffset + l.downloadedPrefixSize else -1L
+                if (front != lastPrefix) { lastPrefix = front; movedAt = now }
+                val coming = l != null && l.isDownloadingActive && l.downloadOffset <= inPart && inPart - front <= NEAR_BYTES
+                val ask = if (!coming) now - asked > 1000 else now - movedAt > 10_000 && now - asked > 10_000
+                if (ask) {
                     windowFrom = inPart
                     runCatching { download(id, inPart, size = f.parts[part].size) }
-                    asked = now
+                    asked = now; movedAt = now
                 }
                 synchronized(lock) { lock.wait(150) }
             }
