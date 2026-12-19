@@ -16,7 +16,9 @@
 // y /dead solo si TODAS dijeron que no lo tienen. A las fuentes, lo mismo que la app de Android.
 var Vod = (function () {
   var SKIP = 10, HIDE_MS = 4000, TAP_JOIN = 400, NEXT_SHOW = 40, NEXT_FILL = 15, MIN_EP = 300, PAUSE_SCREEN_MS = 5000;
-  var START_QUIET = 20000, START_MAX = 45000, DEAD_MS = 30000;
+  // 19-12 (como Android 1.9.492, el usuario: «tarda demasiado en pasar a la otra fuente»): un enlace que en 9 s no
+  // mostró imagen y no mandó nada en 7 s, o que a los 30 s no partió, se deja (antes 20 s / 10 s / 45 s)
+  var START_QUIET = 9000, START_QUIET_GAP = 7000, START_MAX = 30000, DEAD_MS = 30000;
   // 11-12 (como Android 1.9.428, el usuario: «Amenaza explosiva se demora harto… la idea que ninguno tarde tanto»): si a
   // los 12 s el enlace no partió y OTRA opción de la carrera ya está sacada, se pasa a esa (antes se esperaba hasta 45 s).
   // El lento no se pierde: si todo lo demás falla, se vuelve a él (slowBack). 0 peticiones
@@ -250,7 +252,7 @@ var Vod = (function () {
   // El logo se pinta de izquierda a derecha con el avance real; nunca retrocede al abrir
   function stage(f) { if (f > fill) { fill = f; setFill(f); } }
   function setFill(f) {
-    fillShown = Math.max(fillShown, Math.min(0.97, f));
+    fillShown = Math.max(fillShown, Math.min(1, f));
     $('vLogoFill').style.clip = '';
     var w = $('vLogoBack').offsetWidth || 0, h = $('vLogoBack').offsetHeight || 0;
     $('vLogoFill').style.clip = 'rect(0px,' + Math.round(w * fillShown) + 'px,' + h + 'px,0px)';
@@ -487,10 +489,12 @@ var Vod = (function () {
   function onProgress() {
     lastNet = Date.now();
     if (loaded && !video.paused && video.readyState >= 3) return;
-    // Lo cargado frente a lo que se necesita para partir (~6 s), de 45 % a 97 %
+    // Lo cargado frente a lo que se necesita para partir (~6 s), de 45 % a 78 %. 19-12 (el usuario: «el logo carga
+    // hasta casi al final y se queda completando el último cachito por muchos segundos»): ya no pasa del 78 %; el
+    // último cuarto se llena de una vez cuando el video parte (onPlaying)
     var b = video.buffered, t = video.currentTime, ahead = 0;
     for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.5 && b.end(i) > t) ahead = b.end(i) - t;
-    var f = (loaded ? 0 : 0.45) + Math.min(1, ahead / 6) * (loaded ? 0.97 : 0.52);
+    var f = (loaded ? 0 : 0.45) + Math.min(1, ahead / 6) * (loaded ? 0.78 : 0.33);
     if (loaded) setFill(f); else stage(f);
   }
   function onPlaying() {
@@ -536,7 +540,7 @@ var Vod = (function () {
     if (!cur || failed || document.hidden || App.section() !== 'vod') return;
     if (!mid) {
       if (now - startAt > RESCUE_MS && !cur.slowBack && !cur.good && readyAlt()) return rescue();
-      if ((now - startAt > START_QUIET && now - lastNet > 10000) || now - startAt > START_MAX) linkDead();
+      if ((now - startAt > START_QUIET && now - lastNet > START_QUIET_GAP) || now - startAt > START_MAX) linkDead();
       return;
     }
     if (loaded && video.paused) return; // en pausa no cuenta

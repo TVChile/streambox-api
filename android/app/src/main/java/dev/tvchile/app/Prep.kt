@@ -249,6 +249,7 @@ object Prep {
     fun prepare(ctx: Context, req: JSONObject) {
         if (req.optBoolean("live") || req.optString("path").isEmpty()) return
         SlowHosts.init(ctx)
+        Gnula.init(ctx) // 19-12: la página de cada título en GnulaHD (se salta la búsqueda en el sitio)
         HostSpeed.init(ctx) // 16-12: el comienzo guardado en la misma calidad con que va a partir el reproductor
         val item = itemKey(req)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al

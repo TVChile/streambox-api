@@ -312,6 +312,27 @@ var Src = (function () {
       }
       return null;
     }
+    // 19-12 (como Gnula.kt): la página del título en GnulaHD se recuerda 30 días (hasta 300): la próxima vez se va
+    // directo a ella en vez de buscar en el sitio. Si ya no sirve, se olvida y se busca
+    var PK = 'gnula_pages', pkey = [info.type, info.name, info.original, info.year || 0].join('|');
+    function pages() { try { return JSON.parse(localStorage.getItem(PK) || '{}') || {}; } catch (e) { return {}; } }
+    function knownPage() { var e = pages()[pkey]; return e && Date.now() - e[0] < 30 * 864e5 ? e[1] : null; }
+    function rememberPage(url) { try { var m = pages(); if (Object.keys(m).length > 300) m = {}; m[pkey] = [Date.now(), url]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
+    function forgetPage() { try { var m = pages(); delete m[pkey]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
+    function fromPage(text) {
+      if (info.type === 'series') { var ep = episode(text, info.season, info.episode); if (!ep) throw nf('GnulaHD no tiene ese episodio'); return ep; }
+      var pid = (/_gnrdPid\s*=\s*(\d+)/.exec(text) || [])[1], tok = (/_gnrdTok\s*=\s*"([^"]+)"/.exec(text) || [])[1];
+      return pid && tok ? [pid, tok] : null;
+    }
+    function locateKnown() {
+      var url = knownPage();
+      if (!url) return locate();
+      return get(url, hh({ Referer: base + '/' }), 15000).then(function (p) {
+        var r = p.status === 200 ? fromPage(p.text) : null;
+        if (!r) throw new Error('página vieja');
+        return [r[0], r[1], url];
+      }).catch(function (e) { if (e && e.notFound) throw e; forgetPage(); return locate(); });
+    }
     function locate() {
       if (qi >= names.length || triedN >= 2) return Promise.reject(nf('GnulaHD no lo tiene'));
       var q = names[qi++];
@@ -330,15 +351,15 @@ var Src = (function () {
             if (p.status !== 200) return card();
             var sameArt = images.some(function (im) { return p.text.indexOf(im) >= 0; });
             if (!sameArt && !((same(k.title, info.name) || same(k.title, info.original)) && k.year === year)) return card();
-            if (info.type === 'series') { var ep = episode(p.text, info.season, info.episode); if (!ep) throw nf('GnulaHD no tiene ese episodio'); return [ep[0], ep[1], k.url]; }
-            var pid = (/_gnrdPid\s*=\s*(\d+)/.exec(p.text) || [])[1], tok = (/_gnrdTok\s*=\s*"([^"]+)"/.exec(p.text) || [])[1];
-            return pid && tok ? [pid, tok, k.url] : card();
+            rememberPage(k.url);
+            var r = fromPage(p.text);
+            return r ? [r[0], r[1], k.url] : card();
           });
         }
         return card();
       });
     }
-    return locate().then(function (l) {
+    return locateKnown().then(function (l) {
       return get(base + '/wp-json/gnrd/v1/player?id=' + l[0] + '&t=' + encodeURIComponent(l[1]), hh({ Referer: l[2], Accept: 'application/json' })).then(function (r) {
         if (r.status !== 200) throw new Error('GnulaHD servidores HTTP ' + r.status);
         var p = ''; try { p = JSON.parse(r.text).p || ''; } catch (e) {}
@@ -358,19 +379,23 @@ var Src = (function () {
         if (!servers.length) throw nf('GnulaHD no lo tiene en latino');
         var order = { vidara: 0, filemoon: 1, savefiles: 2 };
         servers.sort(function (a, c) { return order[a.host] - order[c.host]; });
-        var j = 0, last = null;
-        function next() {
-          if (j >= servers.length) { if (last) throw last; throw nf('GnulaHD: los servidores no dieron el video'); }
-          var sv = servers[j++];
-          // 13-12 (como Gnula.kt): el video de Vidara/Savefiles se comprueba; si no responde, el siguiente servidor
-          // (antes, un Vidara caído dejaba fuera a GnulaHD entera aunque su Filemoon sirviera). Filemoon ya viene comprobado
+        // 13-12 (como Gnula.kt): el video de Vidara/Savefiles se comprueba; si no responde, el siguiente servidor
+        // (antes, un Vidara caído dejaba fuera a GnulaHD entera aunque su Filemoon sirviera). Filemoon ya viene comprobado
+        // 19-12 (como Gnula.kt): todos los servidores se sacan A LA VEZ; gana el de más arriba que sirve (se espera a los
+        // de más arriba mientras sigan, nunca a los de más abajo)
+        var tries = servers.map(function (sv) {
           return hoster(sv).then(function (v) {
             if (sv.host === 'filemoon') return v;
             return get(v.url, v.headers, 8000).then(function (m) {
               if (m.status === 200 && m.text.indexOf('#EXTM3U') === 0) return v;
               throw new Error(sv.host + ': el video no respondió (HTTP ' + m.status + ')');
             });
-          }).catch(function (e) { if (!e.notFound) last = e; return next(); });
+          }).then(function (v) { return { v: v }; }, function (e) { return { e: e }; });
+        });
+        var j = 0, last = null;
+        function next() {
+          if (j >= tries.length) { if (last) throw last; throw nf('GnulaHD: los servidores no dieron el video'); }
+          return tries[j++].then(function (r) { if (r.v) return r.v; if (r.e && !r.e.notFound) last = r.e; return next(); });
         }
         return next();
       });

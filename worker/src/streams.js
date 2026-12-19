@@ -78,7 +78,7 @@ export function describe(stream) {
 // listTimeoutMs): una fuente lenta no demora el play. Lo que llegue después completa la caché (onLate).
 const LATE_MS = 1200;
 
-async function fetchList(c, type, id, { disabled, onLate } = {}) {
+async function fetchList(c, type, id, { disabled, onLate, capMs = 0 } = {}) {
   const pools = await getPools(c);
   const path = `/stream/${type}/${encodeURIComponent(id)}.json`;
   const eligible = pools.filter((p) => p.available && p.supports('stream', type, id) && !(disabled?.has(p.id)));
@@ -111,7 +111,13 @@ async function fetchList(c, type, id, { disabled, onLate } = {}) {
     if (!left) resolve();
     tasks.forEach((t) => t.then((v) => v.length && resolve(), () => {}).finally(() => --left === 0 && resolve()));
   });
-  await Promise.race([all, firstWithLinks.then(() => Promise.race([all, new Promise((r) => setTimeout(r, LATE_MS))]))]);
+  // 19-12 (el usuario: «tarda demasiado en iniciar, quiero que sea prácticamente instantánea»): en el play de la app
+  // esta lista (hoy solo NoTorrent y DeepFlix, de prioridad baja) hacía esperar a TODO el play hasta 5 s cuando ninguna
+  // tenía el título (anime, series sin ellas: ~2,8 s medido). Con capMs se responde con lo que haya a esa altura; lo
+  // que llegue después queda guardado igual (onLate) para el próximo play
+  const waits = [all, firstWithLinks.then(() => Promise.race([all, new Promise((r) => setTimeout(r, LATE_MS))]))];
+  if (capMs > 0) waits.push(new Promise((r) => setTimeout(r, capMs)));
+  await Promise.race(waits);
   const done = results.every(Boolean);
   if (!done && onLate) c.ctx.waitUntil(all.then((full) => onLate(merge(full))).catch(() => {}));
   return merge(results);
@@ -126,7 +132,7 @@ async function hydrate(c, list) {
   return list.filter((s) => byId.has(s.accountId) && !isIptv(s.stream.url)).map((s) => ({ ...s, ...byId.get(s.accountId) }));
 }
 
-async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
+async function listStreams(c, type, id, { refresh = false, disabled, capMs = 0 } = {}) {
   // Títulos propios de videoapi.la (sin IMDb): las demás fuentes no los conocen; no se les pregunta (ni se escribe)
   if (isVideoapiId(id)) return [];
   // Con fuentes apagadas la lista sale sin ellas: va en su propia clave, para no dejar incompleta la de todos
@@ -145,10 +151,12 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
   }
   const fresh = await fetchList(c, type, id, {
     disabled,
+    capMs,
     // Las fuentes que respondieron tarde completan la caché para el próximo play
     onLate: (full) => full.length && c.cache.set(key, full, c.cfg.streamCacheTtl),
   });
-  await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
+  // Cortada por capMs y sin nada todavía: no se guarda «vacía» (onLate guarda lo que llegue)
+  if (fresh.length || !capMs) await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
   let result = await hydrate(c, fresh);
   if (disabled?.size) result = result.filter((s) => !disabled.has(s.pool.id));
   return langFilter(c, result);
@@ -643,7 +651,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
-      timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
+      timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled, capMs: app && !fresh ? 1200 : 0 })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
       round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length })) : { items: [] },
@@ -741,6 +749,20 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // ellas, antes de GnulaHD, Nuve+, VidRift y el resto
     const ccList = ranked.filter((s) => s.ccExtract);
     const usable = [...mineList, ...nmFirst, ...ccList, ...gnFirst, ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !s.ccExtract && !(nmFirst.length && isNm(s)))];
+    // 19-12 (el usuario: «obtener el video reproducible lo antes posible de cada fuente»; REGLA 6): un video guardado en
+    // su servidor («Vidara/Savefiles/Filemoon guardado») es el MISMO video que entrega su sitio (GnulaHD, CineCalidad),
+    // pero se abre directo, sin buscar en el sitio (~0,5–1 s contra 5–20 s). Va justo antes de la primera opción de su
+    // sitio, con su misma prioridad (antes iba detrás de todas las fuentes en vivo y su sitio la hacía esperar). Nunca
+    // sube por encima de Mi fuente ni de NetMirror: el sitio ya va después de ellas
+    const savedHs = new Set(hsItems);
+    const savedFrom = (x) => (!savedHs.has(x) ? [] : x.hsExtract?.host === 'filemoon' ? ['cinecalidad', 'gnula'] : ['vidara', 'savefiles'].includes(x.hsExtract?.host) ? ['gnula'] : []);
+    const fromSite = (x, site) => (site === 'gnula' ? Boolean(x.gnula) : site === 'cinecalidad' ? Boolean(x.ccExtract) : false);
+    for (const h of usable.filter((x) => savedFrom(x).length)) {
+      const sites = savedFrom(h);
+      const at = usable.findIndex((x) => sites.some((site) => fromSite(x, site)));
+      const cur = usable.indexOf(h);
+      if (at >= 0 && at < cur) { usable.splice(cur, 1); usable.splice(at, 0, h); }
+    }
     // 1.9.203 (pedido del usuario 18-11: «tarda una barbaridad en reproducir un título»): en la app los torrents
     // (LaMovie, Peerflix) van SIEMPRE al final, después de todo lo demás (también de videoapi.la). Un torrent sin gente
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
@@ -761,7 +783,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
     if (prefer) {
       // Lo lento (Videro de FuegoCine) no se adelanta por recordado, salvo elegido a mano
-      const isPref = (x) => (x.pool?.id === prefer || x.accountId === prefer) && (pin || !(x.slowSource || isNoTorrent(x)));
+      // 19-12: lo guardado de la fuente recordada (su mismo video, directo en el servidor) va con ella, justo antes
+      const isPref = (x) => ((x.pool?.id === prefer || x.accountId === prefer) || (!pin && savedFrom(x).includes(prefer))) && (pin || !(x.slowSource || isNoTorrent(x)));
       const pref = usable.filter(isPref);
       // …pero nunca delante de Mi fuente (regla de arriba) ni de NetMirror (02-12, pedido del usuario: «NetMirror alta
       // prioridad, no más que Mi fuente»): con NETMIRROR_FIRST queda justo después de Mi fuente aunque el equipo (o otro

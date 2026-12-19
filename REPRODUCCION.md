@@ -51,7 +51,14 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Colchón según el ritmo** (`nuveStartGate`): si el servidor entrega menos de lo que pide el video, se junta más antes
   de partir (8–20 s) en vez de partir y pegarse al segundo. Como el primer trozo suele llegar de golpe (el video parte
   antes de alcanzar a medir), desde el 16-12 se usa mientras tanto lo recordado del servidor (`priorGate`).
-- **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s).
+- **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s). Un enlace mudo
+  (sin imagen a los 9 s y sin llegar nada en 7 s, o sin partir a los 30 s) se deja aunque no haya otro listo (19-12;
+  antes 20 s / 10 s / 45 s; LG igual).
+- **Cada fuente lo más rápido posible** (19-12): GnulaHD saca y comprueba TODOS sus servidores a la vez (gana el de
+  más arriba que sirve: Vidara → Filemoon → Savefiles) y recuerda la página de cada título 30 días (sin buscar en el
+  sitio la próxima vez); los videos guardados en su servidor («Vidara/Filemoon/Savefiles guardado») van justo antes de
+  su sitio en la carrera (son el mismo video, directo); la API ya no espera más de 1,2 s a los addons de Stremio
+  (NoTorrent…) al responder el play de la app. Una fuente nueva con varios servidores: pedirlos a la vez, nunca de a uno.
 
 ### 3. Mientras se ve (no trabarse)
 - **Varias conexiones según lo que rinde UNA** (regla general): muchos servidores entregan poco por conexión aunque la

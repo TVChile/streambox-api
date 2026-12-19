@@ -140,9 +140,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val STALL_SLOW_MS = 12_000L
         const val STALL_REOPENS = 2
         // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
-        const val START_QUIET_MS = 20_000L // sin imagen a los 20 s y sin llegar NADA de la red en los últimos 10 s → muda
-        const val START_QUIET_GAP_MS = 10_000L
-        const val START_MAX_MS = 45_000L // sin imagen a los 45 s aunque gotee algo → no sirve (lo normal: < 20 s)
+        // 19-12 (el usuario: «se demora demasiado en pasar a la otra»; reporte: un Vidara guardado que entregó la lista y
+        // ningún trozo se abandonó recién a los 20 s): sin imagen a los 9 s y sin llegar NADA en los últimos 7 s → muda
+        // (antes 20 s / 10 s); y el tope, 30 s (antes 45). Lento pero llegando no se toca (rescate rápido aparte)
+        const val START_QUIET_MS = 9_000L
+        const val START_QUIET_GAP_MS = 7_000L
+        const val START_MAX_MS = 30_000L
         // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
         const val RESCUE_CHECK_MS = 9_000L // desde aquí: si baja a menos del 70 % de lo que pide el video, se cambia
         const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
@@ -434,6 +437,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (!req.optBoolean("live")) NetTrace.begin(tOpen) // 12-12: tiempos de red del arranque (reporte «reproducir»)
         NetMirror.init(this)
         SlowHosts.init(this) // 11-12: servidores que hace poco no arrancaron (quedan para después)
+        Gnula.init(this) // 19-12: la página de cada título en GnulaHD (se salta la búsqueda en el sitio)
         Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
@@ -2874,15 +2878,23 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun fakeFill(): Float {
         if (fillStartAt == 0L) return 0f
         val t = (SystemClock.elapsedRealtime() - fillStartAt) / 1000.0
-        return (0.92 * (1 - kotlin.math.exp(-t / 3.0))).toFloat()
+        // 19-12 (el usuario: «el logo carga hasta casi al final y se queda completando el último cachito por muchos
+        // segundos»): antes se acercaba al 92 % en ~7 s y ahí quedaba quieto. Ahora nunca se queda quieto ni llega cerca
+        // del final: va cada vez más lento sin detenerse (≈ 36 % a los 2 s, 50 % a los 4 s, 62 % a los 8 s, 73 % a los
+        // 20 s) y el último cuarto se llena de una vez cuando el video parte (completeFill)
+        return (FILL_MAX * (1 - 1 / (1 + t / 2.5))).toFloat()
     }
+
+    // Hasta dónde llega el avance antes de que el video parta: lo real y lo que avanza solo. El resto se llena al partir
+    private val FILL_REAL = 0.78f
+    private val FILL_MAX = 0.82
 
     private fun completeFill(done: () -> Unit) {
         fillCompleting = true
         ui.removeCallbacks(fillTick); fillAnim?.cancel()
         fillTarget = 1f
         fillAnim = ValueAnimator.ofFloat(fillShown, 1f).apply {
-            duration = 200
+            duration = 280 // 19-12: el último cuarto de una vez, rápido
             interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { fillShown = it.animatedValue as Float; applyFill() }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -2986,10 +2998,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     val bps = (p.videoFormat?.bitrate?.takeIf { it > 0 } ?: START_BPS.toInt()).toDouble()
                     val expect = (bps / 8 * 6).coerceAtLeast(400_000.0)
                     val frac = maxOf(ahead.toFloat() / need, (bytes / expect).toFloat() * 0.9f).coerceIn(0f, 1f)
-                    setFill(maxOf(fillBase + (0.97f - fillBase) * frac, fakeFill()))
+                    setFill(maxOf(fillBase + (FILL_REAL - fillBase) * frac, fakeFill()))
                 } else {
                     val goal = maxOf(6_000L, (loadCtl?.rebufferGoalUs ?: 0L) / 1000)
-                    setFill(maxOf((ahead.toFloat() / goal).coerceIn(0f, 0.97f), fakeFill()))
+                    setFill(maxOf((ahead.toFloat() / goal).coerceIn(0f, FILL_REAL), fakeFill()))
                 }
             } else setFill(fakeFill()) // sin enlace todavía: igual avanza
             ui.postDelayed(this, 120) // 15-12: más seguido, así el avance se ve parejo

@@ -25,6 +25,7 @@ class GnulaTest {
     private var port = 0
     private val routes = ConcurrentHashMap<String, String>() // ruta (con ?…) → cuerpo
     private val seen = ConcurrentHashMap<String, String>() // ruta → cuerpo enviado
+    private val delays = ConcurrentHashMap<String, Long>() // ruta → espera antes de responder (ms)
 
     private val base get() = "http://127.0.0.1:$port/g"
 
@@ -43,6 +44,7 @@ class GnulaTest {
                         val len = h["content-length"]?.toIntOrNull() ?: 0
                         val body = CharArray(len).also { var n = 0; while (n < len) { val r = input.read(it, n, len - n); if (r < 0) break; n += r } }
                         seen[full.substringBefore('?')] = String(body)
+                        delays[full.substringBefore('?')]?.let { Thread.sleep(it) }
                         val reply = routes[full] ?: routes[full.substringBefore('?')]
                         val bytes = (reply ?: "no").toByteArray()
                         val out = s.getOutputStream()
@@ -106,7 +108,7 @@ class GnulaTest {
         val v = Gnula.resolve(info())
         assertEquals("https://cdn.example/hls/abc/master.m3u8?token=1", v.url)
         assertEquals("LAT11", JSONObject(seen["/vd/api/stream"]!!).getString("filecode")) // el latino, no el subtitulado
-        assertTrue("no debe pedir Savefiles si Vidara sirvió", seen["/sf/dl"] == null)
+        // 19-12: Savefiles se pide a la vez, pero gana Vidara (más arriba)
     }
 
     @Test fun siVidaraFallaUsaSavefiles() {
@@ -130,7 +132,7 @@ class GnulaTest {
             val v = Gnula.resolve(info())
             assertEquals("$fm/hls/master.m3u8", v.url)
             assertEquals("$fm/", v.headers["Referer"])
-            assertTrue("no debe pedir Savefiles si Filemoon sirvió", seen["/sf/dl"] == null)
+            // 19-12: los servidores se piden a la vez (Savefiles también), pero gana el de más arriba que sirve
             // los tres códigos se avisan a la API (REGLA 6), también el de Filemoon
             assertTrue(v.servers.any { it.host == "filemoon" && it.code == "fm33abc" })
             assertEquals(listOf("vidara", "filemoon", "savefiles"), v.servers.map { it.host })
@@ -177,6 +179,48 @@ class GnulaTest {
             assertEquals("fm33abc", ventana)
             assertEquals("https://edge.example/fm.m3u8", v2.url)
         } finally { CineCalidad.fastHosts = null }
+    }
+
+    // 19-12 (el usuario: «obtener el video reproducible lo antes posible de cada fuente»): los servidores se sacan A LA
+    // VEZ. Si Vidara tarda 1,5 s y no lo tiene, Savefiles (que también tarda 1,5 s) ya está listo: ~1,5 s, no 3 s
+    @Test fun losServidoresSePruebanALaVez() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22"))
+        delays["/vd/api/stream"] = 1500 // sin ruta: 404 = Vidara ya no lo tiene
+        routes["/sf/dl"] = """<script>sources:[{file:"https://s4.example/hls2/x/master.m3u8"}]</script>"""
+        delays["/sf/dl"] = 1500
+        val t = System.nanoTime()
+        assertEquals("https://s4.example/hls2/x/master.m3u8", Gnula.resolve(info()).url)
+        val ms = (System.nanoTime() - t) / 1_000_000
+        assertTrue("tardó $ms ms (de a uno serían ≥ 3000)", ms < 2700)
+    }
+
+    // …pero gana el de más prioridad: Savefiles listo al instante no le gana a un Vidara que tarda un poco
+    @Test fun aLaVezPeroGanaElDeMasArriba() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22"))
+        routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/hls/vd/master.m3u8"}"""
+        delays["/vd/api/stream"] = 1200
+        routes["/sf/dl"] = """<script>sources:[{file:"https://s4.example/hls2/x/master.m3u8"}]</script>"""
+        assertEquals("https://cdn.example/hls/vd/master.m3u8", Gnula.resolve(info()).url)
+    }
+
+    // 19-12: la página del título se recuerda; la próxima vez no se busca en el sitio
+    @Test fun recuerdaLaPaginaDelTitulo() {
+        Gnula.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        try {
+            peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11"))
+            routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/hls/vd/master.m3u8"}"""
+            Gnula.resolve(info())
+            seen.clear()
+            routes.remove("/g/") // la búsqueda ya no respondería
+            assertEquals("https://cdn.example/hls/vd/master.m3u8", Gnula.resolve(info()).url)
+            assertTrue("no debe buscar en el sitio", seen["/g/"] == null)
+            // si la página ya no sirve, se olvida y se busca de nuevo
+            routes.remove("/g/ver/interestelar/")
+            routes["/g/"] = card("interestelar-2", "Interestelar", 2014)
+            routes["/g/ver/interestelar-2/"] = """<div style="background:url('https://image.tmdb.org/t/p/w1280/8sNiAPPYU14PUepFNeSNGUTiHW.jpg')"></div><script>var _gnrdPid = 206802; var _gnrdTok = "tok1";</script>"""
+            assertEquals("https://cdn.example/hls/vd/master.m3u8", Gnula.resolve(info()).url)
+            assertTrue("volvió a buscar", seen["/g/"] != null)
+        } finally { Gnula.resetPages() }
     }
 
     private fun filemoonPlayback(url: String): JSONObject {

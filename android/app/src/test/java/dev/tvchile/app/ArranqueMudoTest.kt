@@ -101,8 +101,8 @@ class ArranqueMudoTest {
             }
             val diag = "simulado=$simulado errores=${f("playErrors")} api=$pedidosApi muerto=${muerto.paths} fallas=$errs"
             assertEquals("no pasó a la siguiente fuente (sigue esperando el enlace mudo) $diag", "http://127.0.0.1:$buenoPort/bueno.mp4", url())
-            // Una sola espera (~20 s): el 2.º enlace del servidor muerto se saltó sin esperar otra vez
-            assertTrue("tardó $simulado ms en dejar el enlace mudo · $diag", simulado in 19_000..30_000)
+            // Una sola espera (~9–11 s desde el 19-12; antes ~20 s): el 2.º enlace del servidor muerto se saltó sin esperar otra vez
+            assertTrue("tardó $simulado ms en dejar el enlace mudo · $diag", simulado in 8_500..16_000)
             assertFalse("volvió a esperar al servidor muerto · $diag", muerto.paths.any { it.startsWith("/otra.m3u8") })
             assertTrue("volvió a pedir la fuente que no partió · $diag", pedidosApi.first().let { it.contains("disabled=") && it.contains("gnula") })
             assertTrue(errs.toString(), errs.isEmpty())

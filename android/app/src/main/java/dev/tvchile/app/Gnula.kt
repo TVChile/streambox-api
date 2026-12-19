@@ -60,8 +60,51 @@ object Gnula {
         return pickVideo(servers, check, lastResort).let { Video(it.url, it.headers, it.ua, servers, it.latino) } // REGLA 6: sus códigos se guardan en la API
     }
 
+    // 19-12 (el usuario: «busca la forma de obtener el video reproducible lo antes posible de cada fuente»): la página
+    // del título en GnulaHD se recuerda en el equipo (prefs `gnulapage`, 30 días, hasta 300): la próxima vez se va
+    // directo a ella (1 pedido) en vez de buscar en el sitio (1–2 pedidos más). Si ya no sirve, se olvida y se busca
+    private const val PAGE_KEEP_MS = 30L * 86_400_000
+    private var pages: android.content.SharedPreferences? = null
+    fun init(ctx: android.content.Context) {
+        if (pages == null) pages = ctx.applicationContext.getSharedPreferences("gnulapage", android.content.Context.MODE_PRIVATE)
+    }
+    private fun pageKey(info: JSONObject) = "${info.optString("type")}|${info.optString("name")}|${info.optString("original")}|${info.optInt("year", 0)}"
+    private fun knownPage(info: JSONObject): String? {
+        val v = pages?.getString(pageKey(info), null) ?: return null
+        val at = v.substringBefore(' ').toLongOrNull() ?: return null
+        return if (System.currentTimeMillis() - at < PAGE_KEEP_MS) v.substringAfter(' ').takeIf { it.startsWith("http") } else null
+    }
+    private fun rememberPage(info: JSONObject, url: String) {
+        val p = pages ?: return
+        runCatching {
+            if (p.all.size > 300) p.edit().clear().apply()
+            p.edit().putString(pageKey(info), "${System.currentTimeMillis()} $url").apply()
+        }
+    }
+    private fun forgetPage(info: JSONObject) { pages?.edit()?.remove(pageKey(info))?.apply() }
+    /** Solo para las pruebas: olvida todo y apaga la memoria de páginas. */
+    internal fun resetPages() { pages?.edit()?.clear()?.commit(); pages = null }
+
+    // Lo que se saca de la página del título: (id, token) de la película o del episodio pedido
+    private fun fromPage(page: String, info: JSONObject, type: String): Pair<String, String>? {
+        if (type == "series") return episode(page, info.optInt("season"), info.optInt("episode")) ?: throw NotFound("no tiene ese episodio")
+        val pid = Regex("""_gnrdPid\s*=\s*(\d+)""").find(page)?.groupValues?.get(1)
+        val tok = Regex("""_gnrdTok\s*=\s*"([^"]+)"""").find(page)?.groupValues?.get(1)
+        return if (pid != null && tok != null) Pair(pid, tok) else null
+    }
+
     // La película o el episodio: (id, token, dirección de la ficha)
     private fun locate(info: JSONObject, base: String, type: String): Triple<String, String, String> {
+        knownPage(info)?.let { url ->
+            val r = runCatching {
+                val (pc, page) = http(url, mapOf("Referer" to "$base/"))
+                if (pc == 200) fromPage(page, info, type)?.let { Triple(it.first, it.second, url) } else null
+            }
+            r.getOrNull()?.let { return it }
+            // Un episodio que la página no trae todavía sigue siendo «no lo tiene» (la página es la buena)
+            (r.exceptionOrNull() as? NotFound)?.let { throw it }
+            forgetPage(info)
+        }
         val name = info.optString("name")
         val original = info.optString("original")
         val year = info.optInt("year", 0).takeIf { it > 0 }
@@ -82,13 +125,8 @@ object Gnula {
                 if (pc != 200) continue
                 val sameArt = images.any { page.contains(it) }
                 if (!sameArt && !((same(k.title, name) || same(k.title, original)) && k.year == year)) continue
-                if (type == "series") {
-                    val ep = episode(page, info.optInt("season"), info.optInt("episode")) ?: throw NotFound("no tiene ese episodio")
-                    return Triple(ep.first, ep.second, k.url)
-                }
-                val pid = Regex("""_gnrdPid\s*=\s*(\d+)""").find(page)?.groupValues?.get(1)
-                val tok = Regex("""_gnrdTok\s*=\s*"([^"]+)"""").find(page)?.groupValues?.get(1)
-                if (pid != null && tok != null) return Triple(pid, tok, k.url)
+                rememberPage(info, k.url) // es la página del título (también si ese episodio aún no está)
+                fromPage(page, info, type)?.let { return Triple(it.first, it.second, k.url) }
             }
         }
         throw NotFound("no lo tiene")
@@ -150,6 +188,10 @@ object Gnula {
         return out.sortedBy { when (it.host) { "vidara" -> 0; "filemoon" -> 1; else -> 2 } }
     }
 
+    // Hilos para sacar los servidores a la vez (de fondo; nunca desde la pantalla)
+    private val parallel = java.util.concurrent.Executors.newCachedThreadPool(Bg.factory("gnula-srv"))
+    private const val SERVER_TIMEOUT_MS = 14_000L // un servidor que no contesta no frena al resto
+
     private fun pickVideo(servers: List<Server>, check: ((Video) -> String?)? = null, lastResort: ((Server) -> Video?)? = null): Video {
         var lastError: Exception? = null
         // Filemoon ya viene comprobado (CineCalidad.direct lee su master); los demás, con [check] si lo hay
@@ -161,16 +203,31 @@ object Gnula {
         // 11-12 (Amenaza explosiva: 45 s esperando un Vidara que no arrancaba): un video en un servidor que hace poco no
         // arrancó o arrancó lentísimo (SlowHosts) queda para el final; se prueban antes los otros servidores
         var slow: Pair<Server, Video>? = null
-        for (s in servers) {
-            try {
-                val v = byCode(s.host, s.code)
-                if (v != null && SlowHosts.isSlowUrl(v.url)) { if (slow == null) slow = s to v; continue }
-                if (v != null) checked(s, v)?.let { return it }
-            } catch (e: CineCalidad.NotFound) { /* Filemoon sin audio latino: el siguiente */
-            } catch (e: IOException) {
-                lastError = e
-            } catch (e: NotFound) { /* ese servidor ya no lo tiene: el siguiente */ }
+        // 19-12 (el usuario: «obtener el video reproducible lo antes posible de cada fuente»; reportes: GnulaHD tardaba
+        // 11–20 s porque probaba sus servidores DE A UNO, cada uno con su comprobación): todos los servidores se sacan y
+        // comprueban A LA VEZ; gana el de más prioridad que sirva (Vidara → Filemoon → Savefiles): se espera a los de
+        // más arriba mientras sigan, pero nunca a los de más abajo. Los que quedan corriendo se cortan
+        class Res(val v: Video? = null, val slow: Video? = null, val err: Exception? = null)
+        val jobs = servers.map { s ->
+            parallel.submit(java.util.concurrent.Callable {
+                try {
+                    val v = byCode(s.host, s.code) ?: return@Callable Res()
+                    if (SlowHosts.isSlowUrl(v.url)) Res(slow = v) else checked(s, v)?.let { Res(v = it) } ?: Res()
+                } catch (e: CineCalidad.NotFound) { Res() /* Filemoon sin audio latino */
+                } catch (e: NotFound) { Res() /* ese servidor ya no lo tiene */
+                } catch (e: IOException) { Res(err = e) }
+            })
         }
+        try {
+            for ((i, j) in jobs.withIndex()) {
+                val r = try { j.get(SERVER_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: java.util.concurrent.TimeoutException) {
+                    Res(err = IOException("${servers[i].host}: no respondió"))
+                } catch (e: java.util.concurrent.ExecutionException) { Res(err = e.cause as? Exception) }
+                r.err?.let { lastError = it }
+                r.v?.let { return it }
+                if (r.slow != null && slow == null) slow = servers[i] to r.slow
+            }
+        } finally { jobs.forEach { it.cancel(true) } }
         slow?.let { (s, v) -> checked(s, v)?.let { return it } } // ninguno mejor: el lento igual sirve
         // 13-12: el camino rápido de Filemoon no sirvió: su ventana escondida (~6 s), solo si todo lo demás falló
         if (lastResort != null) for (s in servers) if (s.host == "filemoon") {
