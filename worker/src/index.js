@@ -396,7 +396,7 @@ async function route(req, c) {
     return json(r.body, r.status);
   }
 
-  // Actualizaciones de la app de LG (lgupdate.js, 09-12): /lg aprueba; la TV pregunta qué versión instalar
+  // Actualizaciones de la app de LG (lgupdate.js): la TV pregunta qué versión instalar (la más nueva; sin aprobar desde el 19-12)
   if (path === '/v1/lgupdate') {
     if (req.method === 'POST') {
       const r = await lgUpdateAdmin(c, await req.json().catch(() => null));

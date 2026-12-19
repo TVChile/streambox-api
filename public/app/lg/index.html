@@ -24,22 +24,21 @@
   </section>
 
   <section class="card" id="prueba">
-  <h2>Probar en Android (antes de aprobar)</h2>
+  <h2>Probar en Android</h2>
   <p>«LG de prueba» es una app para Android TV o celular que corre <b>el mismo código de la app de LG</b> (la .ipk, con su servicio adentro). Así se puede revisar cada versión de la LG sin tener una LG.</p>
   <a class="btn" href="/lgprueba/lgprueba.apk" download="lgprueba.apk">Bajar «LG de prueba» (APK)</a>
   <ul>
     <li>Se instala aparte: no reemplaza la app normal.</li>
-    <li>Al abrirla baja sola la versión <b>más nueva</b> de la LG, aunque todavía no esté aprobada (revisa como mucho cada 10 min).</li>
+    <li>Al abrirla baja sola la versión <b>más nueva</b> de la LG (revisa como mucho cada 10 min).</li>
     <li>Diferencias con una LG de verdad: el video lo reproduce Android (no el reproductor de la TV LG), el micrófono del control LG y los servicios propios de LG (renovar modo desarrollador, instalar) no están.</li>
   </ul>
   </section>
 
   <section class="card" id="upd">
   <h2>Actualizar las TV</h2>
-  <p>Cada versión nueva espera tu aprobación. Al aprobarla, cada TV la baja sola y muestra un aviso grande: «Hay una versión nueva · Actualizar ahora». Si se juntan <b>3 versiones seguidas sin aprobar</b>, la más nueva se manda sola igual.</p>
+  <p>Las TV se actualizan <b>solas</b> a la versión más nueva, sin aprobar nada y sin avisos: la bajan de fondo y la instalan cuando se deja la app (al apretar Home, cambiar de entrada o apagar la TV). La próxima vez que se abre ya es la nueva. Nunca en medio de un canal o una película.</p>
   <p id="updNow" class="muted">Cargando…</p>
-  <div id="updList"></div>
-  <p class="muted">Funciona en las TV que ya tienen la versión 1.9.0 o más nueva (la 1.9.0 se instala a mano una vez).</p>
+  <p class="muted">En silencio desde la versión 1.11.56. Las TV con una versión anterior muestran una vez el aviso «Hay una versión nueva · Actualizar ahora» (desde la 1.9.0; la 1.9.0 se instala a mano una vez).</p>
   </section>
 
   <section class="card">
@@ -63,24 +62,10 @@ const KEY = API_KEY || new URLSearchParams(location.search).get('key') || '';
 const api = (q, body) => fetch(`${API_BASE}/v1/lgupdate?full=1${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then((r) => r.json());
 const fecha = (t) => t ? new Date(t).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 function pinta(d) {
-  const now = document.getElementById('updNow'), list = document.getElementById('updList');
+  const now = document.getElementById('updNow');
   if (!d || !d.builds) { now.textContent = 'No se pudo leer el estado. Recarga la página.'; return; }
-  const off = d.offer ? d.offer.version : '—';
-  now.innerHTML = d.auto
-    ? `Las TV reciben la <b>${off}</b>: se mandó sola porque había ${d.pending.length} versiones sin aprobar.`
-    : `Las TV reciben la <b>${off}</b>` + (d.approvedAt ? ` (aprobada el ${fecha(d.approvedAt)}).` : '.');
-  list.innerHTML = '';
-  if (!d.pending.length) { list.innerHTML = '<p class="muted">No hay versiones nuevas esperando.</p>'; return; }
-  d.pending.slice().reverse().forEach((b) => {
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0';
-    row.innerHTML = `<span><b>Versión ${b.version}</b> <span class="muted">${fecha(b.at)} · esperando aprobación</span></span>`;
-    const btn = document.createElement('button'); btn.textContent = 'Aprobar';
-    btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Aprobando…'; pinta(await api(null, { action: 'approve', version: b.version }).catch(() => null)); };
-    row.appendChild(btn); list.appendChild(row);
-  });
-  const left = d.autoAfter - d.pending.length;
-  if (left > 0) list.insertAdjacentHTML('beforeend', `<p class="muted">Si no apruebas, con ${left} versión${left === 1 ? '' : 'es'} más se manda sola la más nueva.</p>`);
+  const off = d.offer;
+  now.innerHTML = off ? `Las TV reciben la <b>${off.version}</b>` + (off.at ? ` (publicada el ${fecha(off.at)}).` : '.') : 'Todavía no hay versiones publicadas.';
 }
 api().then(pinta).catch(() => pinta(null));
 </script>

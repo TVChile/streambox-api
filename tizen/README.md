@@ -15,8 +15,8 @@ Un cambio en `webos/` llega solo a Samsung al volver a armar el `.wgt`.
   Se publica con la web en https://tvchile.pages.dev/samsung (con instrucciones).
 - **Sale sin firma**: en Samsung cada TV necesita un certificado de Samsung ligado a esa TV (DUID); se firma e instala
   desde el computador con Tizen Studio (`tizen package -t wgt -s <perfil> -- tvchile.wgt` y `tizen install`).
-- Diferencias con LG: sin renovación del modo desarrollador (en Samsung no vence) y sin actualización desde la TV
-  (Configuración → «Buscar actualizaciones» explica que se instala desde el computador).
+- Diferencias con LG: sin renovación del modo desarrollador (en Samsung no vence) y la TV no puede instalar un .wgt
+  nuevo (se actualiza el código de la app, ver abajo).
 - Probado en Chromium con un `tizen` simulado (servicio encendido y respondiendo, Atrás dos veces sale de la app).
   **Sin probar en una Samsung de verdad.** Dudas por confirmar en una TV: que el servicio Node arranque con un
   certificado de Samsung normal, y que la API acepte el origen de la app (se espera `null`, como LG).
@@ -38,3 +38,12 @@ cambiar su propio código. `tizen/boot.js` (va en el paquete como `js/boot.js`, 
   .wgt igual o más nuevo que lo guardado, lo guardado se borra.
 - Lo arma `npm run build:wgt` (code.json junto al .wgt). La 1.11.6 y anteriores no tienen boot.js: hay que instalar la
   1.11.7 una vez desde el celular. Consumo: 1 pedido chico a Pages por revisión + code.json (~120 KB comprimido) por versión.
+
+## 1.11.56 (19-12, el usuario: «que todos se actualicen solos, sin molestar al usuario»): en silencio
+- `updater.js` (`checkSamsung`) revisa solo al abrir y al volver a la app (como mucho 1 vez cada 6 h), baja
+  `samsung/code.json` sin avisos y lo guarda (`tvcodeV` = versión ya bajada, para no bajarla otra vez). Se usa la
+  próxima vez que la app arranca o al volver a ella tras 30 min o más fuera (`TVBOOT.reload()`). Configuración →
+  «Buscar actualizaciones» sigue avisando. Si cambió `pkg`, no se avisa en la TV (se ve en el panel /familias).
+- La huella `pkg` ya no cuenta lo que es solo de LG en `service/service.js` (entre las marcas «SOLO LG», en
+  `scripts/build-wgt.mjs`). Por el cambio de fórmula, la 1.11.56 hay que instalarla una vez desde el computador; después,
+  los cambios del servicio que son solo de LG ya no obligan a reinstalar.

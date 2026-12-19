@@ -3,7 +3,11 @@ package dev.tvchile.app
 import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
 import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,6 +15,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -18,11 +23,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-// Actualizaciones SOLO A MANO (1.9.180, pedido del usuario 17-11: «las actualizaciones automáticas son muy invasivas»,
-// eligió la opción de Configuración). Antes (1.9.146–1.9.179) la app revisaba al abrir, una vez al día en segundo plano
-// y en Android 12+ se instalaba sola: todo eso se quitó. Ahora solo Configuración → «Buscar actualizaciones» pide
-// /apk/version.json a la web (Pages, estático: 0 Worker/D1), y si hay versión nueva baja app.apk (comprueba tamaño y
-// SHA-256, filesDir/update/) y abre el aviso de Android para instalarla. Nada corre solo.
+// Actualizaciones (historia): 1.9.146–1.9.179 se revisaba al abrir y una vez al día, con avisos; en la 1.9.180 (el
+// usuario: «las actualizaciones automáticas son muy invasivas») quedó solo a mano: Configuración → «Buscar
+// actualizaciones» pide /apk/version.json a la web (Pages, estático: 0 Worker/D1), baja app.apk (comprueba tamaño y
+// SHA-256, filesDir/update/) y abre el aviso de Android para instalarla.
+// 1.9.493 (19-12, pedido del usuario: «que todos se actualicen solos, sin molestar al usuario, sin que se dé cuenta
+// incluso, mejor sin abrir la app»; eligió «C»): en Android 12 o más la app se actualiza SOLA y sin preguntar (ver
+// «Actualización sola» abajo); en Android 11 o menos queda como antes (a mano o pedida desde el panel /familias).
 // - Android exige la firma de siempre (tvchile.jks): una APK con otra firma no se instala.
 object Updater {
     private const val TAG = "Updater"
@@ -47,19 +54,26 @@ object Updater {
         // 1.9.287: todo de fondo (antes la llamada al sistema y el borrado de ajustes iban en el hilo de la pantalla al abrir)
         Thread({
             runCatching { (a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).cancel(JOB_ID) }
-            // sesiones de instalación preparadas por una vez anterior que no se confirmaron: se sueltan
-            runCatching { a.packageManager.packageInstaller.mySessions.forEach { runCatching { a.packageManager.packageInstaller.abandonSession(it.sessionId) } } }
+            // sesiones de instalación preparadas por una vez anterior que no se confirmaron: se sueltan (nunca la de una
+            // instalación sola que va en camino: `sessionLock`)
+            synchronized(sessionLock) {
+                if (!silentCommitted) runCatching { a.packageManager.packageInstaller.mySessions.forEach { runCatching { a.packageManager.packageInstaller.abandonSession(it.sessionId) } } }
+            }
+            runCatching { scheduleSilent(a) }
             runCatching { a.getSharedPreferences("update", Context.MODE_PRIVATE).let { p -> if (p.all.isNotEmpty()) p.edit().clear().apply() } }
-            runCatching { dir().listFiles()?.forEach { f ->
+            // con el candado de la bajada: nunca se borra el «.part» de una bajada que va en camino (la tarea de fondo)
+            runCatching { synchronized(dlLock) { dir().listFiles()?.forEach { f ->
             val code = Regex("""app-(\d+)\.apk""").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
             if (code == null || code <= BuildConfig.VERSION_CODE) f.delete()
-        } } }, "actualizar-limpiar").apply { priority = Thread.MIN_PRIORITY }.start()
+            else if (code > (silentFile?.second ?: 0)) silentFile = f to code // ya bajada: se instala al dejar la app
+        } } } }, "actualizar-limpiar").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     // Baja la APK de la versión publicada (si no está ya bajada y comprobada) y la devuelve. `progress` recibe el % bajado
-    private fun download(code: Int, size: Long, sha: String, progress: (Int) -> Unit = {}): File {
+    private val dlLock = Any()
+    private fun download(code: Int, size: Long, sha: String, progress: (Int) -> Unit = {}): File = synchronized(dlLock) {
         val file = File(dir(), "app-$code.apk")
-        if (file.exists() && file.length() == size && sha256(file) == sha) return file
+        if (file.exists() && file.length() == size && sha256(file) == sha) return@synchronized file
         val part = File(dir(), "app-$code.part")
         part.delete()
         // 1.9.217 (el usuario vio «No se pudo revisar o bajar»): hasta 3 intentos, sin empezar de cero si se cortó
@@ -94,7 +108,7 @@ object Updater {
             part.delete(); throw IllegalStateException("APK incompleta o distinta a la publicada")
         }
         file.delete(); part.renameTo(file)
-        return file
+        file
     }
 
     // 07-12 (1.9.387; el usuario: «al actualizar baja la app y si me salgo después sale un mensaje de se está buscando,
@@ -183,6 +197,7 @@ object Updater {
     // Lo que no se pudo ofrecer porque se estaba viendo una película: sale al volver a otra pantalla
     @Volatile private var offerLater: State? = null
     fun onResumed(a: Activity) {
+        askOnce(a)
         val st = offerLater ?: return
         if (a is PlayerActivity) return
         offerLater = null
@@ -291,11 +306,11 @@ object Updater {
         }
     }
 
-    private fun confirm(id: Int): Boolean = try {
+    private fun confirm(id: Int, silent: Intent? = null): Boolean = try {
         app.packageManager.packageInstaller.openSession(id).use { s ->
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-            val intent = Intent(app, UpdateReceiver::class.java).setAction(ACTION_STATUS)
+            val intent = (silent ?: Intent()).setClass(app, UpdateReceiver::class.java).setAction(ACTION_STATUS)
             s.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
         }
         true
@@ -324,9 +339,11 @@ object Updater {
     }
 
     // Arma la sesión de instalación de Android con la APK (y su perfil .dm) y devuelve su número, sin confirmarla
-    private fun write(f: File, withProfile: Boolean, self: Boolean): Int? {
+    @Volatile private var lastDm = false // la última sesión armada llevó el perfil (.dm)
+    private fun write(f: File, withProfile: Boolean, self: Boolean, silent: Boolean = false): Int? {
         val dm = if (withProfile) runCatching { dexMetadata(f, outDir = dir()) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
-        lastApk = f; lastHadProfile = dm != null && !self // reinstalarse sin perfil no sirve de nada
+        lastDm = dm != null
+        if (!silent) { lastApk = f; lastHadProfile = dm != null && !self } // reinstalarse sin perfil no sirve de nada
         if (self && dm == null) return null
         val pi = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -334,7 +351,7 @@ object Updater {
         params.setSize(f.length() + (dm?.length() ?: 0))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(
             // optimizar: sin preguntar donde Android lo permite (si no, pregunta igual)
-            if (self) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            if (self || silent) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         val id = pi.createSession(params)
         try {
             pi.openSession(id).use { s ->
@@ -343,6 +360,158 @@ object Updater {
             }
         } catch (e: Exception) { runCatching { pi.abandonSession(id) }; throw e }
         return id
+    }
+
+    // ---------- Actualización sola, sin molestar (1.9.493, 19-12; pedido del usuario: «que todos se actualicen solos,
+    // sin molestar al usuario, sin que se dé cuenta incluso, mejor sería sin abrir la app»; eligió «C»: Android 11 o menos
+    // queda como antes) ----------
+    // Android 12 o más deja que una app se actualice a sí misma SIN PREGUNTAR (`USER_ACTION_NOT_REQUIRED` + permiso
+    // UPDATE_PACKAGES_WITHOUT_USER_ACTION) si la versión instalada la instaló ella misma (las que llegaron por «Buscar
+    // actualizaciones» o por esto mismo).
+    // - Cada 6 h, aunque nadie abra la app, una tarea de Android (`SilentUpdateJob`, solo con wifi o cable) lee
+    //   version.json; si hay versión nueva la baja (comprobada) y, si la app NO está a la vista ni descargando, la instala
+    //   en silencio (Android cierra el proceso de fondo y la próxima vez abre la nueva).
+    // - Si la app está a la vista, nada: se instala 2 min después de dejarla (tarea de una vez, `LEAVE_WAIT_MS`) o en la
+    //   próxima vuelta. Nunca durante una película (el reproductor está a la vista, también en la ventanita).
+    // - Si Android exige preguntar (la versión instalada vino de otro lado: navegador, USB, /apk…), al abrir la app sale
+    //   UNA vez por versión «Instalar» explicando que es una sola vez; desde ahí las siguientes van solas.
+    // - Cada falla va al registro (/v1/diag, «actualizar»).
+    // Consumo: 1 pedido chico a Pages (version.json) cada 6 h por equipo con wifi; la APK (~37 MB) 1 vez por versión.
+    // 0 Worker/D1.
+    private const val SILENT_JOB_ID = 7302 // cada 6 h
+    private const val LEAVE_JOB_ID = 7303  // una vez, al dejar la app con una versión ya bajada
+    private const val SILENT_EVERY_MS = 6 * 3600_000L
+    private const val LEAVE_WAIT_MS = 2 * 60_000L
+    private val silentBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val sessionLock = Any()
+    @Volatile private var silentCommitted = false // una instalación sola ya va en Android: no soltar su sesión
+    @Volatile private var silentFile: Pair<File, Int>? = null // APK nueva ya bajada y comprobada
+
+    internal fun silentSupported(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.S
+    private fun autoPrefs() = app.getSharedPreferences("autoupd", Context.MODE_PRIVATE)
+
+    /** La versión instalada la instaló la propia app: Android deja actualizarla sin preguntar. */
+    private fun ownInstaller(ctx: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
+        ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName == ctx.packageName
+    }.getOrDefault(false)
+
+    internal fun scheduleSilent(a: Application) {
+        val js = a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        if (!silentSupported()) { js.cancel(SILENT_JOB_ID); return }
+        val cur = js.getPendingJob(SILENT_JOB_ID)
+        if (cur != null && cur.intervalMillis == SILENT_EVERY_MS && cur.isPersisted) return // ya está (no se reinicia el reloj)
+        js.schedule(JobInfo.Builder(SILENT_JOB_ID, ComponentName(a, SilentUpdateJob::class.java))
+            .setPeriodic(SILENT_EVERY_MS, 3600_000L)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            .setPersisted(true).build())
+    }
+
+    /** La tarea de fondo: revisa, baja y, si se puede, instala. `local`: solo instalar lo ya bajado (al dejar la app). */
+    internal fun silentRun(ctx: Context, local: Boolean) {
+        if (!silentSupported() || Build.FINGERPRINT == "robolectric") return
+        if (!::app.isInitialized) app = ctx.applicationContext as Application
+        if (!silentBusy.compareAndSet(false, true)) return
+        try {
+            if (!local) {
+                val info = JSONObject(get(versionUrl()).toString(Charsets.UTF_8))
+                val code = info.optInt("code")
+                if (code <= BuildConfig.VERSION_CODE) return
+                silentFile = download(code, info.optLong("size"), info.optString("sha256").lowercase()) to code
+            }
+            val (f, code) = silentFile ?: newestDownloaded() ?: return
+            silentInstall(f, code)
+        } catch (e: Exception) {
+            Log.w(TAG, "sola: ${e.message}")
+        } finally { silentBusy.set(false) }
+    }
+
+    private fun newestDownloaded(): Pair<File, Int>? = dir().listFiles()?.mapNotNull { f ->
+        Regex("""app-(\d+)\.apk""").matchEntire(f.name)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > BuildConfig.VERSION_CODE }?.let { f to it }
+    }?.maxByOrNull { it.second }
+
+    private fun silentInstall(f: File, code: Int) {
+        if (!f.exists()) return
+        if (((app as? App)?.visibleScreens() ?: 0) > 0) return // a la vista: al dejarla (onLeft) o en la próxima vuelta
+        if (DownloadService.busy()) return // una descarga en marcha: no se corta
+        val p = autoPrefs()
+        if (!ownInstaller(app)) { // Android exige preguntar: una vez, la próxima vez que se abra la app
+            if (p.getInt("askCode", 0) != code) p.edit().putInt("askCode", code).apply()
+            return
+        }
+        val tries = if (p.getInt("triedCode", 0) == code) p.getInt("tries", 0) else 0
+        if (tries >= 3) return // ya falló 3 veces con esta versión: queda para «Buscar actualizaciones»
+        p.edit().putInt("triedCode", code).putInt("tries", tries + 1).commit()
+        silentCommit(f, code, withProfile = true)
+    }
+
+    private fun silentCommit(f: File, code: Int, withProfile: Boolean) {
+        synchronized(sessionLock) {
+            try {
+                val id = write(f, withProfile, self = false, silent = true) ?: return
+                val extra = Intent().putExtra("silent", true).putExtra("dm", lastDm).putExtra("apk", f.path).putExtra("code", code)
+                silentCommitted = true
+                if (!confirm(id, extra)) silentCommitted = false
+            } catch (e: Exception) {
+                silentCommitted = false
+                report("sola (perfil=$withProfile): ${e.javaClass.simpleName}: ${e.message}")
+                if (withProfile) silentCommit(f, code, withProfile = false)
+            }
+        }
+    }
+
+    private fun onSilentStatus(ctx: Context, i: Intent) {
+        if (!::app.isInitialized) app = ctx.applicationContext as Application
+        silentCommitted = false
+        val code = i.getIntExtra("code", 0)
+        when (val st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            // Android quiere preguntar (la app no la instaló ella): ahora no se muestra nada; al abrir la app, una vez
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val sid = i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+                if (sid >= 0) runCatching { app.packageManager.packageInstaller.abandonSession(sid) }
+                if (code > 0) autoPrefs().edit().putInt("askCode", code).apply()
+                report("sola: Android pide confirmar")
+            }
+            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
+            else -> {
+                val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                val f = i.getStringExtra("apk")?.let { File(it) }
+                if (i.getBooleanExtra("dm", false) && f != null && f.exists()) {
+                    report("sola: falló con perfil ($st: $msg): sin perfil")
+                    Thread({ silentCommit(f, code, withProfile = false) }, "actualizar-solo").start()
+                } else report("sola: falló ($st: $msg)")
+            }
+        }
+    }
+
+    /** Se dejó la app (ninguna pantalla a la vista): si hay una versión ya bajada, se instala en 2 min si no se vuelve. */
+    fun onLeft(ctx: Context) {
+        if (!silentSupported() || Build.FINGERPRINT == "robolectric") return
+        if (silentFile == null) return
+        runCatching {
+            (ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).schedule(
+                JobInfo.Builder(LEAVE_JOB_ID, ComponentName(ctx, SilentUpdateJob::class.java))
+                    .setMinimumLatency(LEAVE_WAIT_MS).setOverrideDeadline(LEAVE_WAIT_MS + 30 * 60_000L)
+                    .setExtras(PersistableBundle().apply { putInt("local", 1) }).build())
+        }
+    }
+
+    // Android pidió preguntar: al abrir la app (nunca sobre una película), una vez por versión
+    private fun askOnce(a: Activity) {
+        if (!silentSupported() || !::app.isInitialized || a is PlayerActivity) return
+        val p = autoPrefs()
+        val code = p.getInt("askCode", 0)
+        if (code <= BuildConfig.VERSION_CODE || p.getInt("askedCode", 0) == code) return
+        val f = File(dir(), "app-$code.apk")
+        if (!f.exists()) return
+        p.edit().putInt("askedCode", code).apply()
+        main.postDelayed({
+            if (a.isFinishing || a.isDestroyed || (app as? App)?.front() !== a) { p.edit().remove("askedCode").apply(); return@postDelayed }
+            NvDialog.build(a, "Actualizar la app")
+                .message("Hay una versión nueva de la app. Toca «Instalar» esta única vez: desde ahora la app se actualizará sola, sin preguntar.")
+                .button("Más tarde")
+                .button("Instalar") { asker = java.lang.ref.WeakReference(a); install(f) }
+                .show()
+        }, 3_000)
     }
 
     /** El perfil de arranque de la APK nueva, en el formato de este equipo, empaquetado como .dm (zip con «primary.prof»).
@@ -405,6 +574,7 @@ object Updater {
 
     // Respuesta de Android a la instalación: abre el aviso «¿Instalar?» en la pantalla que pidió buscar
     internal fun onStatus(ctx: Context, i: Intent) {
+        if (i.getBooleanExtra("silent", false)) { onSilentStatus(ctx, i); return }
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 statusSeen = true
@@ -454,4 +624,17 @@ class OptimizeReceiver : BroadcastReceiver() {
             else ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         runCatching { launch?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
+}
+
+// 1.9.493: la tarea de Android que actualiza la app sola (cada 6 h con wifi o cable; o una vez, 2 min después de dejar la app)
+class SilentUpdateJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        val local = p.extras.getInt("local", 0) == 1
+        Thread({
+            runCatching { Updater.silentRun(applicationContext, local) }
+            jobFinished(p, false)
+        }, "actualizar-solo").apply { priority = Thread.MIN_PRIORITY }.start()
+        return true
+    }
+    override fun onStopJob(p: JobParameters) = true // Android la cortó (se fue el wifi): se vuelve a intentar
 }

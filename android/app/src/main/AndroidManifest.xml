@@ -5,8 +5,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Configuración → «Buscar actualizaciones» (solo a mano desde la 1.9.180): instala la APK nueva que baja de la web -->
+    <!-- Configuración → «Buscar actualizaciones»: instala la APK nueva que baja de la web -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 1.9.493: en Android 12+ la app se actualiza sola sin preguntar (Updater, «Actualización sola») y la revisión de
+         cada 6 h sigue tras reiniciar el equipo (tarea persistente) -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android TV: sin pantalla táctil ni control obligatorio -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -147,6 +151,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+
+        <!-- 1.9.493: la tarea que actualiza la app sola (cada 6 h con wifi, o al dejar la app con una versión ya bajada) -->
+        <service
+            android:name=".SilentUpdateJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Respuesta de Android al instalar una actualización (Updater.kt) -->
         <receiver

@@ -771,6 +771,8 @@ function listen(cb) {
   })();
 }
 
+// ==== SOLO LG (inicio) ====  (19-12: lo que va entre estas dos marcas no cuenta en la huella del paquete de Samsung,
+// scripts/build-wgt.mjs: cambiarlo no obliga a reinstalar las Samsung)
 // ---------- webOS: método «start» (la app se suscribe: mientras siga suscrita, el servicio no se apaga) ----------
 var Service = null;
 try { Service = require('webos-service'); } catch (e) {}
@@ -782,7 +784,11 @@ if (Service) {
       message.respond({ returnValue: !!pt, port: pt, subscribed: !!message.isSubscription });
       if (message.isSubscription) subs[message.uniqueToken] = message;
     });
-  }, function (message) { delete subs[message.uniqueToken]; });
+  }, function (message) {
+    delete subs[message.uniqueToken];
+    // 1.11.56: la app se cerró del todo con una versión nueva lista para instalar: se instala ya
+    if (updPending && !Object.keys(subs).length) runPending('cerrada');
+  });
 
   // Renovar el modo desarrollador EN SILENCIO (1.4.1, pedido del usuario 08-12: «abrir la app Developer Mode es muy
   // invasivo, lo van a ocupar adultos mayores; que sea todo en segundo plano»). Ya NO se abre ninguna app en pantalla.
@@ -901,29 +907,92 @@ if (Service) {
   function installOwn(payload, cb) {
     var sub = service.subscribe('luna://com.webos.appInstallService/dev/install', payload), done = false;
     var fin = function (r) { if (done) return; done = true; try { sub.cancel(); } catch (e) {} cb(r); };
+    setTimeout(function () { fin({ ok: false, errorText: 'propio: sin respuesta en 2 min' }); }, 120000); // 19-12: nunca colgado
     sub.on('response', function (m) {
       var pl = (m && m.payload) || {}, det = pl.details || {}, st = String(det.state || pl.state || '');
       if (pl.returnValue === false || det.errorCode !== undefined || /fail|error/i.test(st)) return fin({ ok: false, errorText: 'propio: ' + (pl.errorCode || det.errorCode || '') + ' ' + (pl.errorText || det.reason || st || 'falló') });
       if (st === 'installed' || pl.statusValue === 30) fin({ ok: true });
     });
   }
-  service.register('updInstall', function (message) {
-    var p = message.payload || {}, size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase(), answered = false;
-    var reply = function (r) { if (answered) return; answered = true; message.respond(r); };
-    if (!fileOk(UPD_FILE, size, sha)) return reply({ returnValue: false, errorText: 'falta bajarla' });
+  // Instala la .ipk ya bajada (probando las 3 formas de llamar al instalador); cb({ ok, errorText })
+  function doInstall(size, sha, cb) {
+    if (!fileOk(UPD_FILE, size, sha)) return cb({ ok: false, errorText: 'falta bajarla' });
     var payload = { id: 'testing', ipkUrl: UPD_FILE, subscribe: true }, errs = [];
-    var tries = [function (cb) { installVia('luna-send-pub', payload, cb); }, function (cb) { installVia('luna-send', payload, cb); },
-      function (cb) { installOwn(payload, cb); }];
+    var tries = [function (c) { installVia('luna-send-pub', payload, c); }, function (c) { installVia('luna-send', payload, c); },
+      function (c) { installOwn(payload, c); }];
     (function next(i) {
-      if (i >= tries.length) return reply({ returnValue: false, errorText: errs.join(' | ').slice(0, 600) });
+      if (i >= tries.length) return cb({ ok: false, errorText: errs.join(' | ').slice(0, 600) });
       tries[i](function (r) {
-        if (r.ok) return reply({ returnValue: true, state: 'installed' });
+        if (r.ok) return cb({ ok: true });
         errs.push(r.errorText);
         next(i + 1);
       });
     })(0);
+  }
+  service.register('updInstall', function (message) {
+    var p = message.payload || {}, answered = false;
+    var reply = function (r) { if (answered) return; answered = true; message.respond(r); };
+    doInstall(+p.size || 0, String(p.sha256 || '').toLowerCase(), function (r) {
+      reply(r.ok ? { returnValue: true, state: 'installed' } : { returnValue: false, errorText: r.errorText });
+    });
     // Si va bien, webOS cierra la app y este servicio a mitad de la instalación: la pantalla queda en «Actualizando…».
   });
+
+  // ---------- Actualización EN SILENCIO (1.11.56, 19-12; pedido del usuario: «que todos se actualicen solos, sin
+  // molestar al usuario, sin que se dé cuenta incluso», «en LG sin la aprobación») ----------
+  // La app baja la versión nueva de fondo (updDownload) y, cuando queda ATRÁS (Home, otra entrada, apagar la TV o salir
+  // con Atrás), avisa `updLeft`: pasados 90 s se instala sola. Si la app vuelve a la vista antes, `updBack` lo cancela.
+  // Si la app se cierra del todo (se corta su suscripción a «start»), se instala al tiro. Antes de instalar se pregunta
+  // a webOS qué app está al frente: si es esta (la TV se encendió y la app volvió), no se instala (queda para la
+  // próxima vez que se deje). Mientras instala, una «actividad» mantiene vivo el servicio. La falla queda en
+  // /tmp/tvchile-upd-err.txt y la app la reporta al volver (`updStatus`). Sin probar en una LG de verdad.
+  // Consumo: 0 peticiones (la .ipk ya está bajada).
+  var UPD_ERR = '/tmp/tvchile-upd-err.txt', updPending = null, updTimer = 0, updRunning = false;
+  function frontApp(cb) {
+    var cp, out = '', done = false;
+    var fin = function (id) { if (done) return; done = true; try { cp.kill(); } catch (e) {} cb(id); };
+    try { cp = require('child_process').spawn('luna-send-pub', ['-n', '1', 'luna://com.webos.applicationManager/getForegroundAppInfo', '{}']); }
+    catch (e) { return cb(''); }
+    cp.on('error', function () { fin(''); });
+    cp.stdout.on('data', function (d) { out += String(d); var m = /"appId"\s*:\s*"([^"]*)"/.exec(out); if (m) fin(m[1]); });
+    cp.on('exit', function () { fin(''); });
+    setTimeout(function () { fin(''); }, 5000);
+  }
+  function runPending(why) {
+    clearTimeout(updTimer); updTimer = 0;
+    if (!updPending || updRunning) return;
+    var p = updPending;
+    frontApp(function (id) {
+      if (!updPending || updRunning) return;
+      if (id === 'tv.chile' && why !== 'cerrada') return; // la app está al frente: se espera a que se deje otra vez
+      updPending = null; updRunning = true;
+      var act = null;
+      try { service.activityManager.create('tvchile-actualizar', function (a) { act = a; }); } catch (e) {}
+      doInstall(p.size, p.sha, function (r) {
+        updRunning = false;
+        if (!r.ok) { try { fs.writeFileSync(UPD_ERR, JSON.stringify({ v: p.version || '', error: r.errorText, why: why })); } catch (e) {} }
+        try { if (act) service.activityManager.complete(act, function () {}); } catch (e) {}
+      });
+    });
+  }
+  service.register('updLeft', function (message) {
+    var p = message.payload || {}, size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase();
+    if (!fileOk(UPD_FILE, size, sha)) return message.respond({ returnValue: false, errorText: 'falta bajarla' });
+    updPending = { size: size, sha: sha, version: String(p.version || '') };
+    clearTimeout(updTimer);
+    updTimer = setTimeout(function () { runPending('atrás'); }, Math.max(10000, Math.min(600000, +p.delayMs || 90000)));
+    message.respond({ returnValue: true, armed: true });
+  });
+  service.register('updBack', function (message) {
+    clearTimeout(updTimer); updTimer = 0;
+    message.respond({ returnValue: true });
+  });
+  service.register('updStatus', function (message) {
+    var e = null;
+    try { e = JSON.parse(fs.readFileSync(UPD_ERR, 'utf8')); fs.unlinkSync(UPD_ERR); } catch (x) {}
+    message.respond({ returnValue: true, error: e });
+  });
+// ==== SOLO LG (fin) ====
 } else {
   // Fuera de LG: pruebas en el PC (node service.js) o Samsung (tizen/servicio.js lo carga)
   if (require.main === module) listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });

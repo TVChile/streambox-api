@@ -34,7 +34,13 @@ for (const m of tags) html = html.replace(m[0], '');
 html = html.replace('</body>', '<script src="js/boot.js"></script>\n</body>');
 // Huella de lo que NO viaja en code.json (librerías, imágenes, letras, servicio, config): si cambia, hay que reinstalar
 const pkgHash = createHash('sha256');
-for (const d of ['lib', 'img', 'fonts', 'service']) for (const f of readdirSync(join(app, d)).sort()) pkgHash.update(f).update(readFileSync(join(app, d, f)));
+// 19-12: del servicio no cuenta lo que es solo de LG (entre las marcas «SOLO LG»: métodos luna, actualizar la LG)
+const forPkg = (d, f) => {
+  const b = readFileSync(join(app, d, f));
+  if (d !== 'service' || !f.endsWith('.js')) return b;
+  return b.toString('utf8').replace(/\/\/ ==== SOLO LG \(inicio\) ====[\s\S]*?\/\/ ==== SOLO LG \(fin\) ====/g, '');
+};
+for (const d of ['lib', 'img', 'fonts', 'service']) for (const f of readdirSync(join(app, d)).sort()) pkgHash.update(f).update(forPkg(d, f));
 pkgHash.update(readFileSync(join(tz, 'config.xml')));
 const pkg = pkgHash.digest('hex').slice(0, 16);
 writeFileSync(join(app, 'js', 'boot.js'), readFileSync(join(tz, 'boot.js'), 'utf8')

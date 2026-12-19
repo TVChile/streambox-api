@@ -1,15 +1,21 @@
-// Actualizar la app sola (1.9.0, pedidos del usuario 09-12: «que se baje automáticamente la ipk nueva y le aparezca el
-// mensaje ya para actualizar», «súper simple para personas que no saben usar tecnología» y «quiero yo en el panel
-// aprobar primero esa versión nueva; si no he aprobado ya 3 seguidas, que se envíe sola igual»).
-// - Al abrir la app (y al volver a ella), como mucho 1 vez cada 6 h, pregunta a la API qué versión tocan
-//   (`GET /v1/lgupdate`: la aprobada en /lg, o la más nueva si ya hay 3 sin aprobar).
-// - Si es más nueva que esta, el servicio de la app la baja de fondo y comprueba que esté entera (`updDownload`).
-// - Ya bajada, sale UN cuadro grande: «Hay una versión nueva» → «Actualizar ahora» (marcado) o «Más tarde».
-//   Nunca encima de una película o serie: espera a que se cierre el reproductor. «Más tarde» vuelve a preguntar al día
-//   siguiente. Al actualizar, la TV cierra la app sola (`updInstall`).
-// Sin probar en una LG de verdad. Consumo: 1 petición a la API cada 6 h por TV; la .ipk (~0,7 MB) 1 vez por versión.
+// Actualizar la app sola.
+// 1.11.56 (19-12, pedido del usuario: «que todos se actualicen solos, sin molestar al usuario, sin que se dé cuenta
+// incluso, mejor sería sin abrir la app» y «en LG sin la aprobación»): EN SILENCIO y sin aprobar.
+// - LG: al abrir la app (y al volver a ella), como mucho 1 vez cada 6 h, pregunta a la API cuál es la versión más nueva
+//   (`GET /v1/lgupdate`). Si es más nueva que esta, el servicio de la app la baja de fondo y comprueba que esté entera
+//   (`updDownload`). Sin ningún aviso: cuando la app queda ATRÁS (Home, otra entrada, apagar la TV, salir con Atrás)
+//   el servicio la instala pasados 90 s (`updLeft`); si la app vuelve antes, se cancela (`updBack`). La próxima vez que
+//   se abre, ya es la nueva. Nunca en medio de un canal o una película (la app está a la vista).
+//   Si la instalación falla 3 veces con una versión, se deja de intentar en silencio (queda Configuración → «Buscar
+//   actualizaciones», que sí pregunta). Cada falla va al registro (/v1/diag, «actualizar»).
+// - Samsung: se baja el código nuevo de fondo y se usa la próxima vez que la app arranca, o al volver a ella tras
+//   30 min o más fuera (tizen/boot.js), sin avisos. Si la versión nueva cambió librerías o el servicio, hay que
+//   reinstalar desde el computador (no se avisa en la TV: se ve en el panel /familias).
+// - Configuración → «Buscar actualizaciones» sigue preguntando (lo pidió la persona).
+// Historia: 1.9.0 (09-12) cuadro «Hay una versión nueva · Actualizar ahora / Más tarde» con aprobación en /lg.
+// Sin probar en una LG de verdad. Consumo: 1 petición a la API cada 6 h por TV; la .ipk (~0,8 MB) 1 vez por versión.
 var Updater = (function () {
-  var CHECK_MS = 6 * 3600 * 1000, LATER_MS = 20 * 3600 * 1000, FIRST_MS = 15000;
+  var CHECK_MS = 6 * 3600 * 1000, FIRST_MS = 15000;
   var onTv = typeof PalmServiceBridge !== 'undefined';
   var ready = null, box = null, focus = 0, state = 'ask', waitTimer = 0, busy = false;
   function num(k) { return parseInt(localStorage.getItem(k) || '0', 10); }
@@ -38,11 +44,11 @@ var Updater = (function () {
   }
 
   // Revisa y, si hay versión nueva, la baja. manual: desde Configuración (avisa todo y pregunta aunque haya dicho «Más tarde»)
-  function check(manual) {
-    // Samsung (10-12): se baja el código nuevo de la app y se usa al reiniciarla (tizen/boot.js); solo desde Configuración
-    if (window.TVPLAT && TVPLAT.tizen) { if (manual) checkSamsung(); return; }
+  function check(manual, force) {
+    // Samsung: el código nuevo de la app se baja solo y se usa al reiniciarla (tizen/boot.js)
+    if (window.TVPLAT && TVPLAT.tizen) { checkSamsung(manual, force); return; }
     if (busy) { if (manual) App.toast('Ya se está revisando…', 2500); return; }
-    if (!manual && Date.now() - num('updCheckAt') < CHECK_MS) return;
+    if (!manual && !force && Date.now() - num('updCheckAt') < CHECK_MS) return;
     busy = true; put('updCheckAt', Date.now());
     if (manual) App.toast('Buscando actualizaciones…', 4000);
     Api.ready.then(function () { return Api.get(Api.url('/v1/lgupdate'), 10000); }).then(function (t) {
@@ -54,7 +60,7 @@ var Updater = (function () {
         busy = false;
         if (!r.returnValue) { report('bajar', r.errorText, v.version); if (manual) App.toast('No se pudo bajar. Prueba de nuevo en un rato.', 4000); return; }
         ready = v;
-        if (manual || num('updLaterAt') + LATER_MS < Date.now() || localStorage.getItem('updLaterV') !== v.version) offer();
+        if (manual) offer(); else arm();
       });
     }).catch(function () { busy = false; if (manual) App.toast('No se pudo revisar. Prueba de nuevo en un rato.', 3500); });
   }
@@ -63,48 +69,68 @@ var Updater = (function () {
   // y lo usa al reiniciar). Si la versión nueva cambió también librerías o el servicio (`pkg`), hay que reinstalar.
   // Consumo: 1 pedido chico a Pages (version.json) y, si hay versión nueva, code.json (~450 KB, ~120 KB comprimido).
   var SAMSUNG = 'https://tvchile.pages.dev/samsung/';
-  function checkSamsung() {
-    if (busy) { App.toast('Ya se está revisando…', 2500); return; }
-    if (!window.TVBOOT) { App.toast('Esta versión se actualiza reinstalándola desde el celular (tvchile.pages.dev/samsung).', 6000); return; }
-    busy = true; App.toast('Buscando actualizaciones…', 4000);
+  function checkSamsung(manual, force) {
+    if (busy) { if (manual) App.toast('Ya se está revisando…', 2500); return; }
+    if (!window.TVBOOT) { if (manual) App.toast('Esta versión se actualiza reinstalándola desde el celular (tvchile.pages.dev/samsung).', 6000); return; }
+    if (!manual && !force && Date.now() - num('updCheckAt') < CHECK_MS) return;
+    busy = true; put('updCheckAt', Date.now());
+    if (manual) App.toast('Buscando actualizaciones…', 4000);
     Api.get(SAMSUNG + 'version.json?t=' + Date.now(), 10000).then(function (t) {
       var v = JSON.parse(t);
-      if (!v.version || !TVBOOT.newer(v.version, Settings.version)) { busy = false; App.toast('Ya tienes la última versión', 3500); return; }
+      if (!v.version || !TVBOOT.newer(v.version, TVBOOT.version)) { busy = false; if (manual) App.toast('Ya tienes la última versión', 3500); return; }
+      if (!manual && localStorage.getItem('tvcodeV') === v.version) { busy = false; ready = { version: v.version, samsung: true }; return; } // ya bajada
       if (v.pkg && v.pkg !== TVBOOT.pkg) {
         busy = false;
-        App.toast('La versión ' + v.version + ' hay que instalarla desde el celular con TV Installer (tvchile.pages.dev/samsung).', 8000);
+        if (manual) App.toast('La versión ' + v.version + ' hay que instalarla desde el celular con TV Installer (tvchile.pages.dev/samsung).', 8000);
         return;
       }
-      App.toast('Bajando la versión ' + v.version + '…', 6000);
+      if (manual) App.toast('Bajando la versión ' + v.version + '…', 6000);
       return Api.get(SAMSUNG + 'code.json?v=' + encodeURIComponent(v.version), 60000).then(function (t2) {
         var c = JSON.parse(t2);
         if (c.version !== v.version || c.pkg !== TVBOOT.pkg || !c.scripts || !c.body) throw new Error('código incompleto');
-        TVBOOT.save(c);
-        busy = false; ready = { version: c.version, samsung: true }; show();
+        TVBOOT.save(c); put('tvcodeV', c.version);
+        busy = false; ready = { version: c.version, samsung: true };
+        if (manual) show(); // en silencio: se usa al volver a abrir la app (o al volver a ella tras 30 min fuera)
       });
     }).catch(function (e) {
       busy = false; report('samsung', e && e.message, '');
-      App.toast('No se pudo actualizar. Prueba de nuevo en un rato.', 4000);
+      if (manual) App.toast('No se pudo actualizar. Prueba de nuevo en un rato.', 4000);
     });
   }
 
   // 15-12 (pedido del usuario: «solicitarle que actualice la app desde el panel le envía el mensaje de actualizar»): el
   // panel /familias lo pidió (llega con el aviso de estado, presence.js). Se busca ya (sin esperar las 6 h) y, si hay
   // versión nueva, se baja y sale el cuadro aunque antes se haya dicho «Más tarde». Ya al día: no se muestra nada
+  // 1.11.56: en silencio (se busca ya, sin esperar las 6 h; se instala al dejar la app)
   function fromPanel() {
-    if (window.TVPLAT && TVPLAT.tizen) { if (window.TVBOOT) checkSamsung(); return; }
-    if (ready) { offer(); return; }
-    if (busy) return;
-    busy = true; put('updCheckAt', Date.now());
-    Api.ready.then(function () { return Api.get(Api.url('/v1/lgupdate'), 10000); }).then(function (t) {
-      var v = JSON.parse(t);
-      if (!v.version || !newer(v.version, Settings.version) || !onTv) { busy = false; return; }
-      luna('luna://tv.chile.service/updDownload', { url: v.url, size: v.size, sha256: v.sha256 }, function (r) {
-        busy = false;
-        if (!r.returnValue) { report('bajar (pedido del panel)', r.errorText, v.version); return; }
-        ready = v; offer();
-      });
-    }).catch(function () { busy = false; });
+    if (window.TVPLAT && TVPLAT.tizen) { checkSamsung(false, true); return; }
+    if (ready) { arm(); return; }
+    check(false, true);
+  }
+
+  // ---- En silencio (1.11.56) ----
+  // La versión nueva ya está bajada: se instala cuando la app quede atrás. Si ya falló 3 veces, no más en silencio
+  function canSilent() {
+    return onTv && ready && !ready.samsung && !(localStorage.getItem('updFailV') === ready.version && num('updFails') >= 3);
+  }
+  function arm() { if (document.hidden) left(); }
+  function left() {
+    if (!canSilent()) return;
+    luna('luna://tv.chile.service/updLeft', { size: ready.size, sha256: ready.sha256, version: ready.version, delayMs: 90000 }, function (r) {
+      if (!r.returnValue) report('armar', r.errorText, ready && ready.version);
+    }, 10000);
+  }
+  function back() { if (onTv && ready && !ready.samsung) luna('luna://tv.chile.service/updBack', {}, function () {}, 10000); }
+  // Al abrir: ¿falló la instalación en silencio la vez anterior? (lo dejó anotado el servicio)
+  function lastFail() {
+    if (!onTv) return;
+    luna('luna://tv.chile.service/updStatus', {}, function (r) {
+      var e = r && r.error;
+      if (!e || !e.error) return;
+      report('instalar en silencio (' + (e.why || '') + ')', e.error, e.v);
+      if (localStorage.getItem('updFailV') === e.v) put('updFails', num('updFails') + 1);
+      else { put('updFailV', e.v); put('updFails', 1); }
+    }, 10000);
   }
 
   // El cuadro: nunca sobre una película o serie
@@ -140,7 +166,6 @@ var Updater = (function () {
   function act(i) {
     if (state === 'work') return;
     if (state === 'fail' || i === 1) {
-      if (state === 'ask') { put('updLaterAt', Date.now()); put('updLaterV', ready && ready.version); }
       hide(); return;
     }
     if (ready && ready.samsung) { TVBOOT.reload(); return; }
@@ -165,8 +190,15 @@ var Updater = (function () {
     paint();
   }, true);
 
-  setTimeout(function () { check(false); }, FIRST_MS);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { check(false); if (ready && !open()) offer(); } });
+  setTimeout(function () { lastFail(); check(false); }, FIRST_MS);
+  // Samsung: con código nuevo ya guardado, al volver a la app tras 30 min o más fuera se reinicia con él (se ve como
+  // abrirla de nuevo; la TV casi nunca la cierra del todo)
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); left(); return; }
+    if (ready && ready.samsung && hiddenAt && Date.now() - hiddenAt >= 30 * 60 * 1000 && window.TVBOOT) { TVBOOT.reload(); return; }
+    back(); check(false);
+  });
   // demo: solo para capturas (muestra el cuadro sin bajar nada)
   function demo(st) { ready = ready || { version: '0', size: 0, sha256: '' }; show(); if (st) { state = st; paint(); } }
   return { check: check, onTv: onTv, demo: demo, fromPanel: fromPanel };

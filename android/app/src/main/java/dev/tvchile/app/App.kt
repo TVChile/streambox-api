@@ -164,7 +164,9 @@ class App : Application() {
     private var resumed: java.lang.ref.WeakReference<android.app.Activity>? = null
     /** La pantalla a la vista (o null): la usa el actualizador para ofrecer «Instalar» donde se esté. */
     internal fun front(): android.app.Activity? = resumed?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
-    private var started = 0
+    @Volatile private var started = 0
+    /** Cuántas pantallas de la app están a la vista (0 = la app está atrás o cerrada): la usa la actualización sola. */
+    internal fun visibleScreens() = started
     private var backAt = 0L // cuándo se dejó la app (ninguna pantalla a la vista)
     private fun installDex() {
         dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)
@@ -194,6 +196,7 @@ class App : Application() {
                 dev.tvchile.app.tv.Presence.screenStopped(a)
                 if (started == 0 && !a.isChangingConfigurations) dev.tvchile.app.tv.Presence.appStopped()
                 if (started == 0 && !a.isChangingConfigurations) runCatching { TimingReport.flush(this@App) }
+                if (started == 0 && !a.isChangingConfigurations) runCatching { Updater.onLeft(this@App) } // 1.9.493: actualizar sola
             }
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
