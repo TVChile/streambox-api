@@ -611,12 +611,9 @@ export async function famStatePush(c, req, body, features) {
   if (!p) return err(404, 'Ese perfil no está disponible en este equipo');
   if (p.locked) return err(403, 'Falta el PIN');
   const { s, ver } = await readState(c, p.id);
-  // Perfil recién estrenado en un equipo que ya tenía historial propio (sin familia): lo aprendido pasa al perfil
-  // (1 lectura más, solo mientras el perfil no tenga historial)
-  if (!p.isDevice && !Object.keys(s.hist).length) {
-    const d = await readState(c, `dev:${dev.id}`).catch(() => null);
-    if (d?.ver) { s.hist = { ...d.s.hist }; s.q = d.s.q.slice(); }
-  }
+  // 20-12 (el usuario: «me uní a una familia y se pasó todo lo que tengo guardado con el perfil de la familia, cosas que
+  // ellos no vieron»): lo aprendido por el equipo sin familia ya NO pasa a ningún perfil (antes se copiaba al primer
+  // perfil sin historial). Cada perfil aprende solo de lo suyo
   const touched = mergeEvents(s, body?.events);
   if (features) await features(s, touched).catch((e) => console.error('[familias] rasgos', e.message));
   const now = Date.now();
@@ -931,6 +928,76 @@ export async function famAdmin(c, req, body) {
   }
 }
 
+// 20-12 (el usuario: «me uní a una familia y se pasó todo lo que tengo guardado con el perfil de la familia y es
+// horrible, cosas que ellos no vieron»): una sola vez se quita de cada perfil lo que llegó COPIADO de un equipo de su
+// familia al unirse (lo que pasaba la app: Continuar viendo y Mi lista; lo que copiaba la API: el historial que usa el
+// algoritmo y las búsquedas). Se reconoce porque es idéntico a lo del equipo (misma clave y misma hora o la misma
+// entrada); lo que el perfil vio después no se toca. Consumo: una sola vez, las filas de las familias (decenas) y
+// 1 escritura por perfil limpiado + 1 de la marca
+export function undoCopied(s, d) {
+  let n = 0;
+  const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const dcw = new Map(d.cw.map((x) => [x.k, x]));
+  s.cw = s.cw.filter((x) => {
+    const y = dcw.get(x.k);
+    const copy = y && (x.at === y.at || (x.e && y.e && x.e.at != null && x.e.at === y.e.at && x.e.pos === y.e.pos));
+    if (!copy) return true;
+    s.cwDel[x.k] = Math.max(s.cwDel[x.k] || 0, x.at + 1);
+    n++;
+    return false;
+  });
+  const dl = new Map(d.list.map((x) => [x.k, x]));
+  const gone = new Set();
+  s.list = s.list.filter((x) => {
+    const y = dl.get(x.k);
+    if (!y || !(x.at === y.at || eq(x.e, y.e))) return true;
+    s.listDel[x.k] = Math.max(s.listDel[x.k] || 0, x.at + 1);
+    gone.add(x.k);
+    n++;
+    return false;
+  });
+  for (const [k, h] of Object.entries(s.hist)) {
+    const y = d.hist[k];
+    if (y && h.f === y.f) { delete s.hist[k]; n++; } // copiado del equipo (la misma primera vez)
+    else if (gone.has(k)) { if (!(h.l > 0)) { delete s.hist[k]; n++; } else h.li = 0; } // solo estaba por Mi lista
+  }
+  const dq = new Set(d.q.map((x) => `${x.q}|${x.at}`));
+  const q0 = s.q.length;
+  s.q = s.q.filter((x) => !dq.has(`${x.q}|${x.at}`));
+  n += q0 - s.q.length;
+  return n;
+}
+
+export async function famUndoAdopt(c) {
+  const FLAG = 'famfix:undoadopt1';
+  if (await c.db.prepare('SELECT 1 FROM kv WHERE key = ?').bind(FLAG).first()) return null;
+  const devs = (await c.db.prepare('SELECT id, family_id FROM fam_devices WHERE family_id IS NOT NULL').all()).results || [];
+  const profs = (await c.db.prepare('SELECT id, family_id FROM fam_profiles').all()).results || [];
+  const now = Date.now();
+  const writes = [];
+  let cleaned = 0;
+  for (const fam of new Set(devs.map((x) => x.family_id))) {
+    const dstates = [];
+    for (const x of devs.filter((y) => y.family_id === fam)) {
+      const d = await readState(c, `dev:${x.id}`).catch(() => null);
+      if (d?.ver) dstates.push(d.s);
+    }
+    if (!dstates.length) continue;
+    for (const p of profs.filter((y) => y.family_id === fam)) {
+      const { s, ver } = await readState(c, p.id);
+      if (!ver) continue;
+      let n = 0;
+      for (const d of dstates) n += undoCopied(s, d);
+      if (!n) continue;
+      cleaned += n;
+      writes.push(c.db.prepare('UPDATE fam_pstate SET data = ?, ver = ?, updated_at = ? WHERE profile_id = ?').bind(JSON.stringify(s), ver + 1, now, p.id));
+    }
+  }
+  writes.push(c.db.prepare('INSERT OR REPLACE INTO kv (key, value, fresh, expires) VALUES (?, ?, ?, ?)').bind(FLAG, JSON.stringify({ at: now, cleaned }), now + 3650 * DAY, now + 3650 * DAY));
+  await c.db.batch(writes);
+  return { cleaned, profiles: writes.length - 1 };
+}
+
 // Cron: códigos y visitas vencidos (tablas chicas; solo si hay algo que borrar)
 export async function famCleanup(c) {
   const now = Date.now();
@@ -941,4 +1008,6 @@ export async function famCleanup(c) {
     // Lo aprendido de un equipo sin familia que no se usa hace 6 meses (por la clave: solo lee esas filas)
     c.db.prepare("DELETE FROM fam_pstate WHERE profile_id >= 'dev:' AND profile_id < 'dev;' AND updated_at < ?").bind(now - 180 * DAY),
   ]);
+  const r = await famUndoAdopt(c).catch((e) => ({ error: e.message }));
+  if (r) console.log('[familias] copiado al unirse, quitado', JSON.stringify(r));
 }

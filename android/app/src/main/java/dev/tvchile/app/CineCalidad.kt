@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -79,10 +80,25 @@ object CineCalidad {
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
-            // 06-12: primero el camino rápido (~0,5 s, sin ventana); si no sirve, la ventana escondida de siempre
-            val fast = try { direct(code) } catch (e: NotFound) { throw e } catch (_: Exception) { null }
-            if (fast != null) return fast.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
-            val (url, headers) = synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") }) } } ?: throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
+            // 06-12: primero el camino rápido (~0,5 s, sin ventana). 20-12 (1.9.496): si en 2,5 s no salió, la ventana
+            // escondida parte A LA VEZ y el camino rápido sigue intentando: gana el primero (el otro se corta)
+            val won = java.util.concurrent.atomic.AtomicBoolean(false)
+            val fastJob = java.util.concurrent.FutureTask { direct(code) { won.get() } }
+            Thread(fastJob, "filemoon-rapido").apply { isDaemon = true }.start()
+            fun fastNow(waitMs: Long): Video? = try { fastJob.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                catch (_: java.util.concurrent.TimeoutException) { null }
+                catch (e: java.util.concurrent.ExecutionException) { (e.cause as? NotFound)?.let { throw it }; null }
+            fastNow(FAST_ALONE_MS)?.let { v -> won.set(true); return v.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) } }
+            val caught = if (fastJob.isDone) synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") }) } }
+                else synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") },
+                    stop = { fastJob.isDone && runCatching { fastJob.get() }.getOrNull() != null }) } }
+            won.set(true)
+            if (caught == null) {
+                // La ventana no lo dio (o el camino rápido ganó): lo del camino rápido, si salió
+                fastNow(1_000)?.let { v -> return v.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) } }
+                throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
+            }
+            val (url, headers) = caught
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
         }
@@ -157,41 +173,44 @@ object CineCalidad {
     private fun hosts() = fastHosts ?: listOf(filemoonBase, "https://filemoon.sx", "https://bysewihe.com", "https://bysekoze.com").distinct()
     internal var masterRetryMs = 1000L
 
-    // 20-12 (el usuario con One Piece: «da error y si doy Reintentar funciona»): Filemoon cambió su reproductor y ahora,
-    // antes de dar el video, pide una prueba de navegador (desafío + firma del equipo + cálculo, `/api/videos/access/*`).
-    // Sin esa prueba, `/api/videos/<código>` entrega una dirección FALSA: su CDN (SprintCDN) responde siempre 404 con su
-    // página de error. Esa prueba no se imita (es su protección anti-robots): la hace su propio reproductor en la ventana
-    // escondida. Al ver la dirección falsa se anota y, por 12 h, el camino rápido no se intenta (0 pedidos, la ventana
-    // parte al instante; antes se perdían ~4 s en 3 intentos inútiles y la carrera cortaba a los 8 s). Pasadas las 12 h
-    // se prueba UNA vez más (por si Filemoon lo vuelve a abrir).
-    private const val DECOY_SKIP_MS = 12L * 3_600_000
-    @Volatile private var decoyAt = 0L
-    private var prefs: android.content.SharedPreferences? = null
+    // 20-12 (1.9.494): Filemoon ahora, antes de dar el video, pide una prueba de navegador (desafío + firma del equipo +
+    // cálculo, `/api/videos/access/*`) que NO se imita (es su protección anti-robots): la hace su propio reproductor en
+    // la ventana escondida. Sin esa prueba, su CDN a veces responde «404 – SprintCDN» al master.
+    // 20-12, 2.ª vez (1.9.496, el usuario: «sigue habiendo error en One Piece»): ese 404 NO siempre es definitivo. En el
+    // Samsung el camino rápido dio ese 404 tres veces y 6 s después, con una dirección nueva, el video salió en 0,6 s; y
+    // en el HONOR, con el camino rápido apagado 12 h (lo que hacía la 1.9.494), solo quedaba la ventana escondida, que
+    // ahí no entrega el video: error siempre. Ahora nunca se apaga: por vuelta se pide una dirección nueva y el master 2
+    // veces (hasta `fastRounds` vueltas, ~10 s); y en `resolveCode` la ventana corre a la vez: gana el primero.
+    // Consumo: a Filemoon, como mucho ~12 pedidos chicos por capítulo y solo si su CDN da 404 (lo normal: 2)
+    internal var fastRounds = 4
     fun init(ctx: android.content.Context) {
-        if (prefs != null) return
-        prefs = ctx.applicationContext.getSharedPreferences("filemoon", android.content.Context.MODE_PRIVATE).also { decoyAt = it.getLong("decoyAt", 0L) }
+        // (1.9.494 guardaba aquí la marca de 12 h; se borra la que haya quedado)
+        runCatching { ctx.applicationContext.getSharedPreferences("filemoon", android.content.Context.MODE_PRIVATE).let { if (it.contains("decoyAt")) it.edit().clear().apply() } }
     }
-    internal fun decoyActive() = System.currentTimeMillis() - decoyAt in 0 until DECOY_SKIP_MS
-    internal fun resetDecoy() { decoyAt = 0L; prefs?.edit()?.remove("decoyAt")?.apply() }
-    private fun markDecoy() { decoyAt = System.currentTimeMillis(); prefs?.edit()?.putLong("decoyAt", decoyAt)?.apply() }
 
-    internal fun direct(code: String): Video? {
-        if (decoyActive()) return null
-        for (host in hosts()) {
-            val (st, body) = runCatching { http("$host/api/videos/$code", mapOf("Accept" to "application/json",
-                "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
-            if (st != 200) continue
-            val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
-            val title = runCatching { JSONObject(body).optString("title") }.getOrDefault("")
-            val headers = mapOf("Referer" to "$host/", "Origin" to host)
-            // Su CDN a veces responde 404 al primer pedido del master y al rato lo entrega
-            repeat(3) { i ->
-                val (mc, master) = runCatching { http(url, headers) }.getOrDefault(0 to "")
-                if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master, title), code)
-                if (mc == 404 && master.contains("SprintCDN", ignoreCase = true)) { markDecoy(); return null } // dirección falsa
-                if (i < 2) Thread.sleep(masterRetryMs)
+    internal fun direct(code: String, stop: () -> Boolean = { false }): Video? {
+        for (round in 0 until fastRounds) {
+            var answered = false
+            for (host in hosts()) {
+                if (stop()) return null
+                val (st, body) = runCatching { http("$host/api/videos/$code", mapOf("Accept" to "application/json",
+                    "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
+                if (st != 200) continue
+                val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
+                answered = true
+                val title = runCatching { JSONObject(body).optString("title") }.getOrDefault("")
+                val headers = mapOf("Referer" to "$host/", "Origin" to host)
+                // Su CDN a veces responde 404 al primer pedido del master y al rato lo entrega
+                for (i in 0 until 2) {
+                    if (stop()) return null
+                    val (mc, master) = runCatching { http(url, headers) }.getOrDefault(0 to "")
+                    if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master, title), code)
+                    if (i == 0) Thread.sleep(masterRetryMs)
+                }
+                break // esta dirección no sirvió: la próxima vuelta pide otra
             }
-            return null
+            if (!answered) return null // Filemoon no contestó (o el código no existe): queda la ventana
+            if (round < fastRounds - 1) { if (stop()) return null; Thread.sleep(masterRetryMs) }
         }
         return null
     }
@@ -265,6 +284,7 @@ object CineCalidad {
     // 05-12: la ventana escondida mide 640x360 (antes toda la pantalla: 1920x1080 en un TV). Filemoon entrega igual el
     // video (probado: 5,7 s a 640x360 y 5,5 s a 1920x1080) y en un TV lento hay mucho menos que dibujar
     private const val WIN_W = 640
+    private const val FAST_ALONE_MS = 2_500L // lo que se espera al camino rápido antes de abrir también la ventana
     private const val WIN_H = 360
 
     // ---------- 3: el reproductor de Filemoon en una ventana escondida ----------
@@ -277,7 +297,7 @@ object CineCalidad {
         return synchronized(windowLock) { runBlocking { capture(a, page, referer, isVideo, follow = true) } }
     }
 
-    private suspend fun capture(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean, follow: Boolean = false): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {
+    private suspend fun capture(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean, follow: Boolean = false, stop: () -> Boolean = { false }): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {
         if (a.isFinishing || a.isDestroyed) return@withContext null
         val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return@withContext null
         val got = CompletableDeferred<Pair<String, Map<String, String>>>()
@@ -307,7 +327,7 @@ object CineCalidad {
         web.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
             override fun onConsoleMessage(m: android.webkit.ConsoleMessage?): Boolean {
-                if (m != null && m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) note("consola: ${m.message()}")
+                if (m != null && (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR || m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.WARNING)) note("consola: ${m.message()}")
                 return true
             }
         }
@@ -315,6 +335,9 @@ object CineCalidad {
         // Como Chrome: el reproductor corre en un marco de otro dominio (bxpway.org…) que guarda cookies propias
         // (byse_viewer_id, byse_device_id) y el navegador interno de Android las bloquea de fábrica
         runCatching { android.webkit.CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) } }
+        // 20-12 (1.9.496): cada vez como un navegador recién abierto (como las pruebas desde la sesión, donde sí sale el
+        // video): sin lo que guardó Filemoon las veces anteriores (cookies, datos de la página) en sus dominios
+        freshSession(page)
         // Toques al centro (como una persona que aprieta «play»), cada 1,2 s hasta que aparezca el video
         val tap = object : Runnable {
             override fun run() {
@@ -339,7 +362,9 @@ object CineCalidad {
                     return empty()
                 }
                 if (done.get() || isJunk(u)) return empty()
-                if (request.isForMainFrame || u.contains("/api/") || u.contains(".m3u8")) note("${request.method} ${u.substringAfter("://").substringBefore('?')}")
+                // 20-12 (1.9.496): todo lo que pide (también scripts y marcos), para ver en qué paso se queda
+                val kind = if (request.isForMainFrame) "" else if (u.contains("/api/") || u.contains(".m3u8")) "" else "· "
+                note("$kind${request.method} ${u.substringAfter("://").substringBefore('?').take(90)}")
                 return null
             }
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, r: WebResourceResponse?) {
@@ -358,8 +383,10 @@ object CineCalidad {
             // el marco legítimo lo carga la página sola, sin toque
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 if (request == null) return false
+                // 20-12 (1.9.496): el marco del reproductor puede cargarse justo después de un toque (cuenta como «con
+                // toque»): un marco solo se frena si va a publicidad conocida
                 val block = if (request.isForMainFrame) request.url?.host != home && (!follow || request.hasGesture())
-                    else !follow && request.hasGesture()
+                    else isJunk(request.url?.toString() ?: "")
                 if (block) note("saltó y no se dejó (${if (request.isForMainFrame) "página" else "marco"}) ${request.url?.host}")
                 return block
             }
@@ -368,9 +395,15 @@ object CineCalidad {
             web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
-            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)
+            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop()) delay(100)
             if (got.isCompleted) got.await() else {
-                if (SystemClock.elapsedRealtime() - t0 > 8000) windowReport(a, page, ArrayList(log), shot(web), if (a.isDestroyed) "salió antes" else "no salió en ${TIMEOUT_MS / 1000} s")
+                if (!stop() && SystemClock.elapsedRealtime() - t0 > 8000) {
+                    // Cómo quedó la página por dentro (qué muestra, si armó el reproductor): 1 consulta a la propia ventana
+                    val probe = CompletableDeferred<String?>()
+                    runCatching { web.evaluateJavascript(PROBE_JS) { probe.complete(it) } }.onFailure { probe.complete(null) }
+                    val state = withTimeoutOrNull(1_500) { probe.await() }
+                    windowReport(a, page, ArrayList(log), state, if (a.isDestroyed) "salió antes" else "no salió en ${TIMEOUT_MS / 1000} s")
+                }
                 null
             }
         } finally {
@@ -385,21 +418,34 @@ object CineCalidad {
         }
     }
 
-    // Foto chica de lo que mostraba la ventana (~5 KB en JPEG): se ve si quedó un aviso, un captcha o la publicidad
-    private fun shot(web: WebView): String? = runCatching {
-        val w = web.width; val h = web.height
-        if (w <= 0 || h <= 0) return null
-        val bm = android.graphics.Bitmap.createBitmap(w / 3, h / 3, android.graphics.Bitmap.Config.RGB_565)
-        android.graphics.Canvas(bm).apply { scale(1f / 3, 1f / 3); web.draw(this) }
-        val out = java.io.ByteArrayOutputStream()
-        bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 45, out); bm.recycle()
-        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
-    }.getOrNull()
+    // 20-12 (1.9.496): en vez de la foto (en el equipo salía negra: la ventana dibuja con la tarjeta gráfica), lo que la
+    // página tiene por dentro: dirección, título, texto a la vista, si armó la app (#root) y sus marcos, si está visible
+    private const val PROBE_JS = "(function(){try{var r=document.getElementById('root');return JSON.stringify({u:location.href.slice(0,90)," +
+        "t:document.title,v:document.visibilityState,txt:((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,220)," +
+        "root:r?r.innerHTML.length:-1,ifr:Array.prototype.slice.call(document.querySelectorAll('iframe'),0,4).map(function(f){return (f.src||'').slice(0,90)})," +
+        "w:innerWidth,h:innerHeight,ua:navigator.userAgent.slice(0,70),jq:typeof window.$,sw:!!(navigator.serviceWorker&&navigator.serviceWorker.controller)})}catch(e){return 'error '+e}})()"
+
+    // Sin cookies ni datos de la página que hayan quedado de veces anteriores en el dominio del reproductor (la ventana
+    // parte como un navegador recién abierto). Solo esos dominios: lo de Mega y otras páginas no se toca
+    private fun freshSession(page: String) = runCatching {
+        val host = URL(page).host
+        val cm = android.webkit.CookieManager.getInstance()
+        for (h in (FILEMOON_SEEN + host).distinct()) {
+            val origin = "https://$h"
+            cm.getCookie(origin)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }?.forEach { name ->
+                cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                cm.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.$h")
+            }
+            android.webkit.WebStorage.getInstance().deleteOrigin(origin)
+        }
+        cm.flush()
+    }
+    private val FILEMOON_SEEN = listOf("bysedikamoum.com", "filemoon.sx", "bysewihe.com", "bysekoze.com", "bxpway.org")
 
     @Volatile private var lastReport = 0L
     /** Cuando la ventana no entrega el video: lo que pasó adentro va al registro (`/v1/diag?list=1` → `stalls`, «ventana»),
      *  como mucho 1 vez cada 10 min por equipo. 1 petición, solo si falla. */
-    private fun windowReport(a: Activity, page: String, log: List<String>, shot: String?, why: String) {
+    private fun windowReport(a: Activity, page: String, log: List<String>, state: String?, why: String) {
         val now = SystemClock.elapsedRealtime()
         if (lastReport != 0L && now - lastReport < 600_000) return
         lastReport = now
@@ -409,7 +455,7 @@ object CineCalidad {
             runCatching {
                 val j = JSONObject().put("k", "ventana").put("t", System.currentTimeMillis()).put("pagina", page.substringAfter("://"))
                     .put("por", why).put("navegador", webv).put("pasos", org.json.JSONArray(log))
-                shot?.let { j.put("foto", "data:image/jpeg;base64,$it") }
+                state?.let { j.put("estado", it.take(1500)) }
                 runBlocking { dev.tvchile.app.tv.Api.ensureConfig(app) }
                 val base = dev.tvchile.app.tv.Api.base().trimEnd('/')
                 if (base.isEmpty()) return@runCatching

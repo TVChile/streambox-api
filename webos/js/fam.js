@@ -66,29 +66,13 @@ var Fam = (function () {
     if (pid) put('fam_unlocked', pid);
     if (before !== pid) {
       if (window.Cat && Cat.profileChanged) Cat.profileChanged();
-      if (pid) adopt(pid);
       fire();
     }
     if (pid) sync().catch(function () {});
   }
 
-  // Al entrar a la familia, lo que el equipo tenía pasa al primer perfil que se elige (una vez)
-  function adopt(pid) {
-    if (get('fam_adopted') === '1') return;
-    put('fam_adopted', '1');
-    var cw = json('continueWatching', []), list = json('mylist', []);
-    if (!cw.length && !list.length) return;
-    var now = Date.now(), ev = [];
-    cw.slice().reverse().forEach(function (o) {
-      var kk = keyOf(o.type, o.id); if (!kk) return;
-      var e = { t: 'prog', k: kk, at: o.at || now, pos: o.pos || 0, dur: o.dur || 0, title: o.title || '', poster: o.poster || '', cw: o };
-      if (o.type === 'series') e.ep = (o.season || 0) + ':' + (o.episode || 0);
-      ev.push(e);
-    });
-    list.slice().reverse().forEach(function (it, i) { var kk = keyOf(it.type, it.id); if (kk) ev.push({ t: 'list', k: kk, on: true, at: now - list.length + i, item: it }); });
-    put('continueWatching@' + pid, JSON.stringify(cw)); put('mylist@' + pid, JSON.stringify(list));
-    enqueue(pid, ev);
-  }
+  // 20-12: al entrar a una familia ya no se pasa nada de la TV a ningún perfil (cada perfil parte con lo suyo; lo de la
+  // TV queda aparte y vuelve si sale de la familia). Antes `adopt` lo pasaba al primer perfil elegido.
 
   // ---------- Eventos ----------
   var KEY_RE = /^(movie|series):(tt\d+|[\w.~-]{1,80})$/;
@@ -246,6 +230,6 @@ var Fam = (function () {
     activeId: activeId, active: active, ticket: ticket, sendId: sendId, DEV: DEV, suffix: suffix, k: k, needsPin: needsPin, markUnlocked: function (pid) { put('fam_unlocked', pid); },
     select: select, keyOf: keyOf, event: event, sync: sync, call: call, hello: hello, listen: listen, keypad: keypad, setKeypad: setKeypad,
     cwChanged: cwChanged, onOpen: onOpen,
-    leave: function () { return call('leave').then(function () { select(null); put('fam_adopted', null); }); }
+    leave: function () { return call('leave').then(function () { select(null); }); }
   };
 })();

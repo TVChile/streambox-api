@@ -157,38 +157,15 @@ object Family {
         ed.apply()
         if (before != pid) {
             Api.profileChanged(ctx)
-            if (pid != null) adoptLocal(ctx, pid)
             fireChanged()
         }
         if (pid != null) scope.launch { runCatching { sync(ctx) } }
     }
 
-    // Al entrar a la familia, lo que el equipo tenía (Continuar viendo y Mi lista, sin perfil) pasa al primer perfil que
-    // se elige, una sola vez (decidido con el usuario)
-    private fun adoptLocal(ctx: Context, pid: String) {
-        val p = prefs(ctx)
-        if (p.getBoolean("adopted", false)) return
-        p.edit().putBoolean("adopted", true).apply()
-        val cw = ContinueWatching.loadRaw(ctx, "")
-        val list = MyList.loadRaw(ctx, "")
-        if (cw.isEmpty() && list.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val ev = ArrayList<JSONObject>()
-        // Del más viejo al más nuevo: así en la API queda el mismo orden
-        for (o in cw.reversed()) {
-            val k = keyOf(o.optString("type"), o.optString("id")) ?: continue
-            ev += JSONObject().put("t", "prog").put("k", k).put("at", o.optLong("at", now)).put("pos", o.optDouble("pos")).put("dur", o.optDouble("dur"))
-                .put("title", o.optString("title")).put("poster", o.optString("poster")).put("cw", o)
-                .apply { if (o.optString("type") == "series") put("ep", "${o.optInt("season")}:${o.optInt("episode")}") }
-        }
-        list.reversed().forEachIndexed { i, it ->
-            val k = keyOf(it.type, it.id) ?: return@forEachIndexed
-            ev += JSONObject().put("t", "list").put("k", k).put("on", true).put("at", now - list.size + i).put("item", MyList.itemJson(it))
-        }
-        ContinueWatching.replace(ctx, "@$pid", cw)
-        MyList.replace(ctx, "@$pid", list)
-        enqueue(ctx, pid, ev)
-    }
+    // 20-12 (el usuario: «me uní a una familia y se pasó todo lo que tengo guardado con el perfil de la familia, cosas que
+    // ellos no vieron»): al entrar a una familia ya NO se pasa nada del equipo a ningún perfil. Cada perfil parte con lo
+    // suyo; lo del equipo (Continuar viendo y Mi lista sin perfil) queda guardado aparte y vuelve si sale de la familia.
+    // (Antes: `adoptLocal`, del 14-12, lo pasaba al primer perfil elegido.)
 
     // ---------- Eventos (lo que cambia en el equipo se manda a la API) ----------
 
@@ -380,7 +357,6 @@ object Family {
     suspend fun leave(ctx: Context) {
         call(ctx, "leave")
         select(ctx, null)
-        prefs(ctx).edit().putBoolean("adopted", false).apply()
     }
 
     /** ¿Mostrar los números en pantalla para el PIN y los códigos? (TV sin teclas numéricas; se recuerda) */

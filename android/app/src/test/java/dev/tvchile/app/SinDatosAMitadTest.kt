@@ -147,6 +147,44 @@ class SinDatosAMitadTest {
         } finally { suelta.countDown(); srv.close() }
     }
 
+    // 20-12 (el usuario: «en Continuar viendo se queda atrasado, debería guardar de inmediato lo que se está viendo,
+    // aunque se vea poco»): apenas el video se ve queda en «Continuar viendo» (sin salir del reproductor) y se sigue
+    // guardando mientras suena
+    @Test fun continuarViendoSeGuardaApenasParte() {
+        var port = 0
+        val srv = Srv { path, out, s ->
+            when {
+                path.startsWith("/v1/series/tt7440726/play") -> send(out, s, "application/json", play(port, "127.0.0.1", "a", 0, 0))
+                path.startsWith("/a/") -> video(path, out, s) { false }
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            dev.tvchile.app.tv.SinRed.aplicar()
+            decoders()
+            val req = JSONObject(intent(ctx, port).getStringExtra(PlayerActivity.EXTRA_REQUEST)!!).put("native", true).put("name", "Su Señoría").put("show", "Su Señoría")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup()
+            val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun entry() = dev.tvchile.app.tv.ContinueWatching.load(ctx).firstOrNull { it.optString("id") == "tt7440726" }
+            var firstSeenAt = -1L
+            var firstClock = 0L
+            val t = System.currentTimeMillis() + 60_000
+            // hasta 22 s (del reloj de la app) después del primer guardado: el siguiente es a los 20 s
+            while (System.currentTimeMillis() < t && pos(act) < 56_000 && f(act, "failed") != true && (firstSeenAt < 0 || SystemClock.elapsedRealtime() - firstClock < 22_000)) {
+                f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }
+                loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(5)
+                if (firstSeenAt < 0 && entry() != null) { firstSeenAt = pos(act); firstClock = SystemClock.elapsedRealtime() }
+            }
+            assertTrue("no se guardó apenas partió (a los ${firstSeenAt} ms del video)", firstSeenAt in 0..3_000)
+            assertEquals(1, entry()!!.optInt("episode"))
+            assertTrue("no se siguió guardando mientras sonaba (${entry()!!.optDouble("pos")} s)", entry()!!.optDouble("pos") * 1000 > firstSeenAt + 5_000)
+            c.pause().stop().destroy(); loop.idle()
+        } finally { suelta.countDown(); srv.close() }
+    }
+
     @Test fun servidorQueNoVuelvePasaAOtraFuenteEnElMismoPunto() {
         var port = 0
         val srv = Srv { path, out, s ->

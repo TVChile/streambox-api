@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,9 +37,20 @@ class ContinuarViendoTest {
         assertEquals(0.0, o.optDouble("pos"), 0.01)
     }
 
-    @Test fun serieNuevaConPocosSegundosNoEntra() {
-        ContinueWatching.save(ctx, req(1, 3), 10_000, 3_000_000)
-        assertNull(entry())
+    // 20-12 (el usuario: «debería guardar de inmediato lo que se está viendo, aunque se vea poco»): ya no hay mínimo
+    @Test fun serieNuevaConPocosSegundosEntraAlTiro() {
+        ContinueWatching.save(ctx, req(1, 3), 10_000, 3_000_000, push = false)
+        val o = entry()!!
+        assertEquals(3, o.optInt("episode"))
+        assertEquals(10.0, o.optDouble("pos"), 0.01)
+        // y el progreso se sigue guardando mientras se ve
+        ContinueWatching.save(ctx, req(1, 3), 70_000, 3_000_000, push = false)
+        assertEquals(70.0, entry()!!.optDouble("pos"), 0.01)
+    }
+
+    @Test fun peliculaConPocosSegundosEntra() {
+        ContinueWatching.save(ctx, peli("ttP"), 5_000, 6_000_000)
+        assertEquals("ttP", ids().first())
     }
 
     // 13-12 (pedido del usuario): un título anclado se queda en su lugar aunque se vean otros; al terminarlo sale

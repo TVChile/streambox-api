@@ -29,6 +29,7 @@ class FamilyTest {
     private val posted = CopyOnWriteArrayList<JSONObject>() // eventos que llegaron a /v1/fam/state
     private val devs = CopyOnWriteArrayList<String>() // cabeceras X-Dev que llegaron
     private val to = CopyOnWriteArrayList<String>() // a nombre de quién llegó cada envío a /v1/fam/state (p)
+    private val postedTo = CopyOnWriteArrayList<Pair<String, JSONObject>>() // cada evento con su perfil
     private val homes = CopyOnWriteArrayList<String>() // pedidos de /v1/home
     @Volatile private var p2State = """{"profile":"p2","ver":3,"cw":[{"k":"movie:tt9","at":5,"e":{"id":"tt9","type":"movie","title":"Del celular","pos":600,"dur":5400,"at":5}}],"list":[{"k":"series:tt8","at":4,"e":{"id":"tt8","type":"series","title":"Serie","year":2020,"poster":""}}],"cwDel":{},"listDel":{}}"""
 
@@ -58,10 +59,10 @@ class FamilyTest {
                             path.startsWith("/v1/fam/state") && method == "POST" -> {
                                 val b = JSONObject(bodyIn); val ev = b.getJSONArray("events")
                                 to += b.getString("p")
-                                for (i in 0 until ev.length()) posted += ev.getJSONObject(i)
-                                // Responde lo del perfil como lo dejaría la API: el Continuar viendo mandado
+                                for (i in 0 until ev.length()) { posted += ev.getJSONObject(i); postedTo += b.getString("p") to ev.getJSONObject(i) }
+                                // Responde lo del perfil como lo dejaría la API: el Continuar viendo mandado A ESE perfil
                                 val cw = JSONArray()
-                                for (e in posted) if (e.optString("t") == "prog" && e.opt("cw") is JSONObject) cw.put(JSONObject().put("k", e.getString("k")).put("at", e.getLong("at")).put("e", e.getJSONObject("cw")))
+                                for ((who, e) in postedTo) if (who == b.getString("p") && e.optString("t") == "prog" && e.opt("cw") is JSONObject) cw.put(JSONObject().put("k", e.getString("k")).put("at", e.getLong("at")).put("e", e.getJSONObject("cw")))
                                 JSONObject().put("profile", b.getString("p")).put("ver", posted.size).put("cw", cw).put("list", JSONArray()).toString()
                             }
                             path.startsWith("/v1/fam/state") -> if (path.contains("p=p2")) p2State else """{"profile":"p1","ver":0,"cw":[],"list":[]}"""
@@ -140,12 +141,12 @@ class FamilyTest {
         assertEquals("p1", Family.activeId(ctx)) // recién unido: queda en «Casa»
         assertTrue(devs.first().matches(Regex("[0-9a-f]{32}\\.[0-9a-f]{64}")))
 
-        // Lo que tenía el equipo pasa al primer perfil y se manda a la API
-        assertEquals("tt1", ContinueWatching.load(ctx).single().optString("id"))
-        assertEquals("tt2", MyList.load(ctx).single().id)
+        // 20-12 (el usuario: «me uní a una familia y se pasó todo lo que tengo guardado con el perfil de la familia, cosas
+        // que ellos no vieron»): lo que tenía el equipo NO pasa al perfil ni se manda a su nombre
+        assertTrue(ContinueWatching.load(ctx).isEmpty())
+        assertTrue(MyList.load(ctx).isEmpty())
         Family.sync(ctx)
-        assertTrue(posted.any { it.optString("t") == "prog" && it.optString("k") == "movie:tt1" })
-        assertTrue(posted.any { it.optString("t") == "list" && it.optString("k") == "movie:tt2" && it.optBoolean("on") })
+        assertTrue(postedTo.none { (who, e) -> who == "p1" && (e.optString("k") == "movie:tt1" || e.optString("k") == "movie:tt2") })
 
         // Ver algo con el perfil: va a la API con su progreso y el orden
         posted.clear()
@@ -172,7 +173,7 @@ class FamilyTest {
         assertEquals("tt8", MyList.load(ctx).single().id)
         assertTrue(SearchKit.recent(ctx).isEmpty())
         Family.select(ctx, "p1")
-        assertTrue(ContinueWatching.load(ctx).none { it.optString("id") == "tt9" })
+        assertTrue(ContinueWatching.load(ctx).none { it.optString("id") == "tt9" || it.optString("id") == "tt1" })
         assertEquals(listOf("dune"), SearchKit.recent(ctx))
         // Lo del equipo sin perfil sigue ahí (si sale de la familia, vuelve a lo de antes)
         Family.select(ctx, null)

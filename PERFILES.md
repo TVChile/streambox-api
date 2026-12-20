@@ -49,7 +49,7 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
   mostró así y el usuario no lo objetó). Sus perfiles aparecen en mi TV **en la misma fila** que los míos, con «Visita»
   debajo. Lo que vea se guarda en **su** perfil. Ninguna familia ve el historial de la otra. Termina sola, o antes desde
   mi TV o desde su celular.
-- **Al unirse**, lo que el equipo ya tenía en «Continuar viendo» y «Mi lista» pasa al perfil que se elija primero.
+- **Al unirse**, lo del equipo NO pasa a ningún perfil (20-12, pedido del usuario: «se pasó todo lo que tengo guardado con el perfil de la familia, cosas que ellos no vieron»): cada perfil parte con lo suyo; lo del equipo («Continuar viendo», «Mi lista», gustos) queda aparte y vuelve si sale de la familia. Lo que ya se había copiado lo quitó la API una sola vez (`famUndoAdopt`, en la limpieza del cron).
 - **Algoritmo**: **sin preguntas al crear el perfil y sin botones de me gusta / no me gusta**. Aprende solo mirando
   (ver «El algoritmo»).
 
@@ -131,7 +131,7 @@ debe tener un feed y a otro día otro»).** Lo que se vio en la base: «Casa» t
   y lo buscado igual que con perfil (`POST /v1/fam/state` con `p: "dev"`, respuesta corta `{profile, ver}`) y piden el
   inicio con `p=dev` + `X-Dev`. Continuar viendo y Mi lista siguen solo en el equipo. La 1.ª vez con la versión nueva
   mandan lo que el equipo ya tenía (Continuar viendo, Mi lista, búsquedas recientes; una sola vez, `devSeeded`). Al
-  entrar a una familia, lo aprendido del equipo pasa al primer perfil que todavía no tenga historial (la API, sola).
+  entrar a una familia, lo aprendido del equipo ya NO pasa a ningún perfil (20-12; antes pasaba al primer perfil sin historial).
   Lo de un equipo que no se usa en 6 meses se borra (cron); al «olvidar» un equipo en el panel, también.
 - **Series por lo que dice el capítulo**: ir en el 3×5 cuenta como ~20 capítulos vistos (temporadas de ~8, a la baja),
   aunque se hayan visto en otro equipo o antes de esta versión.
@@ -288,7 +288,7 @@ Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escritu
   (`keypad`). `hello` al abrir (`TvActivity`/`MainActivity`, como mucho 1 cada 10 min).
 - «Continuar viendo» (`tv`/`continue@<perfil>`), «Mi lista» (`mylist`/`items@<perfil>`) y búsquedas recientes
   (`search`/`recent@<perfil>`) se guardan por perfil; sin perfil, las de siempre. Al entrar a una familia, lo que tenía el
-  equipo pasa al primer perfil elegido (una vez, `adopted`). Cada cambio es un evento (`prog`, `cword`, `cwset`, `cwdel`,
+  equipo ya no pasa a ningún perfil (20-12; antes al primer perfil elegido, `adopted`). Cada cambio es un evento (`prog`, `cword`, `cwset`, `cwdel`,
   `list`, `q`) que se manda junto a los 2 s; sin internet queda en la cola y se reintenta (30 s → 15 min).
 - Inicio por perfil (`Api.home`: `&p=&t=` + `X-Dev`, guardado aparte `home_cache_<perfil>.bin`); las filas del perfil
   (`parati~`, `porque~`, `porquelista~`, `saga~`, `masde~`, `volver~`) pasan tal cual en `Api.arrange`; con inicio del perfil

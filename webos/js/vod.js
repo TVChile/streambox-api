@@ -525,7 +525,7 @@ var Vod = (function () {
     updateProgress();
     checkSkip();
     checkNext();
-    if (Date.now() - (saveAt || 0) > 30000) saveProgress();
+    if (Date.now() - (saveAt || 0) > 20000 || cwKey !== cwKeyNow()) saveProgress(false);
   }
 
   // Vigilante de arranque (1.9.362): sin imagen a los 20 s y nada llegó en 10 s, o a los 45 s: ese enlace no sirve.
@@ -656,14 +656,21 @@ var Vod = (function () {
   }
 
   // ---------- «Continuar viendo» (ContinueWatching.save) ----------
-  var saveAt = 0;
-  function saveProgress() {
+  // 20-12 (Android 1.9.496, el usuario: «en Continuar viendo se queda atrasado, debería guardar de inmediato lo que se
+  // está viendo, aunque se vea poco»): apenas el video se ve (y al pasar a otro capítulo) queda en la fila y se manda al
+  // perfil; mientras suena se guarda cada 20 s solo en la TV; al salir o terminar, también al perfil. Sin mínimo de 30 s
+  // (lo que nunca llegó a verse no se guarda: `loaded`). Antes se mandaba al perfil cada 30 s
+  var saveAt = 0, cwKey = null;
+  function cwKeyNow() { return d ? d.id + ':' + (req.season || 0) + ':' + (req.episode || 0) : ''; }
+  function saveProgress(final) {
     if (!cur || !loaded || !video.duration || !isFinite(video.duration)) return;
     saveAt = Date.now();
+    var push = final !== false || cwKey !== cwKeyNow();
+    cwKey = cwKeyNow();
     var pos = video.currentTime, dur = video.duration, id = d.id;
     var all = Cat.cwLoad(), before = all.filter(function (o) { return o.id === id; })[0];
     var list = all.filter(function (o) { return o.id !== id; });
-    var done = dur > 0 && pos / dur > 0.93, early = pos < 30;
+    var done = dur > 0 && pos / dur > 0.93;
     var entry = function (s, e, epTitle, p, du) {
       var o = { id: id, type: d.type === 'series' ? 'series' : 'movie', title: d.title, poster: d.poster || '', backdrop: Cat.backOf(d) || '', pos: p, dur: du, at: Date.now() };
       if (o.type === 'series') { o.season = s; o.episode = e; o.epTitle = epTitle; }
@@ -673,13 +680,13 @@ var Vod = (function () {
     if (isSeries()) {
       var ep = curEp(), title = d.title + ' · T' + req.season + ':E' + req.episode + (ep && ep.title ? ' ' + ep.title : '');
       if (done) { var n = nextEp(); if (n) list.unshift(entry(n.season, n.episode, d.title + ' · T' + n.season + ':E' + n.episode + (n.title ? ' ' + n.title : ''), 0, 0)); }
-      else if (!early || before) list.unshift(entry(req.season, req.episode, title, pos, dur));
-    } else if (!done && !early) list.unshift(entry(0, 0, '', pos, dur));
+      else list.unshift(entry(req.season, req.episode, title, pos, dur));
+    } else if (!done) list.unshift(entry(0, 0, '', pos, dur));
     var out = Cat.cwTrim(Cat.cwPlace(list)); // 14-12: lo oculto por la API no cuenta ni se borra
     try { localStorage.setItem(Fam.k('continueWatching'), JSON.stringify(out)); } catch (e) {}
     // 14-12 (familias): lo visto va al perfil (Continuar viendo y el historial que usa el algoritmo)
     var kk = Fam.keyOf(isSeries() ? 'series' : 'movie', id);
-    if (kk) Fam.cwChanged(all, out, { k: kk, id: id, pos: pos, dur: dur, done: done, title: d.title, poster: d.poster || '', year: d.year || 0, ep: isSeries() ? req.season + ':' + req.episode : undefined });
+    if (kk && push) Fam.cwChanged(all, out, { k: kk, id: id, pos: pos, dur: dur, done: done, title: d.title, poster: d.poster || '', year: d.year || 0, ep: isSeries() ? req.season + ':' + req.episode : undefined });
   }
 
   // ---------- controles ----------

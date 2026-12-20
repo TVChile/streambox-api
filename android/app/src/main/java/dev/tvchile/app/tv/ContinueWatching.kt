@@ -13,7 +13,11 @@ object ContinueWatching {
     // id del título (ttXXXX) desde el path "/movies/ttX" o "/series/ttX"
     private fun idOf(path: String) = path.substringAfterLast('/')
 
-    fun save(ctx: Context, req: JSONObject, posMs: Long, durMs: Long) {
+    // 20-12 (el usuario: «en Continuar viendo se queda atrasado, debería guardar de inmediato lo que se está viendo, aunque
+    // se vea poco»): el reproductor guarda apenas parte el video y cada 20 s mientras se ve (`push` = false: solo en el
+    // equipo), y al salir. Ya no hay mínimo de 30 s: lo que se abrió y se vio un poco queda en la fila (un título que
+    // nunca llegó a verse no lo guarda el reproductor). `push`: además se manda al perfil (API), al partir y al salir.
+    fun save(ctx: Context, req: JSONObject, posMs: Long, durMs: Long, push: Boolean = true) {
         val path = req.optString("path")
         val id = idOf(path)
         if (id.isEmpty()) return
@@ -23,9 +27,8 @@ object ContinueWatching {
         val all = loadAll(ctx)
         val before = all.firstOrNull { it.optString("id") == id }
         val list = all.filter { it.optString("id") != id }.toMutableList()
-        // Terminado (>93 %) o casi al empezar (<30 s): una película no queda en "Continuar viendo"
+        // Terminado (>93 %): una película no queda en "Continuar viendo"
         val done = dur > 0 && pos / dur > 0.93
-        val tooEarly = pos < 30
         fun entry(season: Int, episode: Int, epTitle: String, p: Double, d: Double) = JSONObject().apply {
             put("id", id)
             put("type", type)
@@ -51,14 +54,15 @@ object ContinueWatching {
             val s = req.optInt("season"); val e = req.optInt("episode")
             if (done) {
                 nextEpisode(req, s, e)?.let { (ns, ne, nt) -> list.add(0, entry(ns, ne, nt, 0.0, 0.0)) }
-            } else if (!tooEarly || before != null) {
+            } else {
                 list.add(0, entry(s, e, req.optString("title"), pos, dur))
             }
-        } else if (!done && !tooEarly) {
+        } else if (!done) {
             list.add(0, entry(0, 0, "", pos, dur))
         }
         val out = trim(ctx, placePinned(list))
         save(ctx, out)
+        if (!push) return
         // 14-12 (familias): lo visto va al perfil (Continuar viendo y el historial que usa el algoritmo)
         Family.keyOf(type, id)?.let { k ->
             val now = System.currentTimeMillis()

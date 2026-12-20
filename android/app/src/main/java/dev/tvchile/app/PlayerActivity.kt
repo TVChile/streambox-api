@@ -144,6 +144,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // ningún trozo se abandonó recién a los 20 s): sin imagen a los 9 s y sin llegar NADA en los últimos 7 s → muda
         // (antes 20 s / 10 s); y el tope, 30 s (antes 45). Lento pero llegando no se toca (rescate rápido aparte)
         const val START_QUIET_MS = 9_000L
+        const val CW_EVERY_MS = 20_000L // «Continuar viendo»: cada cuánto se guarda en el equipo mientras se ve (20-12)
         const val START_QUIET_GAP_MS = 7_000L
         const val START_MAX_MS = 30_000L
         // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
@@ -402,10 +403,31 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private val ticker = object : Runnable {
         override fun run() {
             updateProgress()
+            cwTick()
             // Torrent cargando: cuánta gente y a qué velocidad (para que se vea que avanza)
             if (link?.torrent != null && player?.playbackState == Player.STATE_BUFFERING) Torrent.statusText()?.takeIf { showSources }?.let { showStatus(it) }
             ui.postDelayed(this, 500)
         }
+    }
+
+    // 20-12 (el usuario: «en Continuar viendo se queda atrasado, debería guardar de inmediato lo que se está viendo,
+    // aunque se vea poco»): apenas el video se ve (y al pasar a otro capítulo) queda en «Continuar viendo» y se manda al
+    // perfil; mientras sigue sonando se guarda cada 20 s solo en el equipo (0 peticiones); al salir, como siempre.
+    // Consumo: 1 petición más por título o capítulo abierto (la del comienzo).
+    private var cwKey: String? = null
+    private var cwAt = 0L
+    private var cwPlayed = false // el video llegó a verse (lo que nunca se vio no entra a «Continuar viendo»)
+    private fun cwTick() {
+        if (!req.optBoolean("native") || req.optBoolean("live")) return
+        val p = player ?: return
+        if (!p.isPlaying) return // sonando = se está viendo (no mientras carga)
+        val key = req.optString("path") + ":" + req.optInt("season") + ":" + req.optInt("episode")
+        val now = SystemClock.elapsedRealtime()
+        val first = key != cwKey
+        if (!first && now - cwAt < CW_EVERY_MS) return
+        cwKey = key; cwAt = now; cwPlayed = true
+        val dur = p.duration.takeIf { it > 0 } ?: 0L
+        runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, p.currentPosition, dur, push = first) }
     }
 
     // ua: el agente con que se pide el video. Los enlaces "atados" de videoapi.la (i=0.3) solo responden al MISMO
@@ -4826,7 +4848,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             }
             .toString()
         // App nativa de TV: además de avisar a la web, se guarda el progreso en el equipo para "Continuar viendo"
-        if (req.optBoolean("native") && !req.optBoolean("live")) runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, pos, dur) }
+        if (req.optBoolean("native") && !req.optBoolean("live") && cwPlayed) runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, pos, dur) }
     }
 
     override fun onStart() {

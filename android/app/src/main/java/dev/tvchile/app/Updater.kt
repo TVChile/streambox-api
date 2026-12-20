@@ -57,7 +57,10 @@ object Updater {
             // sesiones de instalación preparadas por una vez anterior que no se confirmaron: se sueltan (nunca la de una
             // instalación sola que va en camino: `sessionLock`)
             synchronized(sessionLock) {
-                if (!silentCommitted) runCatching { a.packageManager.packageInstaller.mySessions.forEach { runCatching { a.packageManager.packageInstaller.abandonSession(it.sessionId) } } }
+                // (nunca la que «Buscar actualizaciones» acaba de preparar: si no, «Instalar» fallaba con «Caller has no
+                // access to session», visto en los registros del 19 y 20-12)
+                val keep = synchronized(stageLock) { staged?.second }
+                if (!silentCommitted) runCatching { a.packageManager.packageInstaller.mySessions.forEach { if (it.sessionId != keep) runCatching { a.packageManager.packageInstaller.abandonSession(it.sessionId) } } }
             }
             runCatching { scheduleSilent(a) }
             runCatching { a.getSharedPreferences("update", Context.MODE_PRIVATE).let { p -> if (p.all.isNotEmpty()) p.edit().clear().apply() } }
@@ -174,6 +177,14 @@ object Updater {
     // sobre una película: al salir de ella). Si ya está al día, no se muestra nada. Consumo: 1 consulta a Pages + la APK
     fun askedByPanel(ctx: Context) {
         if (!::app.isInitialized) app = ctx.applicationContext as Application
+        // 20-12 (1.9.496, el usuario: «no se actualiza automáticamente silenciosamente, sino que aparece el popup para
+        // actualizar»): el pedido del panel mostraba SIEMPRE el cuadro «Instalar». En Android 12 o más ahora va por la
+        // actualización sola: se baja de fondo y se instala sin preguntar apenas la app queda atrás (2 min, `onLeft`);
+        // si Android exige preguntar (la versión instalada no la puso la app), el aviso sale una sola vez (`askOnce`)
+        if (silentSupported() && Build.FINGERPRINT != "robolectric") {
+            Thread({ runCatching { silentRun(ctx, local = false) } }, "actualizar-pedido").apply { priority = Thread.MIN_PRIORITY }.start()
+            return
+        }
         if (working) return
         state?.file?.let { if (it.exists()) { publish(state!!, offer = true); return } } // ya estaba bajada
         working = true
@@ -435,7 +446,11 @@ object Updater {
         if (DownloadService.busy()) return // una descarga en marcha: no se corta
         val p = autoPrefs()
         if (!ownInstaller(app)) { // Android exige preguntar: una vez, la próxima vez que se abra la app
-            if (p.getInt("askCode", 0) != code) p.edit().putInt("askCode", code).apply()
+            if (p.getInt("askCode", 0) != code) {
+                p.edit().putInt("askCode", code).apply()
+                val by = runCatching { app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName }.getOrNull()
+                report("sola: la versión instalada la puso «$by»: Android pide confirmar una vez")
+            }
             return
         }
         val tries = if (p.getInt("triedCode", 0) == code) p.getInt("tries", 0) else 0

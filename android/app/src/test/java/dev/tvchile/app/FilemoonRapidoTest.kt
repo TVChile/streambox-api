@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -56,7 +57,6 @@ class FilemoonRapidoTest {
         val base = "http://127.0.0.1:${srv.localPort}"
         CineCalidad.fastHosts = listOf(base)
         CineCalidad.masterRetryMs = 10
-        CineCalidad.resetDecoy()
         thread(isDaemon = true) {
             while (!srv.isClosed) {
                 val s = runCatching { srv.accept() }.getOrNull() ?: break
@@ -66,6 +66,8 @@ class FilemoonRapidoTest {
                         val path = head.firstOrNull()?.split(" ")?.getOrNull(1) ?: "/"
                         val (st, body) = when {
                             path == "/api/videos/falsa" -> { apiHits.incrementAndGet(); 200 to JSONObject().put("playback", playback("$base/hls/falsa.m3u8", version)).toString() }
+                            // la 1.ª dirección da el 404 de SprintCDN; la 2.ª (vuelta siguiente) entrega el video
+                            path == "/api/videos/tarda" -> { val n = apiHits.incrementAndGet(); 200 to JSONObject().put("playback", playback(if (n == 1) "$base/hls/falsa.m3u8" else "$base/hls/master.m3u8", version)).toString() }
                             path == "/hls/falsa.m3u8" -> 404 to "<!doctype html><title>404 – SprintCDN</title>"
                             path == "/api/videos/abc123" -> 200 to JSONObject().put("playback", playback("$base/hls/master.m3u8", version)).toString()
                             path == "/hls/master.m3u8" && masterHits.incrementAndGet() == 1 -> 404 to "no"
@@ -82,7 +84,7 @@ class FilemoonRapidoTest {
         }
     }
 
-    @After fun down() { CineCalidad.fastHosts = null; CineCalidad.resetDecoy(); srv.close() }
+    @After fun down() { CineCalidad.fastHosts = null; CineCalidad.fastRounds = 4; srv.close() }
 
     @Test fun descifraYEligeEspanol() {
         val v = CineCalidad.direct("abc123")!!
@@ -100,15 +102,24 @@ class FilemoonRapidoTest {
         assertNull(CineCalidad.direct("nada"))
     }
 
-    // 20-12: Filemoon entrega una dirección falsa si no se pasa su prueba de navegador (SprintCDN da 404 siempre):
-    // se deja el camino rápido a la 1.ª respuesta y por 12 h no se le vuelve a pedir nada (la ventana parte al tiro)
-    @Test fun direccionFalsaSeDejaAlTiroYNoSeRepite() {
-        val t0 = System.nanoTime()
+    // 20-12 (1.9.496): el «404 – SprintCDN» no siempre es definitivo (en el Samsung, 6 s después con una dirección nueva
+    // el video salió): se pide una dirección nueva por vuelta, nunca se apaga el camino rápido
+    @Test fun el404SeReintentaConUnaDireccionNueva() {
+        val v = CineCalidad.direct("tarda")!!
+        assertEquals("http://127.0.0.1:${srv.localPort}/hls/master.m3u8", v.url)
+        assertEquals(2, apiHits.get())
+    }
+
+    @Test fun siSiempreDa404SeRindeTrasLasVueltas() {
+        CineCalidad.fastRounds = 3
         assertNull(CineCalidad.direct("falsa"))
+        assertEquals(3, apiHits.get())
+        apiHits.set(0)
+        assertNotNull(CineCalidad.direct("abc123")) // y no queda apagado: el siguiente sí se intenta
+    }
+
+    @Test fun seCortaSiLaVentanaGano() {
+        assertNull(CineCalidad.direct("falsa") { apiHits.get() >= 1 })
         assertEquals(1, apiHits.get())
-        assertEquals(true, CineCalidad.decoyActive())
-        assertNull(CineCalidad.direct("abc123")) // ni siquiera se pregunta
-        assertEquals(0, masterHits.get())
-        assertEquals(true, (System.nanoTime() - t0) / 1_000_000 < 2_000)
     }
 }

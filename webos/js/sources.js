@@ -114,41 +114,41 @@ var Src = (function () {
     for (var i = 0; i < a.length; i++) if (/^es/i.test(a[i].lang) || /espa|latino/i.test(a[i].name)) return a[i].name;
     throw nf('Filemoon: sin audio latino');
   }
-  // 20-12 (como CineCalidad.kt): Filemoon ahora pide una prueba de navegador antes de dar el video y sin ella
-  // entrega una dirección FALSA (su CDN SprintCDN responde siempre 404). La prueba no se imita y la TV no tiene la
-  // ventana escondida de Android: al ver la dirección falsa se anota y por 12 h Filemoon se salta al instante (antes se
-  // perdían ~4–8 s por intento antes de pasar a otra fuente). Pasadas las 12 h se prueba una vez más
-  var FM_DECOY_MS = 12 * 3600000;
-  function fmDecoy() { try { var t = +localStorage.getItem('fm_decoy') || 0; return Date.now() - t >= 0 && Date.now() - t < FM_DECOY_MS; } catch (e) { return false; } }
+  // 20-12 (como CineCalidad.kt, Android 1.9.496): el «404 – SprintCDN» de su lista NO siempre es definitivo (en un
+  // celular salió el video 6 s después con una dirección nueva). Antes (1.11.57) se saltaba Filemoon 12 h al verlo:
+  // ahora nunca se apaga; por vuelta se pide una dirección nueva y la lista 2 veces (hasta 4 vueltas, ~10 s)
+  try { localStorage.removeItem('fm_decoy'); } catch (e) {}
+  var FM_ROUNDS = 4;
+  function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   function filemoon(code) {
-    if (fmDecoy()) return Promise.reject(new Error('Filemoon: pide prueba de navegador'));
-    var i = 0;
-    function host() {
-      if (i >= FM_HOSTS.length) return Promise.reject(new Error('Filemoon no respondió'));
-      var h = FM_HOSTS[i++];
-      return get(h + '/api/videos/' + code, { Accept: 'application/json', Referer: h + '/e/' + code, Origin: h, 'User-Agent': CHROME }, 8000).then(function (r) {
-        if (r.status !== 200) return host();
-        var o; try { o = JSON.parse(r.text); } catch (e) { return host(); }
-        return decrypt(o.playback || {}).then(function (url) {
-          if (!url) return host();
-          var headers = { Referer: h + '/', Origin: h, 'User-Agent': CHROME }, tries = 0;
-          // Su CDN a veces responde 404 al primer pedido de la lista y al rato la entrega
-          function master() {
-            return get(url, headers, 8000).then(function (m) {
-              if (m.status === 200 && m.text.indexOf('#EXTM3U') === 0) return { url: url, headers: headers, latino: fmLatino(m.text, o.title), master: m.text };
-              if (m.status === 404 && /SprintCDN/i.test(m.text || '')) {
-                try { localStorage.setItem('fm_decoy', String(Date.now())); } catch (e) {}
-                throw new Error('Filemoon: pide prueba de navegador');
-              }
-              if (++tries < 3) return new Promise(function (ok) { setTimeout(ok, 1000); }).then(master);
-              throw new Error('Filemoon: la lista no respondió');
-            });
-          }
-          return master();
-        });
-      }, function () { return host(); });
+    var round = 0;
+    function attempt() {
+      var i = 0;
+      function host() {
+        if (i >= FM_HOSTS.length) return Promise.reject(new Error('Filemoon no respondió'));
+        var h = FM_HOSTS[i++];
+        return get(h + '/api/videos/' + code, { Accept: 'application/json', Referer: h + '/e/' + code, Origin: h, 'User-Agent': CHROME }, 8000).then(function (r) {
+          if (r.status !== 200) return host();
+          var o; try { o = JSON.parse(r.text); } catch (e) { return host(); }
+          return decrypt(o.playback || {}).then(function (url) {
+            if (!url) return host();
+            var headers = { Referer: h + '/', Origin: h, 'User-Agent': CHROME }, tries = 0;
+            function master() {
+              return get(url, headers, 8000).then(function (m) {
+                if (m.status === 200 && m.text.indexOf('#EXTM3U') === 0) return { url: url, headers: headers, latino: fmLatino(m.text, o.title), master: m.text };
+                if (++tries < 2) return wait(1000).then(master);
+                // esta dirección no sirvió: otra vuelta con una dirección nueva
+                if (++round < FM_ROUNDS) return wait(1000).then(attempt);
+                throw new Error('Filemoon: la lista no respondió');
+              });
+            }
+            return master();
+          });
+        }, function () { return host(); });
+      }
+      return host();
     }
-    return host();
+    return attempt();
   }
 
   // ---------- Vidara y Savefiles (Gnula.kt) ----------
