@@ -219,9 +219,10 @@ var FamUI = (function () {
     }
     var form = el('div', 'famForm');
     form.appendChild(el('div', 'famLabel', 'Nombre'));
-    var name = el('input', 'famInput'); name.value = house ? 'Casa' : st.name; name.maxLength = 20; name.disabled = house; name.setAttribute('autocapitalize', 'words');
+    var name = el('input', 'famInput'); name.value = st.name; name.maxLength = 20; // 20-12: el de la casa también se puede renombrar
+    name.setAttribute('autocapitalize', 'words');
     name.oninput = function () { var was = (st.name || '').trim().charAt(0).toUpperCase(); st.name = name.value; if (st.avatar == null && st.name.trim().charAt(0).toUpperCase() !== was) paintAv(); };
-    var wrap = ff(el('div', 'famInputWrap' + (pr ? '' : ' first')), function () { if (!house) name.focus(); });
+    var wrap = ff(el('div', 'famInputWrap' + (pr ? '' : ' first')), function () { name.focus(); });
     wrap.appendChild(name); form.appendChild(wrap);
     if (!house) {
       form.appendChild(row('Bloquear con PIN', st.pin ? 'Se pide al entrar a este perfil.' : 'Cualquiera de la familia puede entrar.', st.pin ? 'Sí ›' : 'No ›', function () {
@@ -251,9 +252,9 @@ var FamUI = (function () {
   }
   function saveProfile(pr, st) {
     var name = (st.name || '').trim();
-    if (!name && !(pr && pr.house)) { toast('Escribe un nombre'); return; }
+    if (!name) { toast('Escribe un nombre'); return; }
     withPin(pr, st, function (curPin) {
-      var body = { name: name || 'Casa', avatar: st.avatar || null };
+      var body = { name: name, avatar: st.avatar || null };
       if (pr) body.id = pr.id;
       if (curPin != null) body.cur = curPin;
       if (st.newPin != null) body.pin = st.newPin;

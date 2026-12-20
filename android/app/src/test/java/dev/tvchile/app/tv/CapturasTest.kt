@@ -1406,6 +1406,28 @@ class CapturasTest {
     @Test fun celPin() { famDemo(); Family.resetForTests(); guardar(abrir(famCel, fam("pin"), seg = 2), "cel-pin") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFamilia() { famDemo(); guardar(abrir(famCel, fam("family"), seg = 2), "cel-familia") }
+    // 20-12 (el usuario con foto: en un celular angosto las 6 casillas del código se salían por los lados)
+    @Config(sdk = [35], qualifiers = "w343dp-h760dp-port-xxhdpi")
+    @Test fun celCodigoAngosto() {
+        val a = abrir(famCel, fam("family"), seg = 1)
+        a.javaClass.getDeclaredMethod("showCode", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, 1)
+        esperar(2)
+        guardar(a, "cel-codigo-angosto")
+    }
+    // 20-12 (pedido del usuario: «quiero poder cambiar el perfil de casa, cambiarle el nombre»): el nombre se puede escribir
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celEditarCasa() {
+        famDemo()
+        val a = abrir(famCel, fam("family"), seg = 1)
+        val casa = Family.profiles(ctx).first { it.house }
+        a.javaClass.declaredMethods.first { it.name.startsWith("showEdit") && it.parameterTypes.size == 2 }.apply { isAccessible = true }.invoke(a, casa, null)
+        esperar(2)
+        val campo = generateSequence(listOf<android.view.View>(a.window.decorView)) { vs -> vs.flatMap { v -> if (v is android.view.ViewGroup) (0 until v.childCount).map { v.getChildAt(it) } else emptyList() }.takeIf { it.isNotEmpty() } }
+            .flatten().filterIsInstance<android.widget.EditText>().first()
+        org.junit.Assert.assertTrue("el nombre de la casa se puede cambiar", campo.isEnabled)
+        org.junit.Assert.assertEquals("Casa", campo.text.toString())
+        guardar(a, "cel-editar-casa")
+    }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celUnirse() { guardar(abrir(famCel, fam("join"), seg = 3), "cel-unirse") }
     // 14-12 (pedido del usuario con foto): el perfil arriba en el menú lateral (cerrado: el círculo; abierto: su nombre)

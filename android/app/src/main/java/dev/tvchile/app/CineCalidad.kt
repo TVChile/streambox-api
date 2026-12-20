@@ -299,10 +299,22 @@ object CineCalidad {
             setSupportMultipleWindows(true) // las ventanas nuevas (publicidad) se rechazan en onCreateWindow
             javaScriptCanOpenWindowsAutomatically = false
         }
+        // 20-12 (One Piece seguía sin abrir en el HONOR, y desde la sesión la misma página da el video en 5–7 s): lo que
+        // pasa adentro se anota y, si no sale el video, se manda al registro (`windowReport`) para ver la causa
+        val t0 = SystemClock.elapsedRealtime()
+        val log = java.util.Collections.synchronizedList(ArrayList<String>())
+        fun note(s: String) { if (log.size < 50) log += "+${SystemClock.elapsedRealtime() - t0} ${s.take(110)}" }
         web.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage?): Boolean {
+                if (m != null && m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) note("consola: ${m.message()}")
+                return true
+            }
         }
         val home = URL(page).host
+        // Como Chrome: el reproductor corre en un marco de otro dominio (bxpway.org…) que guarda cookies propias
+        // (byse_viewer_id, byse_device_id) y el navegador interno de Android las bloquea de fábrica
+        runCatching { android.webkit.CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) } }
         // Toques al centro (como una persona que aprieta «play»), cada 1,2 s hasta que aparezca el video
         val tap = object : Runnable {
             override fun run() {
@@ -327,20 +339,40 @@ object CineCalidad {
                     return empty()
                 }
                 if (done.get() || isJunk(u)) return empty()
+                if (request.isForMainFrame || u.contains("/api/") || u.contains(".m3u8")) note("${request.method} ${u.substringAfter("://").substringBefore('?')}")
                 return null
             }
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, r: WebResourceResponse?) {
+                val u = request?.url?.toString() ?: return
+                if (!isJunk(u)) note("HTTP ${r?.statusCode} ${u.substringAfter("://").substringBefore('?')}")
+            }
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, e: android.webkit.WebResourceError?) {
+                val u = request?.url?.toString() ?: return
+                if (!isJunk(u)) note("ERR ${if (android.os.Build.VERSION.SDK_INT >= 23) e?.description else ""} ${u.substringAfter("://").substringBefore('?')}")
+            }
+            override fun onPageFinished(view: WebView?, url: String?) { note("página lista ${url?.substringAfter("://")?.substringBefore('?')}") }
             // Que la publicidad no se lleve la página a otra parte
             // (15-12) Con `follow` (Vidhide y Voe se mandan a otro dominio con window.location), un salto de la
             // propia página sin toque sí se deja; uno que sale de un toque (publicidad) no. Filemoon, como siempre
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                request?.isForMainFrame == true && request.url?.host != home && (!follow || request.hasGesture())
+            // 20-12: en Filemoon tampoco se deja que un toque se lleve el MARCO del reproductor a otra parte (publicidad):
+            // el marco legítimo lo carga la página sola, sin toque
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                if (request == null) return false
+                val block = if (request.isForMainFrame) request.url?.host != home && (!follow || request.hasGesture())
+                    else !follow && request.hasGesture()
+                if (block) note("saltó y no se dejó (${if (request.isForMainFrame) "página" else "marco"}) ${request.url?.host}")
+                return block
+            }
         }
         try {
             web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
             while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)
-            if (got.isCompleted) got.await() else null
+            if (got.isCompleted) got.await() else {
+                if (SystemClock.elapsedRealtime() - t0 > 8000) windowReport(a, page, ArrayList(log), shot(web), if (a.isDestroyed) "salió antes" else "no salió en ${TIMEOUT_MS / 1000} s")
+                null
+            }
         } finally {
             withContext(kotlinx.coroutines.NonCancellable) {
                 done.set(true)
@@ -351,6 +383,47 @@ object CineCalidad {
                 web.destroy()
             }
         }
+    }
+
+    // Foto chica de lo que mostraba la ventana (~5 KB en JPEG): se ve si quedó un aviso, un captcha o la publicidad
+    private fun shot(web: WebView): String? = runCatching {
+        val w = web.width; val h = web.height
+        if (w <= 0 || h <= 0) return null
+        val bm = android.graphics.Bitmap.createBitmap(w / 3, h / 3, android.graphics.Bitmap.Config.RGB_565)
+        android.graphics.Canvas(bm).apply { scale(1f / 3, 1f / 3); web.draw(this) }
+        val out = java.io.ByteArrayOutputStream()
+        bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 45, out); bm.recycle()
+        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }.getOrNull()
+
+    @Volatile private var lastReport = 0L
+    /** Cuando la ventana no entrega el video: lo que pasó adentro va al registro (`/v1/diag?list=1` → `stalls`, «ventana»),
+     *  como mucho 1 vez cada 10 min por equipo. 1 petición, solo si falla. */
+    private fun windowReport(a: Activity, page: String, log: List<String>, shot: String?, why: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastReport != 0L && now - lastReport < 600_000) return
+        lastReport = now
+        val app = a.applicationContext
+        val webv = webViewVersion(a)
+        Thread({
+            runCatching {
+                val j = JSONObject().put("k", "ventana").put("t", System.currentTimeMillis()).put("pagina", page.substringAfter("://"))
+                    .put("por", why).put("navegador", webv).put("pasos", org.json.JSONArray(log))
+                shot?.let { j.put("foto", "data:image/jpeg;base64,$it") }
+                runBlocking { dev.tvchile.app.tv.Api.ensureConfig(app) }
+                val base = dev.tvchile.app.tv.Api.base().trimEnd('/')
+                if (base.isEmpty()) return@runCatching
+                val u = "$base/v1/diag?src=pegada&key=" + android.net.Uri.encode(dev.tvchile.app.tv.Api.key()) +
+                    "&v=" + android.net.Uri.encode(BuildConfig.VERSION_NAME) + "&msg=" + android.net.Uri.encode("ventana: $why · ${page.substringAfter("://")}")
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 8000; c.readTimeout = 8000
+                c.setRequestProperty("Content-Type", "application/json")
+                val body = JSONObject().put("events", org.json.JSONArray().put(j))
+                    .put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                try { c.responseCode } finally { c.disconnect() }
+            }
+        }, "ventana-reporte").apply { isDaemon = true }.start()
     }
 
     private val JUNK_EXT = Regex("\\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf)(\\?|$)")

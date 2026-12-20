@@ -531,9 +531,15 @@ open class FamilyActivity : FragmentActivity() {
     /** Casillas para N números; la segunda función repinta con lo escrito. */
     private fun digitBoxes(n: Int, sizeDp: Int, secret: Boolean = true): Pair<LinearLayout, (CharSequence) -> Unit> {
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        // 20-12 (el usuario con foto del código de invitación en un celular angosto: las 6 casillas se salían por los dos
+        // lados): las casillas y su separación se achican lo justo para caber en el ancho de la pantalla (menos 24 dp por lado)
+        val gap = d(if (n > 4) 10 else 18); val mid = if (n == 6) d(26) - gap else 0
+        val room = resources.displayMetrics.widthPixels - d(48) - gap * (n - 1) - mid
+        val k = (room.toFloat() / (d(sizeDp) * n)).coerceIn(0.5f, 1f)
+        val size = (d(sizeDp) * k).toInt()
         val cells = (0 until n).map { i ->
-            text("", sizeDp * 0.5f * (if (tv) 0.94f else 1f), WHITE).apply { gravity = Gravity.CENTER }.also {
-                line.addView(it, LinearLayout.LayoutParams(d(sizeDp), d(sizeDp)).apply { if (i > 0) leftMargin = d(if (n > 4) 10 else 18); if (n == 6 && i == 3) leftMargin = d(26) })
+            text("", sizeDp * 0.5f * k * (if (tv) 0.94f else 1f), WHITE).apply { gravity = Gravity.CENTER }.also {
+                line.addView(it, LinearLayout.LayoutParams(size, size).apply { if (i > 0) leftMargin = (gap * k).toInt(); if (n == 6 && i == 3) leftMargin = ((gap + mid) * k).toInt() })
             }
         }
         val paint: (CharSequence) -> Unit = { s ->
@@ -629,7 +635,8 @@ open class FamilyActivity : FragmentActivity() {
         val name = EditText(this).apply {
             // El teclado parte cada palabra con mayúscula, pero se puede escribir en minúscula igual.
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME
-            setText(if (house) "Casa" else st.name); isEnabled = !house
+            // 20-12 (pedido del usuario): el perfil de la casa también se puede renombrar (sigue sin PIN ni borrarse)
+            setText(st.name)
             textSize = sp(24f, 18f); setTextColor(WHITE); setHintTextColor(TERTIARY); hint = "Nombre"
             setSingleLine(); filters = arrayOf(InputFilter.LengthFilter(20)); imeOptions = EditorInfo.IME_ACTION_DONE
             setPadding(d(18), 0, d(18), 0); background = shape(0xFF22262C.toInt(), if (tv) 0 else 10, if (tv) TERTIARY else 0, 2)
@@ -682,10 +689,10 @@ open class FamilyActivity : FragmentActivity() {
 
     private fun saveProfile(p: Family.Profile?, st: Draft) {
         val name = st.name.trim()
-        if (name.isEmpty() && p?.house != true) { toast("Escribe un nombre"); return }
+        if (name.isEmpty()) { toast("Escribe un nombre"); return }
         withPin(p ?: Family.Profile("", "", null, false, false, "", ""), st) { cur ->
             run {
-                val body = JSONObject().put("name", name.ifEmpty { "Casa" }).put("avatar", st.avatar ?: JSONObject.NULL)
+                val body = JSONObject().put("name", name).put("avatar", st.avatar ?: JSONObject.NULL)
                 if (p != null) body.put("id", p.id)
                 if (cur != null) body.put("cur", cur)
                 if (st.newPin != null) body.put("pin", st.newPin)

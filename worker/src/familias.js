@@ -7,6 +7,8 @@
 //    celular (o el administrador desde su panel); 2) escribe un código de invitación que le dio el administrador.
 //  - Visitas: una TV muestra su QR, el celular de OTRA familia lo aprueba y sus perfiles aparecen en esa TV unas horas.
 //  - Perfiles: hasta 5 por familia; el 1.º se llama «Casa» y no puede tener PIN. PIN opcional de 4 números.
+//    20-12 (pedido del usuario: «quiero poder cambiar el perfil de casa, cambiarle el nombre»): el de la casa se reconoce
+//    por `house`, no por el nombre, así que se puede llamar como se quiera; sigue sin PIN y sin poder borrarse.
 //  - Cada perfil guarda en la API su Continuar viendo, Mi lista y su historial (lo usa el algoritmo: recomienda.js).
 //
 // Consumo (REGLA 1): abrir la app = 1 petición (`hello`) con 2–4 lecturas y como mucho 1 escritura cada 12 h por equipo;
@@ -406,7 +408,7 @@ const appActions = {
       }
       if (p.house && pin) return err(400, 'El perfil «Casa» no puede tener PIN');
       const ph = pin === undefined ? p.pin_hash : pin ? await pinHash(p.id, pin) : null;
-      await c.db.prepare('UPDATE fam_profiles SET name = ?, avatar = ?, pin_hash = ? WHERE id = ?').bind(p.house ? 'Casa' : name, avatar, ph, p.id).run();
+      await c.db.prepare('UPDATE fam_profiles SET name = ?, avatar = ?, pin_hash = ? WHERE id = ?').bind(name, avatar, ph, p.id).run();
       profMemo.delete(p.id);
     } else {
       const { results = [] } = await c.db.prepare('SELECT pos FROM fam_profiles WHERE family_id = ?').bind(dev.family_id).all();
@@ -836,10 +838,18 @@ const adminActions = {
     profMemo.delete(String(body?.profile || ''));
     return ok({ ok: true });
   },
+  // Cambiar el nombre de un perfil (también el de la casa). 1 lectura de la familia + 1–2 escrituras
   async profileRename(c, a, body) {
     const name = clean(body?.name, 20);
     if (!name) return err(400, 'Escribe un nombre');
-    await c.db.prepare('UPDATE fam_profiles SET name = ? WHERE id = ? AND house = 0').bind(name, String(body?.profile || '')).run();
+    const p = await c.db.prepare('SELECT id, family_id FROM fam_profiles WHERE id = ?').bind(String(body?.profile || '')).first();
+    if (!p) return err(404, 'Ese perfil ya no existe');
+    const same = (await c.db.prepare('SELECT id, name FROM fam_profiles WHERE family_id = ?').bind(p.family_id).all()).results || [];
+    const norm = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    if (same.some((r) => r.id !== p.id && norm(r.name) === norm(name))) return err(409, `Ya hay un perfil llamado «${name}»`);
+    await c.db.prepare('UPDATE fam_profiles SET name = ? WHERE id = ?').bind(name, p.id).run();
+    profMemo.delete(p.id);
+    await bumpFamily(c, p.family_id);
     return ok({ ok: true });
   },
   async profileDelete(c, a, body) {

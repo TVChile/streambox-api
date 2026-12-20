@@ -173,7 +173,7 @@ function render() {
   $('#fams').innerHTML = data.families.map((f) => `
     <div class="card" data-fam="${f.id}">
       <div class="fam-h"><h2>${esc(f.name)}</h2><div class="row"><button class="mini" data-rename="${f.id}">Cambiar nombre</button><button class="mini" data-merge="${f.id}">Juntar con otra</button><button class="mini bad" data-delfam="${f.id}">Borrar</button></div></div>
-      <div class="profs">${f.profiles.map((p, i) => `<div class="prof">${avatarOf(p, i)}<div><div class="n">${esc(p.name)}</div><div class="lk">${p.pin ? 'Con PIN' : p.house ? 'Perfil de la casa' : 'Sin PIN'}</div></div>${p.pin ? `<button class="mini" data-pin="${p.id}">Quitar PIN</button>` : ''}<button class="mini" data-taste="${p.id}">Gustos</button>${p.house ? '' : `<button class="mini bad" data-delprof="${p.id}">Borrar</button>`}</div>`).join('')}</div>
+      <div class="profs">${f.profiles.map((p, i) => `<div class="prof">${avatarOf(p, i)}<div><div class="n">${esc(p.name)}</div><div class="lk">${p.pin ? 'Con PIN' : p.house ? 'Perfil de la casa' : 'Sin PIN'}</div></div><button class="mini" data-pname="${p.id}" data-cur="${esc(p.name)}">Nombre</button>${p.pin ? `<button class="mini" data-pin="${p.id}">Quitar PIN</button>` : ''}<button class="mini" data-taste="${p.id}">Gustos</button>${p.house ? '' : `<button class="mini bad" data-delprof="${p.id}">Borrar</button>`}</div>`).join('')}</div>
       <div class="taste" data-tasteout="${f.id}" hidden></div>
       <div class="sec">Equipos (${f.devices.length})</div>
       ${f.devices.length ? `<div class="tbl"><table><thead><tr><th>Equipo</th><th>Estado</th><th>Perfil</th><th>Ciudad</th><th></th></tr></thead><tbody>${f.devices.map((d) => `<tr><td>${devName(d)}</td><td>${devState(d)}</td><td>${d.profile ? esc(d.profile) : '<span class="muted">—</span>'}</td><td>${esc(d.city)}</td><td>${devActions(d)}<button class="mini" data-devname="${d.id}">Nombre</button><button class="mini bad" data-unlink="${d.id}">Sacar</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía ningún equipo.</p>'}
@@ -246,6 +246,7 @@ document.addEventListener('click', async (e) => {
     if (n && !into) return msgFor(d.merge, 'No encontré esa familia', false);
     if (into) return act(() => call('famMerge', { from: d.merge, into: into.id }), d.merge);
   }
+  if (d.pname) { const n = prompt('Nombre del perfil', d.cur || ''); if (n && n.trim()) return act(() => call('profileRename', { profile: d.pname, name: n.trim() }), b.closest('[data-fam]')?.dataset.fam); return; }
   if (d.pin) return act(() => call('pinClear', { profile: d.pin }));
   if (d.delprof && confirm('¿Borrar este perfil con su historial?')) return act(() => call('profileDelete', { profile: d.delprof }));
   if (d.taste) {

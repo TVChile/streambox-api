@@ -33,6 +33,9 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
   invitación.
 - **Seguridad de los códigos**: 5 códigos equivocados seguidos → esperar 15 minutos (no se pueden adivinar probando).
 - **Perfiles**: **hasta 5 por familia**. El primero se llama **«Casa»** y **no puede tener PIN** (ni borrarse).
+  **Desde el 20-12 (app 1.9.495 / LG 1.11.58) se le puede cambiar el nombre** (pedido del usuario: «quiero poder cambiar el
+  perfil de casa, cambiarle el nombre»): se reconoce por `house`, no por el nombre; sigue sin PIN y sin poder borrarse.
+  Desde la app (Editar perfil) o desde el panel («Nombre» en cada perfil). Dos perfiles de una familia no pueden llamarse igual.
   **PIN opcional de 4 números** por perfil. Si alguien olvida el PIN, el administrador lo quita desde el panel.
 - **Al abrir la app entra directo al último perfil usado** en ese equipo; se cambia desde el menú («¿Quién está
   viendo?»). Un perfil con PIN lo pide igual al abrir.
@@ -104,7 +107,7 @@ imagen (se guarda un año en el equipo; la dirección cambia si se cambia la ima
 `list` (todo de una vez: familias con perfiles, equipos, invitaciones y visitas; equipos sin familia de los últimos 60
 días; imágenes), `famCreate`, `famRename`, `famDelete`, `famMerge {from, into}`, `devAssign {device, family|null}`,
 `devRename`, `devForget`, `scanAssign {qr|code, family}`, `invite {family}` → `{code, qr, expires}`, `inviteDelete`,
-`pinClear {profile}`, `profileRename`, `profileDelete`, `avatarAdd {data: dataURL, grp}`, `avatarUpdate`,
+`pinClear {profile}`, `profileRename {profile, name}` (también el de la casa; no deja nombres repetidos), `profileDelete`, `avatarAdd {data: dataURL, grp}`, `avatarUpdate`,
 `avatarOrder {ids}`, `avatarDelete`, `taste {profile}` (lo que el algoritmo sabe de ese perfil, en palabras),
 `addAdmin {name}` (otro navegador de administrador: devuelve un enlace con su llave).
 
