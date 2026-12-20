@@ -157,7 +157,26 @@ object CineCalidad {
     private fun hosts() = fastHosts ?: listOf(filemoonBase, "https://filemoon.sx", "https://bysewihe.com", "https://bysekoze.com").distinct()
     internal var masterRetryMs = 1000L
 
+    // 20-12 (el usuario con One Piece: «da error y si doy Reintentar funciona»): Filemoon cambió su reproductor y ahora,
+    // antes de dar el video, pide una prueba de navegador (desafío + firma del equipo + cálculo, `/api/videos/access/*`).
+    // Sin esa prueba, `/api/videos/<código>` entrega una dirección FALSA: su CDN (SprintCDN) responde siempre 404 con su
+    // página de error. Esa prueba no se imita (es su protección anti-robots): la hace su propio reproductor en la ventana
+    // escondida. Al ver la dirección falsa se anota y, por 12 h, el camino rápido no se intenta (0 pedidos, la ventana
+    // parte al instante; antes se perdían ~4 s en 3 intentos inútiles y la carrera cortaba a los 8 s). Pasadas las 12 h
+    // se prueba UNA vez más (por si Filemoon lo vuelve a abrir).
+    private const val DECOY_SKIP_MS = 12L * 3_600_000
+    @Volatile private var decoyAt = 0L
+    private var prefs: android.content.SharedPreferences? = null
+    fun init(ctx: android.content.Context) {
+        if (prefs != null) return
+        prefs = ctx.applicationContext.getSharedPreferences("filemoon", android.content.Context.MODE_PRIVATE).also { decoyAt = it.getLong("decoyAt", 0L) }
+    }
+    internal fun decoyActive() = System.currentTimeMillis() - decoyAt in 0 until DECOY_SKIP_MS
+    internal fun resetDecoy() { decoyAt = 0L; prefs?.edit()?.remove("decoyAt")?.apply() }
+    private fun markDecoy() { decoyAt = System.currentTimeMillis(); prefs?.edit()?.putLong("decoyAt", decoyAt)?.apply() }
+
     internal fun direct(code: String): Video? {
+        if (decoyActive()) return null
         for (host in hosts()) {
             val (st, body) = runCatching { http("$host/api/videos/$code", mapOf("Accept" to "application/json",
                 "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
@@ -169,6 +188,7 @@ object CineCalidad {
             repeat(3) { i ->
                 val (mc, master) = runCatching { http(url, headers) }.getOrDefault(0 to "")
                 if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master, title), code)
+                if (mc == 404 && master.contains("SprintCDN", ignoreCase = true)) { markDecoy(); return null } // dirección falsa
                 if (i < 2) Thread.sleep(masterRetryMs)
             }
             return null

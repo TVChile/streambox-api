@@ -119,7 +119,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
         private const val RACE_TIMEOUT_MS = 8_000L
         // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s). 15-12: también
-        // StreamWish (su servidor arma la lista en el momento y a veces tarda más de 8 s)
+        // StreamWish (su servidor arma la lista en el momento y a veces tarda más de 8 s). 20-12: también Filemoon (su ventana escondida tarda 5–9 s)
         private const val GNULA_TIMEOUT_MS = 20_000L
         // «Failed to connect to s27.makhi21.xyz/1.2.3.4 (port 443)…» → s27.makhi21.xyz
         private val FAILED_HOST = Regex("""(?:connect to|resolve host) "?([A-Za-z0-9.-]+\.[A-Za-z]{2,})""")
@@ -438,6 +438,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         NetMirror.init(this)
         SlowHosts.init(this) // 11-12: servidores que hace poco no arrancaron (quedan para después)
         Gnula.init(this) // 19-12: la página de cada título en GnulaHD (se salta la búsqueda en el sitio)
+        CineCalidad.init(this) // 20-12: si el camino rápido de Filemoon da la dirección falsa, la ventana parte al instante
         Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
@@ -1235,7 +1236,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
-        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null || e.optJSONObject("hoster")?.optString("host") == "streamwish") GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null || e.optJSONObject("hoster")?.optString("host").let { it == "streamwish" || it == "filemoon" }) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) no cuenta como «lista»
@@ -2589,7 +2590,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // volver a la API a pedir lo mismo
             if (run != null && !run.done) {
                 lifecycleScope.launch {
-                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else if (run.entry.optJSONObject("gnula") != null) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
+                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else if (run.entry.optJSONObject("gnula") != null || run.entry.optJSONObject("hoster")?.optString("host").let { it == "streamwish" || it == "filemoon" }) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
                     withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < lim && !isFinishing) Thread.sleep(40) }
                     if (isFinishing || attempt != n) return@launch
                     val got = run.link
@@ -3697,7 +3698,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // una ficha (Prep: NUNCA Nuve+), así al pasar al siguiente parte al instante
         if (!nextPrepped && duration >= MIN_EPISODE_MS && duration - p.currentPosition <= NEXT_PREP_MS) nextEp()?.let { ep ->
             nextPrepped = true
-            Prep.prepare(this, JSONObject(req.toString()).put("season", ep.season).put("episode", ep.episode).put("start", 0.0))
+            // 20-12: `window`: un video de Filemoon del siguiente capítulo también queda listo (su ventana escondida)
+            Prep.prepare(this, JSONObject(req.toString()).put("season", ep.season).put("episode", ep.episode).put("start", 0.0).put("window", true))
         }
         if (!dragging && pendingSeek == null && tapTarget == null) {
             seek.progress = (p.currentPosition / 1000).toInt()

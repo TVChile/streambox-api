@@ -33,6 +33,14 @@ object Prep {
     const val PREFERRED_GRACE_MS = 6_000L
     private const val MIFUENTE = "mifuente" // id de Mi fuente en la API (sourceId)
     private const val TIMEOUT_MS = 8_000L
+    // 20-12 (el usuario viendo One Piece capítulo tras capítulo: «que lo consiga mucho antes»): al preparar el SIGUIENTE
+    // capítulo mientras se ve el actual (a 4 min del final), un video de Filemoon también queda listo: se abre su
+    // ventana escondida desde el reproductor (Filemoon ya no entrega el video sin ella). Solo ahí: al abrir una ficha
+    // nunca se abren ventanas, ni en equipos débiles (que no se trabe la película que se está viendo). Una ventana de
+    // ~5 s por capítulo, la misma que se abriría al pasar al siguiente (no es un pedido de más a Filemoon)
+    private const val WINDOW_TIMEOUT_MS = 20_000L
+    private val windowHosts = ConcurrentHashMap<String, java.lang.ref.WeakReference<android.app.Activity>>()
+    private fun windowFor(item: String) = windowHosts[item]?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
     private const val STAGGER_MS = 800L
     const val SLOW_WAIT_MS = 5_000L // 11-12: lo que se espera a otra opción antes de usar un servidor lento (SlowHosts)
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -250,8 +258,11 @@ object Prep {
         if (req.optBoolean("live") || req.optString("path").isEmpty()) return
         SlowHosts.init(ctx)
         Gnula.init(ctx) // 19-12: la página de cada título en GnulaHD (se salta la búsqueda en el sitio)
+        CineCalidad.init(ctx) // 20-12: camino rápido de Filemoon apagado 12 h si da la dirección falsa
         HostSpeed.init(ctx) // 16-12: el comienzo guardado en la misma calidad con que va a partir el reproductor
         val item = itemKey(req)
+        if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
+            windowHosts[item] = java.lang.ref.WeakReference(ctx)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
@@ -419,7 +430,7 @@ object Prep {
             for (i in entries.indices) {
                 val run = runs[i]
                 if (run == null || !run.done) {
-                    if (run != null && now - run.at > TIMEOUT_MS) continue
+                    if (run != null && now - run.at > (if (windowFor(item) != null && entries[i].optJSONObject("hoster")?.optString("host") == "filemoon") WINDOW_TIMEOUT_MS else TIMEOUT_MS)) continue
                     waiting = true
                     // Respeta la prioridad (pedido del usuario 03-12): NetMirror/GnulaHD, que el teléfono tarda unos
                     // segundos en sacar, bloquean a las de menor prioridad (videoapi.la) hasta que confirmen; si dicen
@@ -484,7 +495,7 @@ object Prep {
                 Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino)
             } catch (_: CineCalidad.NotFound) { SourceMemory.notHave(ctx, item, "cinecalidad"); null }
         }
-        e.optJSONObject("hoster")?.let { hs -> return hoster(hs, source, sourceId) }
+        e.optJSONObject("hoster")?.let { hs -> return hoster(hs, source, sourceId, item) }
         val url = e.optString("url").ifEmpty { null } ?: return null
         val h = mutableMapOf<String, String>()
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
@@ -495,11 +506,12 @@ object Prep {
 
     // 16-12: un video guardado en su servidor (REGLA 6), solo lo que se abre sin ventana. Igual que resolveHoster del
     // reproductor; null si no sirve (Voe y Vidhide: la ventana, solo al tocar Reproducir)
-    private fun hoster(h: JSONObject, source: String?, sourceId: String?): Ready? {
+    private fun hoster(h: JSONObject, source: String?, sourceId: String?, item: String = ""): Ready? {
         val host = h.optString("host"); val code = h.optString("code").ifEmpty { return null }
         return try {
             when (host) {
-                "filemoon" -> CineCalidad.fastCode(code)?.let { v -> Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino) }
+                "filemoon" -> (CineCalidad.fastCode(code) ?: windowFor(item)?.let { a -> CineCalidad.resolveCode(a, code) })
+                    ?.let { v -> Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino) }
                 "vidara", "savefiles" -> Gnula.byCode(host, code)?.let { v ->
                     probe(v.url, v.headers, v.ua)?.let { ok -> Ready(ok, true, v.headers, v.ua, source, sourceId, v.latino) } }
                 // El enlace va atado al User-Agent con que se saca: el reproductor usa el mismo (Ready.ua)

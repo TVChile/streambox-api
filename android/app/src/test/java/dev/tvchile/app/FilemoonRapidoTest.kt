@@ -27,6 +27,7 @@ import kotlin.concurrent.thread
 class FilemoonRapidoTest {
     private lateinit var srv: ServerSocket
     private val masterHits = AtomicInteger()
+    private val apiHits = AtomicInteger()
     private fun b64u(b: ByteArray) = android.util.Base64.encodeToString(b,
         android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
 
@@ -55,6 +56,7 @@ class FilemoonRapidoTest {
         val base = "http://127.0.0.1:${srv.localPort}"
         CineCalidad.fastHosts = listOf(base)
         CineCalidad.masterRetryMs = 10
+        CineCalidad.resetDecoy()
         thread(isDaemon = true) {
             while (!srv.isClosed) {
                 val s = runCatching { srv.accept() }.getOrNull() ?: break
@@ -63,6 +65,8 @@ class FilemoonRapidoTest {
                         val head = sock.getInputStream().bufferedReader().let { r -> generateSequence { r.readLine() }.takeWhile { it.isNotEmpty() }.toList() }
                         val path = head.firstOrNull()?.split(" ")?.getOrNull(1) ?: "/"
                         val (st, body) = when {
+                            path == "/api/videos/falsa" -> { apiHits.incrementAndGet(); 200 to JSONObject().put("playback", playback("$base/hls/falsa.m3u8", version)).toString() }
+                            path == "/hls/falsa.m3u8" -> 404 to "<!doctype html><title>404 – SprintCDN</title>"
                             path == "/api/videos/abc123" -> 200 to JSONObject().put("playback", playback("$base/hls/master.m3u8", version)).toString()
                             path == "/hls/master.m3u8" && masterHits.incrementAndGet() == 1 -> 404 to "no"
                             path == "/hls/master.m3u8" -> 200 to "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Español\",LANGUAGE=\"es\"\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO=\"a\"\nv.m3u8\n"
@@ -78,7 +82,7 @@ class FilemoonRapidoTest {
         }
     }
 
-    @After fun down() { CineCalidad.fastHosts = null; srv.close() }
+    @After fun down() { CineCalidad.fastHosts = null; CineCalidad.resetDecoy(); srv.close() }
 
     @Test fun descifraYEligeEspanol() {
         val v = CineCalidad.direct("abc123")!!
@@ -94,5 +98,17 @@ class FilemoonRapidoTest {
 
     @Test fun codigoQueNoExisteDevuelveNada() {
         assertNull(CineCalidad.direct("nada"))
+    }
+
+    // 20-12: Filemoon entrega una dirección falsa si no se pasa su prueba de navegador (SprintCDN da 404 siempre):
+    // se deja el camino rápido a la 1.ª respuesta y por 12 h no se le vuelve a pedir nada (la ventana parte al tiro)
+    @Test fun direccionFalsaSeDejaAlTiroYNoSeRepite() {
+        val t0 = System.nanoTime()
+        assertNull(CineCalidad.direct("falsa"))
+        assertEquals(1, apiHits.get())
+        assertEquals(true, CineCalidad.decoyActive())
+        assertNull(CineCalidad.direct("abc123")) // ni siquiera se pregunta
+        assertEquals(0, masterHits.get())
+        assertEquals(true, (System.nanoTime() - t0) / 1_000_000 < 2_000)
     }
 }
