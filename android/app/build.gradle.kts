@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 536
-        versionName = "1.9.496"
+        versionCode = 537
+        versionName = "1.9.497"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -86,6 +86,9 @@ dependencies {
     // 1.9.198: motor de conexiones de Chrome (Cronet) de los servicios de Google del equipo (no suma peso a la app),
     // solo para GnulaHD: esconde el nombre del sitio (ECH) y usa HTTP/3, que el proveedor del usuario no bloquea (GnulaNet.kt)
     implementation("com.google.android.gms:play-services-cronet:18.1.1")
+    // 20-12 (1.9.497): desviar el navegador del equipo (ventana escondida de Filemoon) al túnel de la app cuando el
+    // proveedor bloquea el sitio en su DNS (ProxyController, WebTunnel.kt)
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // 01-12: Telegram como bodega de videos de Mi fuente (Telegram.kt): TDLib, la librería oficial de Telegram, con

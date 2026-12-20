@@ -3,12 +3,14 @@ package dev.tvchile.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -338,6 +340,13 @@ object CineCalidad {
         // 20-12 (1.9.496): cada vez como un navegador recién abierto (como las pruebas desde la sesión, donde sí sale el
         // video): sin lo que guardó Filemoon las veces anteriores (cookies, datos de la página) en sus dominios
         freshSession(page)
+        // 20-12 (1.9.497, «One Piece la última temporada no carga»): si el proveedor de internet bloquea el sitio (en su
+        // DNS), el navegador del equipo sale por el túnel de la app, que usa el DNS cifrado (WebTunnel)
+        var tunnel = false
+        val viaTunnel = java.util.Collections.synchronizedSet(HashSet<String>())
+        WebTunnel.onHost = { h, enc -> if (viaTunnel.add(h) && viaTunnel.size <= 8) note("túnel $h${if (enc) " (DNS cifrado)" else ""}") }
+        var sslHost: String? = null // lo pone onReceivedSslError y lo lee la espera de abajo: los dos en la pantalla
+        var reloads = 0
         // Toques al centro (como una persona que aprieta «play»), cada 1,2 s hasta que aparezca el video
         val tap = object : Runnable {
             override fun run() {
@@ -376,6 +385,17 @@ object CineCalidad {
                 if (!isJunk(u)) note("ERR ${if (android.os.Build.VERSION.SDK_INT >= 23) e?.description else ""} ${u.substringAfter("://").substringBefore('?')}")
             }
             override fun onPageFinished(view: WebView?, url: String?) { note("página lista ${url?.substringAfter("://")?.substringBefore('?')}") }
+            // 20-12 (1.9.497): un certificado que no es del sitio (el servidor de bloqueo del proveedor) cancelaba la
+            // página EN SILENCIO (no pasa por onReceivedError: la ventana quedaba en «about:blank»). Se anota, el sitio
+            // queda como bloqueado y la página se vuelve a abrir por el túnel. Nunca se acepta un certificado malo
+            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                handler?.cancel()
+                val u = error?.url ?: return
+                val h = runCatching { URL(u).host }.getOrNull() ?: return
+                val cert = error.certificate
+                note("certificado ${error.primaryError} $h: de ${cert?.issuedTo?.cName} (emisor ${cert?.issuedBy?.cName})")
+                if (error.primaryError == SslError.SSL_IDMISMATCH && !isJunk(u)) sslHost = h
+            }
             // Que la publicidad no se lleve la página a otra parte
             // (15-12) Con `follow` (Vidhide y Voe se mandan a otro dominio con window.location), un salto de la
             // propia página sin toque sí se deja; uno que sale de un toque (publicidad) no. Filemoon, como siempre
@@ -392,10 +412,25 @@ object CineCalidad {
             }
         }
         try {
+            if (withContext(Dispatchers.IO) { Net.blockedNow(home) }) {
+                tunnel = WebTunnel.enable()
+                note(if (tunnel) "$home bloqueado por el proveedor: por el túnel" else "$home bloqueado por el proveedor y este navegador no deja usar el túnel")
+            }
             web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
-            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop()) delay(100)
+            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop()) {
+                val bad = sslHost
+                if (bad != null && reloads < 2) {
+                    sslHost = null
+                    reloads++
+                    withContext(Dispatchers.IO) { Net.noteBlocked(bad) }
+                    if (!tunnel) tunnel = WebTunnel.enable()
+                    if (tunnel) { note("se vuelve a abrir por el túnel ($bad)"); web.loadUrl(page, mapOf("Referer" to referer)) }
+                    else note("$bad bloqueado y este navegador no deja usar el túnel")
+                }
+                delay(100)
+            }
             if (got.isCompleted) got.await() else {
                 if (!stop() && SystemClock.elapsedRealtime() - t0 > 8000) {
                     // Cómo quedó la página por dentro (qué muestra, si armó el reproductor): 1 consulta a la propia ventana
@@ -414,6 +449,8 @@ object CineCalidad {
                 web.webViewClient = WebViewClient()
                 root.removeView(box)
                 web.destroy()
+                WebTunnel.onHost = null
+                if (tunnel) runCatching { WebTunnel.disable() }
             }
         }
     }

@@ -56,6 +56,20 @@ object Net {
         return System.currentTimeMillis() - at < BLOCK_MS
     }
 
+    /**
+     * 20-12 (ventana escondida de Filemoon, WebTunnel): ¿el proveedor bloquea este sitio? Además de lo ya anotado, mira
+     * el DNS del equipo (servidor de bloqueo aprendido o dirección vacía: `dns` lo anota). Toca la red: nunca en la pantalla.
+     */
+    fun blockedNow(host: String): Boolean {
+        if (isIp(host)) return false
+        if (isBlocked(host)) return true
+        runCatching { dns.lookup(host) }
+        return isBlocked(host)
+    }
+
+    /** El navegador del equipo vio en este sitio el certificado de otro (el servidor de bloqueo del proveedor). */
+    fun noteBlocked(host: String) { if (!isIp(host)) markBlocked(host) }
+
     private fun markBlocked(host: String) {
         val h = host.lowercase()
         if (isBlocked(h)) return
