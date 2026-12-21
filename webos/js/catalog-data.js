@@ -375,8 +375,11 @@ var Cat = (function () {
     var re = /,|\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|para|con|y|e|o)\s)/gi, m, cuts = [];
     while ((m = re.exec(s))) if (m.index >= 20 && m.index < visibleEnd) cuts.push(m.index);
     for (var i = cuts.length - 1; i >= 0; i--) {
-      var head = s.slice(0, cuts[i]).replace(/[ ,;:]+$/, ''), last = head.slice(head.lastIndexOf(' ') + 1).toLowerCase();
-      if (WEAK_END.indexOf(last) < 0) return head + '.';
+      var head = s.slice(0, cuts[i]).replace(/[ ,;:]+$/, ''), word = head.slice(head.lastIndexOf(' ') + 1), last = word.toLowerCase();
+      // 21-12: no separar dos nombres unidos por «y»/«e»/«o» («…de drogas, Walt.» de «Walt y Jesse deben…»)
+      var names = s.charAt(cuts[i]) === ' ' && word && word.charAt(0) !== word.charAt(0).toLowerCase() &&
+        ['y', 'e', 'o'].indexOf(s.slice(cuts[i] + 1).split(' ')[0].toLowerCase()) >= 0;
+      if (WEAK_END.indexOf(last) < 0 && !names) return head + '.';
     }
     return null;
   }

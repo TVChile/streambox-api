@@ -796,28 +796,52 @@ var Vod = (function () {
     pauseTimer = setTimeout(function () { if (video.paused && loaded && !panel && !failed) showPause(); }, PAUSE_SCREEN_MS);
   }
   function showPause() {
+    // 21-12 (diseño «A» elegido por el usuario, como PauseScreen.kt): logo por superficie, «TEMPORADA · EPISODIO» y el
+    // nombre del capítulo, año [edad] duración [IMDb] nota, la descripción en 3 líneas (cortada en un fin de frase o una
+    // coma, nunca «…» ni se pierde por larga) y la barra de avance con «Quedan 1 h 36 min». Medidas de Android ×1,25.
     setControls(false);
     var p = $('vPause'), ep = isSeries() ? curEp() : null, logo = $('vCtlLogo');
-    var html = '<div class="vpShade"></div><div class="vpCol">';
-    html += !logo.classList.contains('hidden') && logo.src ? '<img class="vpLogo" src="' + esc(logo.src) + '" alt="">' : '<div class="vpName">' + esc(d.title) + '</div>';
+    var html = '<div class="vpVeil"></div><div class="vpShade"></div><div class="vpCol">';
+    var hasLogo = !logo.classList.contains('hidden') && logo.src;
+    if (hasLogo) {
+      // Siempre más o menos la misma superficie: uno cuadrado no se ve gigante ni uno ancho, chico
+      var nw = logo.naturalWidth || 0, nh = logo.naturalHeight || 0, st = '';
+      if (nw > 0 && nh > 0) {
+        var r = nw / nh, w = Math.sqrt(46875 * r), h = w / r;
+        if (h > 162) { h = 162; w = h * r; }
+        if (w > 475) { w = 475; h = w / r; }
+        st = ' style="width:' + Math.round(w) + 'px;height:' + Math.round(h) + 'px"';
+      }
+      html += '<img class="vpLogo" src="' + esc(logo.src) + '" alt=""' + st + '>';
+    } else html += '<div class="vpName">' + esc(d.title) + '</div>';
     if (ep) html += '<div class="vpEpNum">TEMPORADA ' + ep.season + ' · EPISODIO ' + ep.episode + '</div>' + (ep.title ? '<div class="vpEpName">' + esc(ep.title) + '</div>' : '');
-    var ov = firstSentence(ep ? ep.overview : d.overview);
-    if (ov) html += '<div class="vpOv">' + esc(ov) + '</div>';
-    var meta = [], left = (video.duration || 0) - video.currentTime;
-    if (d.year) meta.push(d.year);
-    if (!ep && d.runtime) meta.push(Cat.runtime(d.runtime));
-    if (left > 60) meta.push('Quedan ' + Math.round(left / 60) + ' min');
-    var rating = ep && ep.rating != null ? ep.rating : d.rating;
-    html += '<div class="vpMeta">' + esc(meta.join(' · ')) + (rating ? '  ' + Cat.imdbHtml(rating) : '') + '</div></div>';
-    p.innerHTML = html; p.classList.remove('hidden'); void p.offsetWidth; p.classList.add('on'); pauseShown = true;
+    var dur = video.duration || 0, left = dur - video.currentTime;
+    var minutes = dur > 0 && isFinite(dur) ? Math.floor(dur / 60) : (d.runtime || 0);
+    var rating = ep && ep.rating != null ? ep.rating : d.rating, b = [];
+    if (d.year) b.push(esc(d.year));
+    if (d.age) b.push('<span class="ageBox">' + esc(d.age) + '</span>');
+    if (minutes > 0) b.push(Cat.runtime(minutes));
+    if (rating) b.push(Cat.imdbHtml(rating));
+    if (b.length) html += '<div class="vpMeta">' + b.join('\u2003') + '</div>';
+    var full = String((ep ? ep.overview : d.overview) || '').trim().replace(/\s+/g, ' ');
+    if (full) html += '<div class="vpOv"></div>';
+    var hasDur = dur > 0 && isFinite(dur), leftMin = hasDur ? Math.floor(left / 60) : -1;
+    if (hasDur) html += '<div class="vpProg"><div class="vpBar"><i style="width:' + Math.max(1, Math.min(100, video.currentTime / dur * 100)).toFixed(1) + '%"></i></div>' +
+      (leftMin >= 1 ? '<span>Quedan ' + Cat.runtime(leftMin) + '</span>' : '') + '</div>';
+    html += '</div>';
+    p.innerHTML = html; p.classList.remove('hidden');
+    var ov = p.querySelector('.vpOv');
+    if (ov) {
+      var end = Cat.visibleEnd(ov, full, 3);
+      if (end < full.length) { var c = Cat.cutSentence(full, end) || Cat.shorten(full, end); if (c) ov.textContent = c; else ov.parentNode.removeChild(ov); }
+      else ov.textContent = full;
+    }
+    // Con letra grande, si no cabe en el alto, el bloque entero se achica (nunca se corta)
+    var col = p.querySelector('.vpCol'), room = p.clientHeight - 32;
+    if (col && room > 0 && col.offsetHeight > room) col.style.transform = 'translateY(-50%) scale(' + (room / col.offsetHeight).toFixed(3) + ')';
+    void p.offsetWidth; p.classList.add('on'); pauseShown = true;
   }
   function hidePause() { clearTimeout(pauseTimer); if (!pauseShown) return; pauseShown = false; var p = $('vPause'); p.classList.remove('on'); p.classList.add('hidden'); }
-  function firstSentence(full) {
-    var t = String(full || '').trim().replace(/\s+/g, ' '); if (!t) return null;
-    var re = /[.!?](?=\s+[A-ZÁÉÍÓÚÑ¿¡«"(0-9]|$)/g, m;
-    while ((m = re.exec(t))) { if (m.index < 12) continue; var s = t.slice(0, m.index + 1); return s.length <= 220 ? s : null; }
-    return t.length <= 220 ? t : null;
-  }
 
   // ---------- «Omitir intro» / «Omitir resumen» (SkipIntro.kt) ----------
   // Los tiempos de /v1/skip (bases públicas y lo aprendido por las apps de Android). La huella del sonido no se puede

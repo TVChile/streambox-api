@@ -120,6 +120,7 @@ object PlayLauncher {
         .put("year", d.year ?: 0)
         .put("runtime", d.runtime ?: 0)
         .put("rating", d.rating ?: 0.0) // nota de IMDb para la pantalla de pausa (1.9.294)
+        .put("age", d.age ?: "") // 21-12: la edad (TE, +13…) en la pantalla de pausa, como en la ficha
 
     // Imagen del capítulo para la pantalla completa de carga: la de TMDB viene en w300 (borrosa estirada) → w780
     private fun epArt(url: String?): String? = url?.takeIf { it.isNotBlank() }?.replace("/t/p/w300/", "/t/p/w780/")

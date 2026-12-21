@@ -29,4 +29,10 @@ class PauseScreenTest {
         val f = "Una banda de ladrones expertos en redes sociales transmite en vivo sus audaces robos bancarios, sin darse cuenta de que los vigilan."
         assertEquals("Una banda de ladrones expertos en redes sociales transmite en vivo sus audaces robos bancarios.", PauseScreen.shorten(f, 120))
     }
+
+    // 21-12: «Walt y Jesse» no se separa (salía «…de drogas, Walt.»)
+    @Test fun noSeparaDosNombres() {
+        val f = "Luego del fracaso de su primer negocio de drogas, Walt y Jesse deben deshacerse de dos cadáveres."
+        assertEquals("Luego del fracaso de su primer negocio de drogas.", PauseScreen.shorten(f, 70))
+    }
 }

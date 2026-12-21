@@ -513,18 +513,26 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .vBtn:first-child { margin-left: 0; }
 .vBtn.focus { background: #fff; color: #000; }
 
-/* Pantalla de pausa (PauseScreen.kt, pantalla de 432 de alto en la demo → 540: ×1,25) */
+/* Pantalla de pausa (PauseScreen.kt, diseño «A» del 21-12: medidas de Android ×1,25) */
 #vPause { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s; }
 #vPause.on { opacity: 1; }
-.vpShade { position: absolute; left: 0; top: 0; bottom: 0; width: 78%; background: linear-gradient(to right, rgba(0,0,0,.9), rgba(0,0,0,.55), rgba(0,0,0,0)); }
-.vpCol { position: absolute; left: 60px; top: 50%; width: 500px; transform: translateY(-50%); animation: vpIn .5s ease-out; }
-@keyframes vpIn { from { margin-left: -20px; } to { margin-left: 0; } }
-.vpLogo { display: block; max-height: 150px; max-width: 500px; margin-bottom: 27px; }
-.vpName { font-size: 32px; font-weight: 500; margin-bottom: 17px; text-shadow: 0 0 3px rgba(0,0,0,.55); }
-.vpEpNum { font-size: 16px; letter-spacing: .1em; color: #E6E6EA; font-weight: 500; margin-bottom: 7px; }
-.vpEpName { font-size: 34px; font-weight: bold; line-height: 1.2; margin-bottom: 12px; max-height: 2.4em; overflow: hidden; }
-.vpOv { font-size: 18px; line-height: 1.2; color: #D8D8DC; margin-bottom: 12px; max-height: 2.4em; overflow: hidden; }
-.vpMeta { font-size: 16px; color: #A8A8AE; }
+.vpVeil { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,.18); }
+/* La curva de SoftScrim (k 1,45, 94 %): sin raya donde termina */
+.vpShade { position: absolute; left: 0; top: 0; bottom: 0; width: 82%; background: linear-gradient(to right, rgba(0,0,0,.94) 0%, rgba(0,0,0,.918) 20%,
+  rgba(0,0,0,.786) 40%, rgba(0,0,0,.663) 50%, rgba(0,0,0,.504) 60%, rgba(0,0,0,.33) 70%, rgba(0,0,0,.166) 80%, rgba(0,0,0,.046) 90%, rgba(0,0,0,0) 100%); }
+.vpCol { position: absolute; left: 80px; top: 50%; width: 588px; transform: translateY(-50%); transform-origin: 0 50%; animation: vpIn .5s ease-out; }
+@keyframes vpIn { from { margin-left: -25px; } to { margin-left: 0; } }
+.vpCol > div { text-shadow: 0 1px 5px rgba(0,0,0,.6); }
+.vpLogo { display: block; max-height: 162px; max-width: 475px; margin-bottom: 27px; }
+.vpName { font-size: 50px; font-weight: bold; line-height: 1.18; margin-bottom: 20px; max-height: 2.36em; overflow: hidden; }
+.vpEpNum { font-size: 18px; letter-spacing: .1em; color: #E6E6EA; font-weight: 500; margin-bottom: 8px; }
+.vpEpName { font-size: 38px; font-weight: bold; line-height: 1.18; margin-bottom: 15px; max-height: 2.36em; overflow: hidden; }
+.vpMeta { font-size: 21px; color: #E6E6EA; margin-bottom: 18px; white-space: nowrap; }
+.vpOv { font-size: 24px; line-height: 1.18; color: #D8D8DC; margin-bottom: 22px; }
+.vpProg { display: flex; align-items: center; }
+.vpBar { position: relative; width: 250px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.27); overflow: hidden; margin-right: 18px; }
+.vpBar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: #1E88E5; }
+.vpProg span { font-size: 19px; color: #C8C8CC; text-shadow: 0 1px 5px rgba(0,0,0,.6); }
 
 /* Siguiente episodio (NextCard.kt) */
 #vNext { position: absolute; right: 32px; bottom: 40px; padding: 14px; border-radius: 14px; background: rgba(16,18,22,.9); opacity: 0; transform: translateY(24px); transition: opacity .26s, transform .26s; }

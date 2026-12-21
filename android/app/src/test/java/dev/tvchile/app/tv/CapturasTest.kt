@@ -103,9 +103,10 @@ class CapturasTest {
         val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
         root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
         esperar(1)
-        dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "Breaking Bad", "T1:E2 El gato está en la bolsa…",
-            android.text.SpannableStringBuilder("2008 · 48 min · Quedan 31 min · ").append(CatalogUi.imdb(8.6)),
-            "Walt y Jesse intentan atar cabos sueltos. La situación se complica con el lanzamiento de una moneda."))
+        dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "Breaking Bad", "T1:E2 El gato en la bolsa",
+            dev.tvchile.app.PauseScreen.badges(2008, "+18", 48, 7.6),
+            "Luego del fracaso de su primer negocio de drogas, Walt y Jesse deben deshacerse de dos cadáveres. Skyler sospecha que su marido no está involucrado en nada bueno.",
+            17f / 48, "Quedan 31 min"))
         esperar(2)
         guardar(a, name)
     }
@@ -327,14 +328,41 @@ class CapturasTest {
         root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
         esperar(1)
         dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "The Chosen", "T1:E1 Te he llamado por tu nombre",
-            "2017 · 54 min · Quedan 54 min",
-            "Dos hermanos luchan con sus deudas fiscales con Roma mientras una mujer atormentada por demonios busca liberarse. Nicodemo investiga."))
+            dev.tvchile.app.PauseScreen.badges(2017, "+13", 54, 9.0),
+            "Dos hermanos luchan con sus deudas fiscales con Roma mientras una mujer atormentada por demonios busca liberarse. Nicodemo investiga.",
+            0.02f, "Quedan 53 min"))
         esperar(2)
         guardar(a, "celtv-reproductor-pausa-largo")
     }
 
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celReproductorPausa() = capturaPausa("cel-reproductor-pausa")
+
+    // 21-12 (foto del usuario): «El mago de Oz» no mostraba la descripción (una sola frase de 227 letras). Celular
+    // acostado (2000x900) y TV, con el diseño «A» elegido
+    private fun capturaPausaOz(name: String) {
+        fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val frame = runCatching { bmp("https://image.tmdb.org/t/p/w1280/wJcVHjcW3lv8bCHKuL4G48XXhrD.jpg") }.getOrNull()
+        val lg = runCatching { bmp("https://image.tmdb.org/t/p/w500/48DB3bkp5NCcaDj8Ra6GTb9Oxcy.png") }.getOrNull()
+        val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
+        val a = c.get(); actual = a
+        val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
+        root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
+        esperar(1)
+        dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "El mago de Oz", null,
+            dev.tvchile.app.PauseScreen.badges(1939, "TE", 101, 8.1),
+            "Dorothy Gale es arrastrada de una granja en Kansas a una tierra mágica de Oz en un tornado y se embarca en una búsqueda con sus nuevos amigos para ver al Mago que puede ayudarla a volver a casa en Kansas y ayudar a sus amigos también.",
+            5f / 101, "Quedan 1 h 36 min"))
+        esperar(2)
+        guardar(a, name)
+    }
+    @Config(sdk = [35], qualifiers = "w762dp-h343dp-land-xxhdpi")
+    @Test fun celReproductorPausaOz() = capturaPausaOz("cel-reproductor-pausa-oz")
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorPausaOz() = capturaPausaOz("tv-reproductor-pausa-oz")
+    // Lo más alto que puede quedar (capítulo, letra «Muy grande», celular acostado): el bloque se achica y entra entero
+    @Config(sdk = [35], qualifiers = "w762dp-h343dp-land-xxhdpi")
+    @Test fun celReproductorPausaLetraMuyGrande() { org.robolectric.RuntimeEnvironment.setFontScale(1.25f); capturaPausa("cel-reproductor-pausa-letra-muy-grande") }
 
     // 1.9.211: pantalla de error del reproductor (demo «Error A» elegida por el usuario)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")

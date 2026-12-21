@@ -4248,20 +4248,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val overview = epNow?.overview?.takeIf { it.isNotBlank() } ?: req.optString("overview").takeIf { season == 0 || epNow == null }
             val epLine = if (season > 0) t.substringAfter(" · ", "").ifEmpty { null } else null
             val dur = pp.duration
-            val left = if (dur > 0) ((dur - pp.currentPosition).coerceAtLeast(0) / 60_000).toInt() else -1
-            val meta = listOfNotNull(
-                req.optInt("year").takeIf { it > 0 }?.toString(),
-                (if (dur > 0) (dur / 60_000).toInt() else req.optInt("runtime")).takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" },
-                left.takeIf { it >= 1 }?.let { "Quedan $it min" },
-            ).joinToString(" · ").ifEmpty { null }.let { m ->
-                // 1.9.294 (pedido del usuario): la nota de IMDb del capítulo (o de la película) al final de la línea
-                val r = if (season > 0) epNow?.rating ?: 0.0 else req.optDouble("rating", 0.0)
-                val badge = dev.tvchile.app.tv.CatalogUi.imdb(r.takeIf { it > 0 }) ?: return@let m
-                if (m == null) badge else android.text.SpannableStringBuilder(m).append(" · ").append(badge)
-            }
+            val pos = pp.currentPosition
+            // 21-12 (diseño «A» elegido por el usuario): año  [edad]  duración  [IMDb] nota, y aparte la barra de
+            // avance con «Quedan 1 h 36 min» (antes «Quedan 96 min» en la misma línea)
+            val minutes = if (dur > 0) (dur / 60_000).toInt() else req.optInt("runtime")
+            val r = if (season > 0) epNow?.rating ?: 0.0 else req.optDouble("rating", 0.0)
+            val badges = PauseScreen.badges(req.optInt("year"), req.optString("age").takeIf { it.isNotBlank() && it != "null" }, minutes, r)
+            val leftMin = if (dur > 0) ((dur - pos).coerceAtLeast(0) / 60_000).toInt() else -1
+            val left = leftMin.takeIf { it >= 1 }?.let { "Quedan " + dev.tvchile.app.tv.CatalogUi.runtime(it) }
+            val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else -1f
             setControls(false)
             controls.visibility = View.GONE
-            PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, meta, overview))
+            PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, badges, overview, progress, left))
         }
     }
 

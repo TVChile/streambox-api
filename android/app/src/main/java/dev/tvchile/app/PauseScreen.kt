@@ -1,10 +1,16 @@
 package dev.tvchile.app
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -12,15 +18,46 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-// Pantalla de pausa estilo Netflix, en grande (1.9.211, pedido del usuario 18-11: eligió la demo «Pausa A · Netflix»
-// y la quiso más grande; la 1.ª versión le quedó «muy grande» y se achicó un poco). Si el video queda en pausa 5 s sin tocar nada, los controles se van, la imagen se oscurece
-// hacia la izquierda y aparece «Estás viendo», el logo del título (o su nombre), el episodio, la primera frase
-// del resumen (el entero le pareció mucho) y el año ·
-// duración · cuánto queda. Cualquier tecla la quita (play/pausa u OK siguen el video).
-// 0 peticiones: el logo sale del caché de la ficha y el resumen viene en el pedido.
+// Pantalla de pausa: si el video queda en pausa 5 s sin tocar nada, los controles se van y aparecen el logo del
+// título, el capítulo, los datos, la descripción y cuánto queda. Cualquier tecla la quita (play/pausa u OK siguen).
+// 21-12 (pedido del usuario con foto de «El mago de Oz»: «le falta la descripción, hazlo más bonito y que se adapte
+// mejor a TV y celulares»; eligió la demo «A · Clásico mejorado» de 5, PausaDemosTest): la descripción ya no se
+// pierde si la primera frase es larga (se muestra lo que cabe en 3 líneas, cortado en un fin de frase o una coma), el
+// logo ocupa siempre más o menos la misma superficie, la edad va al lado del año como en la ficha, abajo una barra de
+// avance con «Quedan 1 h 36 min», y todo está medido en «dp de TV» (960x540) y se escala a la pantalla real.
+// 0 peticiones: el logo sale del caché de la ficha y lo demás viene en el pedido.
 object PauseScreen {
-    class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: CharSequence?, val overview: String? = null)
+    /**
+     * `episode`: «T1:E2 Nombre» (o null en películas); `badges`: año, edad, duración y nota ([badges]); `progress`:
+     * lo visto de 0 a 1 (o < 0 si no se sabe); `left`: «Quedan 1 h 36 min».
+     */
+    class Info(val logo: Bitmap?, val name: String, val episode: String?, val badges: CharSequence?, val overview: String? = null,
+               val progress: Float = -1f, val left: String? = null)
+
+    /** «1939  [TE]  1 h 41 min  [IMDb] 8.1», con las mismas etiquetas que la ficha. */
+    fun badges(year: Int, age: String?, minutes: Int, rating: Double?): CharSequence? {
+        val o = SpannableStringBuilder()
+        fun gap() { if (o.isNotEmpty()) o.append("\u2003") }
+        if (year > 0) { gap(); o.append(year.toString()) }
+        age?.takeIf { it.isNotBlank() }?.let {
+            gap(); val a = o.length; o.append(it)
+            o.setSpan(dev.tvchile.app.tv.BadgeSpan(it, fill = 0, ink = Color.WHITE, stroke = 0xC8FFFFFF.toInt()), a, o.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (minutes > 0) { gap(); o.append(dev.tvchile.app.tv.CatalogUi.runtime(minutes)) }
+        rating?.takeIf { it > 0 }?.let {
+            gap(); val b = o.length; o.append("IMDb")
+            o.setSpan(dev.tvchile.app.tv.ImdbBadgeSpan(), b, o.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val c = o.length; o.append("\u2009\u2009${"%.1f".format(it)}")
+            o.setSpan(ForegroundColorSpan(Color.WHITE), c, o.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            o.setSpan(StyleSpan(Typeface.BOLD), c, o.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return o.takeIf { it.isNotEmpty() }
+    }
 
 
     /**
@@ -37,8 +74,11 @@ object PauseScreen {
     fun shorten(s: String, visibleEnd: Int): String? {
         // El último corte que deja la frase terminando en una palabra con sentido (no «de», «la», «que»…)
         val cut = BREAK.findAll(s).map { it.range.first }.filter { it in 20 until visibleEnd }.toList().asReversed().firstOrNull { c ->
-            val last = s.substring(0, c).trimEnd(' ', ',', ';', ':').substringAfterLast(' ').lowercase()
-            last !in WEAK_END
+            val word = s.substring(0, c).trimEnd(' ', ',', ';', ':').substringAfterLast(' ')
+            // 21-12: no separar dos nombres unidos por «y»/«e»/«o» («…de drogas, Walt.» de «Walt y Jesse deben…»)
+            val names = s[c] == ' ' && word.firstOrNull()?.isUpperCase() == true &&
+                s.substring(c + 1).substringBefore(' ').lowercase() in setOf("y", "e", "o")
+            word.lowercase() !in WEAK_END && !names
         } ?: return null
         return s.substring(0, cut).trimEnd(' ', ',', ';', ':') + "."
     }
@@ -53,66 +93,100 @@ object PauseScreen {
         return t.takeIf { it.length <= 220 }
     }
 
+    /** Barra de avance fina y redondeada (azul de la app sobre blanco tenue). */
+    private class Bar(c: Context, private val f: Float) : View(c) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat(); val r = h / 2
+            p.color = Color.argb(70, 255, 255, 255); c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, p)
+            p.color = 0xFF1E88E5.toInt(); c.drawRoundRect(0f, 0f, max(h, width * f.coerceIn(0f, 1f)), h, r, r, p)
+        }
+    }
+
+    /**
+     * La descripción entera si cabe en `lines`; si no, hasta el último fin de frase que alcanza a verse; si no, en una
+     * coma o antes de «mientras», «cuando», «pero», «y»… con punto final; si tampoco, no se muestra (nunca «…»).
+     */
+    private fun fit(tv: TextView, full: String, lines: Int) {
+        tv.maxLines = lines; tv.text = full
+        tv.post {
+            val l = tv.layout ?: return@post
+            if (l.lineCount == 0) return@post
+            val line = min(lines, l.lineCount) - 1
+            if (l.getEllipsisCount(line) == 0 && l.lineCount <= lines) return@post
+            val end = l.getLineStart(line) + l.getEllipsisStart(line)
+            val c = dev.tvchile.app.tv.SentenceFit.cut(full, end) ?: shorten(full, end)
+            if (c != null) tv.text = c else tv.visibility = View.GONE
+        }
+    }
+
     fun show(a: Activity, root: ViewGroup, info: Info): View {
         val dm = a.resources.displayMetrics
-        fun dp(v: Int) = (v * dm.density).toInt()
-        val wide = dm.widthPixels > dp(700)
-        // 1.9.212: demo «1 · Netflix clásico» elegida por el usuario. Todo medido como en la demo (pantalla de 432 de
-        // alto) y escalado al alto real: `u` = un punto de la demo. Mínimos de letra: 16 sp en TV (gente mayor), 12 en
-        // pantallas bajas (celular acostado en modo TV)
+        val wDp = dm.widthPixels / dm.density
         val hDp = dm.heightPixels / dm.density
-        val u = hDp / 432f
-        val minSp = if (hDp >= 480) 16f else 10f
-        fun px(v: Float) = (v * u * dm.density).toInt()
+        // Diseñado en «dp de TV» (960x540) y escalado por lo más justo, el alto o el ancho: en la TV 1, en un celular
+        // acostado (762x343) ~0,64. Mínimos de letra para que se lea de lejos (TV 16 sp, celular 13–15)
+        val s = min(wDp / 960f, hDp / 540f)
+        val tv = min(wDp, hDp) >= 480f
+        val portrait = hDp > wDp
+        fun px(v: Float) = (v * s * dm.density).roundToInt()
+        fun dp(v: Float) = (v * dm.density).roundToInt()
+        fun sp(tvSp: Float, phoneMin: Float, tvMin: Float = 16f) = max(tvSp * s, if (tv) tvMin else phoneMin)
         val frame = FrameLayout(a).apply { tag = "pauseScreen" }
-        // 1.9.212 (pedido del usuario con foto: «se ve todo muy grande», nombre y resumen cortados con «…», «no le gusta
-        // el En pausa»): sombra desde la izquierda, columna angosta y nada cortado: lo que no cabe entero no se muestra
-        frame.addView(View(a).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.argb(230, 0, 0, 0), Color.argb(140, 0, 0, 0), Color.argb(0, 0, 0, 0)))
-        }, FrameLayout.LayoutParams((dm.widthPixels * 0.78f).toInt(), -1))
+        // Un velo suave en toda la imagen y la sombra desde la izquierda (curva suave, sin raya donde termina)
+        frame.addView(View(a).apply { setBackgroundColor(Color.argb(if (portrait) 130 else 45, 0, 0, 0)) }, -1, -1)
+        frame.addView(View(a).apply { background = dev.tvchile.app.tv.SoftScrim.create(k = 1.45, top = 0.94) },
+            FrameLayout.LayoutParams(if (portrait) -1 else (dm.widthPixels * 0.82f).toInt(), -1))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        fun text(s: CharSequence, demo: Float, color: Int, bold: Boolean = false, lines: Int = 1, min: Float = minSp) = TextView(a).apply {
-            text = s; textSize = maxOf(demo * u, min); setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
-            includeFontPadding = false
-            if (bold) setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.argb(140, 0, 0, 0)); setLineSpacing(0f, 1.2f)
+        fun text(t: CharSequence, size: Float, color: Int, lines: Int = 1, face: Typeface? = null) = TextView(a).apply {
+            text = t; textSize = size; setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false; typeface = face ?: Typeface.DEFAULT
+            setShadowLayer(dp(4f).toFloat(), 0f, dp(1f).toFloat(), Color.argb(150, 0, 0, 0)); setLineSpacing(0f, 1.18f)
         }
         fun lp(bottom: Float) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(bottom) }
-        // Sin «Estás viendo» (pedido del usuario): el logo es el protagonista
-        if (info.logo != null) col.addView(ImageView(a).apply {
-            setImageBitmap(runCatching { dev.tvchile.app.tv.trimTransparent(info.logo) }.getOrDefault(info.logo))
-            adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_START
-            maxHeight = px(120f); maxWidth = px(400f) // el protagonista (pedido del usuario)
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(22f) })
-        else col.addView(text(info.name, 26f, Color.WHITE, bold = true, lines = 2), lp(14f))
-        // «T1:E2 Nombre» → «TEMPORADA 1 · EPISODIO 2» en blanco suave (el azul no le gustó al usuario) + el nombre en 2 líneas como mucho
+        val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        // El logo ocupa siempre más o menos la misma superficie: uno cuadrado no se ve gigante ni uno ancho, chico
+        val logo = info.logo?.let { runCatching { dev.tvchile.app.tv.trimTransparent(it) }.getOrDefault(it) }
+        if (logo != null && logo.width > 0 && logo.height > 0) {
+            val r = logo.width.toFloat() / logo.height
+            var w = sqrt(30_000f * r); var h = w / r
+            if (h > 130f) { h = 130f; w = h * r }
+            if (w > 380f) { w = 380f; h = w / r }
+            col.addView(ImageView(a).apply { setImageBitmap(logo); scaleType = ImageView.ScaleType.FIT_CENTER },
+                LinearLayout.LayoutParams(px(w), px(h)).apply { bottomMargin = px(22f) })
+        } else col.addView(text(info.name, sp(40f, 24f), Color.WHITE, lines = 2, face = Typeface.DEFAULT_BOLD), lp(16f))
+        // «T1:E2 Nombre» → «TEMPORADA 1 · EPISODIO 2» y el nombre del capítulo en grande (2 líneas como mucho)
         val m = info.episode?.let { Regex("""^T(\d+):E(\d+)\s*(.*)$""").find(it.trim()) }
-        if (m != null) {
-            col.addView(text("TEMPORADA ${m.groupValues[1]} · EPISODIO ${m.groupValues[2]}", 12f, Color.parseColor("#E6E6EA"), bold = true)
+        val epName = if (m != null) {
+            col.addView(text("TEMPORADA ${m.groupValues[1]} · EPISODIO ${m.groupValues[2]}", sp(14f, 13f), Color.parseColor("#E6E6EA"), face = medium)
                 .apply { letterSpacing = 0.1f }, lp(6f))
-            m.groupValues[3].takeIf { it.isNotBlank() }?.let { col.addView(text(it, 27f, Color.WHITE, lines = 2, min = minSp + 6).apply { setTypeface(Typeface.DEFAULT_BOLD) }, lp(10f)) }
-        } else info.episode?.let { col.addView(text(it, 27f, Color.WHITE, lines = 2, min = minSp + 6).apply { setTypeface(Typeface.DEFAULT_BOLD) }, lp(10f)) }
-        // La primera frase del resumen, solo si cabe ENTERA en 2 líneas (si no, no se muestra: nunca con «…»)
-        firstSentence(info.overview)?.let { s ->
-            val d = text(s, 14f, Color.parseColor("#D8D8DC"), lines = 2, min = minSp + 2)
-            col.addView(d, lp(10f))
-            // Si no cabe entera, se corta en la última coma o antes de «mientras», «cuando», «pero», «y»… que alcance a
-            // verse, terminando en punto (nunca «…»); si no hay dónde, se quita
-            d.post {
-                val l = d.layout ?: return@post
-                if (l.lineCount == 0 || l.getEllipsisCount(l.lineCount - 1) == 0) return@post
-                val end = l.getLineStart(l.lineCount - 1) + l.getEllipsisStart(l.lineCount - 1)
-                shorten(s, end)?.let { d.text = it } ?: run { d.visibility = View.GONE }
-            }
+            m.groupValues[3]
+        } else info.episode
+        epName?.takeIf { it.isNotBlank() }?.let { col.addView(text(it, sp(30f, 20f, 24f), Color.WHITE, lines = 2, face = Typeface.DEFAULT_BOLD), lp(12f)) }
+        info.badges?.let { col.addView(text(it, sp(17f, 13f), Color.parseColor("#E6E6EA")), lp(14f)) }
+        info.overview?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != "null" }?.let { o ->
+            col.addView(text("", sp(19f, 15f, 18f), Color.parseColor("#D8D8DC"), lines = 3).also { fit(it, o, 3) }, lp(18f))
         }
-        info.meta?.let { col.addView(text(it, 13f, Color.parseColor("#A8A8AE"))) }
-        val colW = minOf(px(400f), dm.widthPixels - px(48f) - dp(24))
+        if (info.progress >= 0f || info.left != null) col.addView(LinearLayout(a).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            if (info.progress >= 0f) addView(Bar(a, info.progress), LinearLayout.LayoutParams(px(200f), max(dp(3f), px(4f))).apply { marginEnd = px(14f) })
+            info.left?.let { addView(text(it, sp(15f, 13f), Color.parseColor("#C8C8CC"))) }
+        })
+        val margin = if (portrait) dp(24f) else px(64f)
+        val colW = if (portrait) dm.widthPixels - 2 * margin else min(px(470f), (dm.widthPixels * 0.55f).toInt())
         frame.addView(col, FrameLayout.LayoutParams(colW, -2).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            marginStart = px(48f)
+            marginStart = margin
         })
-        col.translationX = -dp(20).toFloat()
+        // Si con letra grande no cabe en el alto, el bloque entero se achica (nunca se corta arriba o abajo)
+        col.post {
+            val room = frame.height - 2 * dp(16f)
+            if (col.height > room && room > 0) {
+                val f = room.toFloat() / col.height
+                col.pivotX = 0f; col.pivotY = col.height / 2f; col.scaleX = f; col.scaleY = f
+            }
+        }
+        col.translationX = -dp(20f).toFloat()
         col.animate().translationX(0f).setDuration(500).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
         frame.alpha = 0f; frame.animate().alpha(1f).setDuration(600).withLayer().start()
