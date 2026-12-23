@@ -61,7 +61,8 @@ object MovieBoxProbe {
         try {
             val dev = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · A${android.os.Build.VERSION.SDK_INT}"
             val (country, token) = guest()
-            val head = "país $country · $dev"
+            val oldS = runCatching { oldSession() }.getOrElse { "cookie falló ${it.javaClass.simpleName}" }
+            val head = "país $country · $dev · $oldS"
             out.append(head)
             if (token == null) {
                 out.append(" · sin pase de invitado")
@@ -147,6 +148,12 @@ object MovieBoxProbe {
         }
         if (esla == null) sb.append(" · SIN latino")
         firstUrl?.let { sb.append(" · video: ").append(measure(it)) }
+        // Camino de la librería moviebox-api (con cookie y Referer), con la versión latina (o la original si no hay)
+        val d0 = esla ?: orig
+        val (old, oldUrl) = runCatching { oldPath(d0.optString("subjectId"), d0.optString("detailPath"), t.se, t.ep) }
+            .getOrElse { "falló ${it.javaClass.simpleName}" to null }
+        sb.append(" · CAMINO 2 (").append(if (esla != null) "latino" else "original").append("):").append(old)
+        oldUrl?.let { sb.append(" · video2: ").append(measure(it, FILE_REFERER)) }
         return sb.toString()
     }
 
@@ -156,10 +163,9 @@ object MovieBoxProbe {
         val list = (0 until (streams?.length() ?: 0)).mapNotNull { streams!!.optJSONObject(it) }.joinToString("/") {
             "${it.optString("resolutions")}p ${it.optString("format")} ${it.optString("codecName")} ${hostOf(it.optString("url"))}"
         }
-        val keys = d.keys().asSequence().filter { it !in setOf("streams", "dash", "hls") }.joinToString(",")
         return "recurso=${d.optBoolean("hasResource")} máx=${d.optJSONObject("playConfig")?.optInt("maxResolution")} " +
             "vip=${d.optBoolean("vipLocked")} límite=${d.optBoolean("limited")} libres=${d.optInt("freeNum")} " +
-            "hls=${d.optJSONArray("hls")?.length() ?: 0} dash=${d.optJSONArray("dash")?.length() ?: 0} [$list] {$keys}"
+            "hls=${d.optJSONArray("hls")?.length() ?: 0} dash=${d.optJSONArray("dash")?.length() ?: 0} [$list]"
     }
 
     private fun firstStream(d: JSONObject?): String? {
@@ -171,13 +177,60 @@ object MovieBoxProbe {
         return null
     }
 
+    // 23-12 (2.ª prueba, pedido del usuario: «investiga cómo integran MovieBox en repositorios»): la librería pública
+    // moviebox-api usa otro camino: h5.aoneroom.com/wefeed-h5-bff/web/subject/{download,play}, con la cookie que entrega
+    // /wefeed-h5-bff/app/get-latest-app-pkgs y el Referer de la página del título. Ese camino SÍ revisa el país (a EE. UU.
+    // le responde «invalid region»): desde Chile podría entregar el video. Los archivos se piden con Referer
+    // fmoviesunblocked.net (como esa librería).
+    private const val OLD = "https://h5.aoneroom.com"
+    private const val FILE_REFERER = "https://fmoviesunblocked.net/"
+    @Volatile private var oldCookie: String? = null
+
+    private fun oldReq(url: String, referer: String) = Request.Builder().url(url)
+        .header("User-Agent", UA).header("Accept", "application/json")
+        .header("X-Client-Info", "{\"timezone\":\"America/Santiago\"}").header("Referer", referer)
+        .apply { oldCookie?.let { header("Cookie", it) } }.build()
+
+    private fun oldSession(): String {
+        val r = http.newCall(oldReq("$OLD/wefeed-h5-bff/app/get-latest-app-pkgs?app_name=moviebox", "$OLD/")).execute()
+        r.use {
+            val c = it.headers("Set-Cookie").mapNotNull { h -> h.substringBefore(';').takeIf { kv -> kv.contains('=') } }
+            oldCookie = c.joinToString("; ").ifBlank { null }
+            return "cookie ${it.code()} [${c.joinToString(",") { kv -> kv.substringBefore('=') }}]"
+        }
+    }
+
+    private fun oldPath(sid: String, dp: String, se: Int, ep: Int): Pair<String, String?> {
+        val ref = "$OLD/movies/$dp"
+        val sb = StringBuilder()
+        var first: String? = null
+        for (kind in listOf("download", "play")) {
+            val (code, body) = http.newCall(oldReq("$OLD/wefeed-h5-bff/web/subject/$kind?subjectId=$sid&se=$se&ep=$ep", ref)).execute()
+                .use { it.code() to (it.body()?.string().orEmpty()) }
+            val j = runCatching { JSONObject(body) }.getOrNull()
+            val d = j?.optJSONObject("data")
+            if (d == null) { sb.append(" $kind: $code ${j?.optString("message") ?: body.take(60)}"); continue }
+            if (kind == "download") {
+                val arr = d.optJSONArray("downloads")
+                val list = (0 until (arr?.length() ?: 0)).mapNotNull { arr!!.optJSONObject(it) }
+                sb.append(" descargas: ${list.joinToString("/") { "${it.optInt("resolution")}p ${it.optLong("size") / 1_000_000}MB ${hostOf(it.optString("url"))}" }}")
+                sb.append(" subs ${d.optJSONArray("captions")?.length() ?: 0}")
+                first = list.maxByOrNull { it.optInt("resolution") }?.optString("url")?.takeIf { it.startsWith("http") }
+            } else {
+                sb.append(" play: ").append(describePlay(d))
+                if (first == null) first = firstStream(d)
+            }
+        }
+        return sb.toString() to first
+    }
+
     private fun hostOf(u: String) = runCatching { java.net.URI(u).host }.getOrNull() ?: "-"
 
     /** 256 KB del video: código, tipo, tiempo y velocidad. */
-    private fun measure(url: String): String {
+    private fun measure(url: String, referer: String = "$WEB/"): String {
         val t0 = System.nanoTime()
         return runCatching {
-            http.newCall(Request.Builder().url(url).header("User-Agent", UA).header("Referer", "$WEB/").header("Origin", WEB)
+            http.newCall(Request.Builder().url(url).header("User-Agent", UA).header("Referer", referer)
                 .header("Range", "bytes=0-262143").build()).execute().use { r ->
                 val n = r.body()?.bytes()?.size ?: 0
                 val ms = (System.nanoTime() - t0) / 1_000_000
