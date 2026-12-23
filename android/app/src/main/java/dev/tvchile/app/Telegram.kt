@@ -353,7 +353,11 @@ object Telegram {
                             b.joinToString("") { "%02x".format(it) }
                         }
                     }.getOrNull()
-                    hex(fi.parts[0].fileId, 0, 3000)?.let { j.put("inicioHex", it) }
+                    // el comienzo ya está en memoria (fixMkv): sirve aunque lo bajado ya se haya borrado
+                    (fi.head?.let { h -> h.copyOf(minOf(3000, h.size)).joinToString("") { "%02x".format(it) } }
+                        ?: hex(fi.parts[0].fileId, 0, 3000))?.let { j.put("inicioHex", it) }
+                    fi.tail?.let { t -> j.put("finalEn", fi.tailAt).put("finalHex", t.copyOf(minOf(600, t.size)).joinToString("") { "%02x".format(it) }) }
+                    j.put("tamano", fi.size)
                     if (fi.parts.size > 1) {
                         val last = fi.parts.last()
                         hex(last.fileId, (last.size - 30331).coerceAtLeast(0), 96)?.let { j.put("colaHex", it) }

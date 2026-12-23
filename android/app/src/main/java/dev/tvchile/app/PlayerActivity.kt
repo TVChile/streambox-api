@@ -1566,7 +1566,25 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             var tgFramed = false
             p.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() { tgFramed = true }
-                override fun onPlayerError(error: PlaybackException) { Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}") }
+                override fun onPlayerError(error: PlaybackException) {
+                    Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}")
+                    // 23-12 («Los padrinos mágicos» de Mi fuente: «No valid varint length mask» y NullPointerException
+                    // al leer el MKV): el error entero con dónde pasó, para encontrar la causa (1 reporte por video)
+                    Telegram.playerInfo = runCatching {
+                        val tr = org.json.JSONArray()
+                        var c: Throwable? = error
+                        var depth = 0
+                        while (c != null && depth < 4) {
+                            tr.put("${c.javaClass.name}: ${c.message?.take(300)}")
+                            c.stackTrace.take(12).forEach { tr.put("  at $it") }
+                            c = c.cause; depth++
+                        }
+                        org.json.JSONObject().put("estado", p.playbackState).put("pos", p.currentPosition)
+                            .put("cargadoMs", p.bufferedPosition).put("duracion", p.duration).put("visto", tgFramed)
+                            .put("parches", tf.patches.size).put("traza", tr)
+                    }.getOrNull()
+                    Telegram.report(this@PlayerActivity, "error ${error.errorCodeName}", tf)
+                }
             })
             // 05-12 (TV box lentos, internet lento): a los 20 s sin imagen se deja Telegram solo si está DETENIDO (nada
             // leído en los últimos 8 s); si sigue avanzando se le da tiempo, revisando cada 5 s, hasta 60 s en total
@@ -2505,6 +2523,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 17-12: también si ESTE enlace ya mostró video en este título aunque vaya en los primeros 3 s (antes saltaba
         // directo a otra fuente y, sin otra, al error; One Piece de AnimeNeon partió, falló al segundo y con Reintentar,
         // el mismo enlace, se vio bien). Una pausa corta: el servidor de Filemoon a veces da un 404 que se pasa solo
+        // 23-12: un video de Telegram que el reproductor no puede leer (error del archivo, no de la red) no se reabre:
+        // salía igual y tras ~30 s quedaba la pantalla de error sin probar las demás fuentes. Se pasa a la siguiente
+        if (l?.telegram != null && (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || error.errorCode in 3000..3999)) {
+            playErrors.add("Telegram: el archivo no se pudo leer (${error.cause?.javaClass?.simpleName ?: error.errorCodeName})")
+            tgGaveUp = true; Telegram.release(); Prep.forgetTelegram(this, itemKey())
+            next(); return
+        }
         val shown = l != null && l.url == playedUrl && playedItem == itemKey()
         if (l != null && (position > 3000 || resumed || shown) && reconnects < RECONNECTS) {
             reconnects++
