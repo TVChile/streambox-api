@@ -175,12 +175,17 @@ export async function animeSitesCheck(c, type, id, off = () => false) {
   const sites = enabled(c).filter((s) => c.cfg.animeSitesCatalog && !off(s.id));
   if (!sites.length) return 0;
   let pick = null;
+  // 23-12: un sitio latino por índice (RetroTVE, DoramasFlix) tiene el título con video en latino según su índice. Filemoon
+  // ya no deja mirar desde el Worker si un código existe (su página es igual con uno inventado) y Voe tampoco: como
+  // AllCalidad, eso basta (si en la casa no se ve con ninguna fuente, /dead lo oculta: REGLA 2)
+  let trusted = false;
   try {
     if (type === 'series' && !id.includes(':')) {
       for (const lang of ['lat', 'sub']) {
         for (const s of sites) {
           if (s.tmdb && lang !== 'lat') continue;
           for (const e of ((await shardFor(c, s, id))[id] || []).filter((x) => x[4] === 't' && x[5] === lang)) {
+            if (s.tmdb && (e[6] || []).some(Boolean)) trusted = true;
             for (const k of e[6] || []) { pick = pickCheckable(parseCodes(k)); if (pick) break; }
             if (pick) break;
           }
@@ -189,16 +194,18 @@ export async function animeSitesCheck(c, type, id, off = () => false) {
         if (pick) break;
       }
       // Película guardada como 't' o solo con Savefiles/Voe: no se puede verificar desde aquí
-      if (!pick) return 0;
+      if (!pick) return trusted ? 1 : 0;
     } else {
       const targets = (await animeSiteTargets(c, type, id)).filter((t) => sites.includes(t.site));
+      trusted = targets.some((t) => t.site.tmdb && t.codes.length);
       pick = pickCheckable(targets.flatMap((t) => t.codes));
-      if (!pick) return targets.length ? null : 0;
+      if (!pick) return trusted ? 1 : targets.length ? null : 0;
     }
   } catch {
     return null;
   }
-  return codeHas(c, pick);
+  const r = await codeHas(c, pick);
+  return r === null && trusted ? 1 : r;
 }
 
 // ---------- Diagnóstico: GET /v1/animesitios?type=series&id=tt…:1:3 ----------
