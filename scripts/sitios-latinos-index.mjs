@@ -213,6 +213,10 @@ async function runRetro(st, until, api) {
 const GQL = 'https://user-api.seriesapi.co/graphql';
 const APP = 'com.asiapp.doramasgo';
 const LATINO = '38';
+// Su API pone un límite (medido el 23-12: tras ~14 pedidos de servidores seguidos responde «Too Many Requests» en esos
+// campos). Se piden de a 8, con pausa entre pedidos; si igual avisa el límite, se espera y se reintenta lo que faltó
+const LINKS_PER_REQ = 8;
+const PAUSE_MS = 4000;
 async function gql(query) {
   const txt = await req(GQL, {
     method: 'POST', timeout: 60000,
@@ -222,6 +226,22 @@ async function gql(query) {
   const j = JSON.parse(txt || '{}');
   if (!j.data) throw new Error(`GraphQL: ${JSON.stringify(j.errors || j).slice(0, 120)}`);
   return j.data;
+}
+/** Servidores de varios capítulos o películas: { alias: links_online } solo de los que llegaron (null = límite). */
+async function linksOf(field, ids, until) {
+  const out = {};
+  for (let i = 0; i < ids.length; i += LINKS_PER_REQ) {
+    const part = ids.slice(i, i + LINKS_PER_REQ);
+    for (let tries = 0; tries < 4; tries++) {
+      if (Date.now() > until) return out;
+      const todo = part.filter((id) => !(id in out));
+      if (!todo.length) break;
+      const d = await gql(`query{${todo.map((id, j) => `l${j}:${field}(id:${q(id)},app:${q(APP)}){links_online{lang link}}`).join(' ')}}`);
+      todo.forEach((id, j) => { if (d[`l${j}`]) out[id] = d[`l${j}`].links_online || []; });
+      await sleep(todo.some((id) => !(id in out)) ? 30000 : PAUSE_MS);
+    }
+  }
+  return out;
 }
 /** Enlace corto de DoramasFlix → dirección real del reproductor (va visible dentro del enlace). */
 export function dfLink(link) {
@@ -265,15 +285,17 @@ async function runDoramas(st, until, api) {
     }
   }
   const latinCodes = (links) => codesOf((links || []).filter((l) => String(l.lang) === LATINO).map((l) => dfLink(l.link)));
-  // Películas: sus servidores de a 25 por pedido
-  const movies = Object.keys(st.items).filter((k) => st.items[k].type === 'movie' && st.imdb[k] && !st.probedAt[k]);
-  for (let i = 0; i < movies.length && Date.now() < until; i += 25) {
-    const part = movies.slice(i, i + 25);
-    try {
-      const d = await gql(`query{${part.map((k, j) => `m${j}:getMovieLinks(id:${q(st.items[k].id)},app:${q(APP)}){links_online{lang link}}`).join(' ')}}`);
-      part.forEach((k, j) => { st.eps[k] = { '1:1': latinCodes(d[`m${j}`]?.links_online) }; st.probedAt[k] = Date.now(); });
-    } catch { /* otra vuelta */ }
-  }
+  // Películas (las vacías se vuelven a mirar cada 7 días)
+  const movies = Object.keys(st.items).filter((k) => st.items[k].type === 'movie' && st.imdb[k] && (!st.probedAt[k] || (!st.eps[k]?.['1:1'] && Date.now() - st.probedAt[k] > FULL_MS)));
+  try {
+    const got = await linksOf('getMovieLinks', movies.map((k) => st.items[k].id), until);
+    for (const k of movies) {
+      const links = got[st.items[k].id];
+      if (!links) continue;
+      st.eps[k] = { '1:1': latinCodes(links) };
+      st.probedAt[k] = Date.now();
+    }
+  } catch { /* otra vuelta */ }
   // Series: los capítulos de cada temporada (id por su nombre «<serie>-<t>x<c>», de a 40) y sus servidores (de a 25)
   const series = Object.keys(st.items).filter((k) => st.items[k].type === 'series' && st.imdb[k]);
   series.sort((a, b) => (st.probedAt[a] || 0) - (st.probedAt[b] || 0));
@@ -284,19 +306,19 @@ async function runDoramas(st, until, api) {
     const have = (st.eps[k] ||= {});
     const want = [];
     for (const [s, n] of Object.entries(st.items[k].seasons || {})) for (let e = 1; e <= n; e++) if (!have[`${s}:${e}`]) want.push([Number(s), e]);
+    if (!want.length) { st.probedAt[k] = Date.now(); continue; }
     try {
+      let complete = true;
       for (let i = 0; i < want.length; i += 40) {
         const part = want.slice(i, i + 40);
         const ids = await gql(`query{${part.map(([s, e], j) => `e${j}:detailEpisode(filter:{slug:${q(`${k}-${s}x${e}`)}}){_id}`).join(' ')}}`);
         const got = part.map((p, j) => [p, ids[`e${j}`]?._id]).filter(([, id]) => id);
-        for (let a = 0; a < got.length; a += 25) {
-          const g = got.slice(a, a + 25);
-          const d = await gql(`query{${g.map(([, id], j) => `l${j}:getEpisodeLinks(id:${q(id)},app:${q(APP)}){links_online{lang link}}`).join(' ')}}`);
-          g.forEach(([[s, e]], j) => { have[`${s}:${e}`] = latinCodes(d[`l${j}`]?.links_online); });
+        const links = await linksOf('getEpisodeLinks', got.map(([, id]) => id), until);
+        for (const [[s, e], id] of got) {
+          if (links[id]) have[`${s}:${e}`] = latinCodes(links[id]); else complete = false;
         }
       }
-      st.probedAt[k] = Date.now();
-      probed++;
+      if (complete) { st.probedAt[k] = Date.now(); probed++; }
     } catch { /* otra vuelta */ }
   }
   return { listed: Object.keys(st.items).length, identified: Object.values(st.imdb).filter(Boolean).length, probed, pending: series.filter((k) => !st.probedAt[k]).length };

@@ -502,7 +502,7 @@ async function route(req, c) {
     const body = crash && req.method === 'POST' ? await req.text().catch(() => '') : '';
     let report = null;
     if (body) { try { report = JSON.parse(body.slice(0, 60000)); } catch { report = { raw: body.slice(0, 60000) }; } }
-    const msg = String(report?.error || q.get('msg') || '').slice(0, crash || q.get('src') === 'reproducir' || q.get('src') === 'moviebox' ? 1500 : 700); // 13-12: «reproducir» trae todas las fuentes probadas
+    const msg = String(report?.error || q.get('msg') || '').slice(0, crash || q.get('src') === 'reproducir' ? 1500 : 700); // 13-12: «reproducir» trae todas las fuentes probadas
     const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg, v: String(q.get('v') || report?.version || '').slice(0, 20), ...(report ? { report } : {}) };
     if (item.src) await c.cache.set(key, [item, ...cur].slice(0, crash ? 20 : 30), (crash ? 30 : 7) * 24 * 3600 * 1000);
     return json({ ok: true });

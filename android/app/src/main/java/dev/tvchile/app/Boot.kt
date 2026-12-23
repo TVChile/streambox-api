@@ -98,8 +98,6 @@ object Boot {
         step("actualizar") { Updater.init(app) }
         step("av1") { App.forgetAv1Failures(app) }
         step("4k") { Codecs.warmUhd() }
-        // 23-12: prueba de MovieBox desde la casa, una vez por versión (solo mira; resultado a /v1/diag «moviebox»)
-        if (!robo) step("moviebox") { MovieBoxProbe.autoOnce(app) }
         while (true) { val j = later.poll() ?: break; step("despues") { j() } }
         // Lo que llegue más tarde corre en un hilo propio (ya no hay apuro)
         laterOpen = true
