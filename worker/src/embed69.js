@@ -118,7 +118,7 @@ export async function embed69Candidates(c, type, id, { priority, hs }) {
 
 // La página de StreamWish (espejos que responden a programas) trae la lista del video: 1 sí, 0 borrado, null no se supo.
 // 15-12: hanerix.com a veces tarda más de 7 s con Cloudflare: si no responde, embedwish.com (máx. 2 subpeticiones)
-async function streamwishHas(code) {
+export async function streamwishHas(code) {
   for (const origin of ['https://hanerix.com', 'https://embedwish.com']) {
     try {
       const r = await fetch(`${origin}/e/${code}`, {

@@ -20,6 +20,21 @@ async function resolveOne(c, it, budget) {
   // Sin tipo (la fuente no lo dijo): se busca en películas y series a la vez
   const given = it.type === 'series' || it.type === 'movie' ? it.type : null;
   let type = given || 'any';
+  // 23-12 (índices de RetroTVE/DoramasFlix, scripts/sitios-latinos-index.mjs): con el número de TMDB ya conocido, 1 solo
+  // pedido (la ficha con external_ids), sin buscar por nombre
+  const tmdbId = Number(it.tmdb) || 0;
+  if (tmdbId > 0 && given) {
+    const tkey = `resolvetm:${given}:${tmdbId}`;
+    const th = await c.cache.get(tkey).catch(() => null);
+    if (th) return th.value;
+    budget.left--;
+    const d = await tmdbGet(c, `/${given === 'movie' ? 'movie' : 'tv'}/${tmdbId}`, { language: c.cfg.tmdbLang, append_to_response: 'external_ids' });
+    if (!d) return null; // TMDB no respondió: no se guarda
+    const imdb = d.external_ids?.imdb_id || d.imdb_id;
+    const out = imdb ? { id: imdb, type: given, title: d.title || d.name || "", year: Number(String(d.release_date || d.first_air_date || "").slice(0, 4)) || null, poster: d.poster_path ? `https://image.tmdb.org/t/p/w342${d.poster_path}` : null } : null;
+    c.ctx.waitUntil(c.cache.set(tkey, out, out ? OK_MS : MISS_MS).catch(() => {}));
+    return out;
+  }
   const name = String(it.name || '').slice(0, 120);
   const year = Number(it.year) || 0;
   if (!name) return null;

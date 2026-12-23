@@ -284,8 +284,38 @@ var Src = (function () {
     return load('https://voe.sx/e/' + code, 0);
   }
 
+  // ---------- ok.ru (EmbedHosts.kt, 23-12: RetroTVE) ----------
+  // Su página de video trae en data-options un JSON con la lista HLS (ondemandHls) o los MP4 por calidad. El enlace va
+  // atado a quien lo saca: se saca en la TV, 1 pedido
+  var OK_ORDER = ['full', 'quad', 'hd', 'sd', 'low', 'lowest', 'mobile'];
+  function okruIn(html) {
+    var m = /data-options="([^"]+)"/.exec(html); if (!m) return null;
+    var raw = m[1].replace(/&quot;|&#34;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    try {
+      var fv = JSON.parse(raw).flashvars || {}, md = typeof fv.metadata === 'string' ? JSON.parse(fv.metadata) : fv.metadata;
+      if (!md) return null;
+      if (/^https?:/.test(md.ondemandHls || '')) return { url: md.ondemandHls, hls: true };
+      if (/^https?:/.test(md.hlsManifestUrl || '')) return { url: md.hlsManifestUrl, hls: true };
+      var best = null, bi = 99;
+      (md.videos || []).forEach(function (v) { var i = OK_ORDER.indexOf(v.name); if (i < 0) i = 98; if (/^https?:/.test(v.url || '') && i < bi) { bi = i; best = v.url; } });
+      return best ? { url: best, hls: false } : null;
+    } catch (e) { return null; }
+  }
+  function okru(code) {
+    return get('https://ok.ru/videoembed/' + code, { 'User-Agent': CHROME, Referer: 'https://ok.ru/' }, 9000).then(function (r) {
+      if (r.status === 404) throw nf('ok.ru: ya no está');
+      if (r.status !== 200) throw new Error('ok.ru HTTP ' + r.status);
+      var v = okruIn(r.text);
+      if (!v) throw (/Видео заблокировано|vp_video_stub/i.test(r.text) ? nf('ok.ru: bloqueado') : new Error('ok.ru: sin video'));
+      var o = { url: v.url, headers: { Referer: 'https://ok.ru/', Origin: 'https://ok.ru', 'User-Agent': CHROME } };
+      if (v.hls) o.contentType = 'application/vnd.apple.mpegurl';
+      return o;
+    });
+  }
+
   // REGLA 6: el video guardado en su servidor (Filemoon, Vidara, Savefiles, Vimeos), sin pasar por el sitio
   function hoster(h) {
+    if (h.host === 'okru') return okru(h.code);
     if (h.host === 'streamwish') return streamwish(h.code);
     if (h.host === 'voe') return voe(h.code);
     if (h.host === 'dropload' || h.host === 'supervideo') return dropload(h.host, h.code);
@@ -708,7 +738,7 @@ var Src = (function () {
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
     return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
-      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo|streamwish|voe)$/.test(o.hoster.host)) ||
+      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo|streamwish|voe|okru)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
 

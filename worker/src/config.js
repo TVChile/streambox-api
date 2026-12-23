@@ -190,7 +190,7 @@ export function getConfig(env) {
     // Fuentes de anime por índice (animesitios.js, 06-12): JKAnime y MonosChinos, Filemoon/Savefiles por código (índice
     // en Pages, scripts/anime-sitios-index.mjs). Cada una se apaga con su nombre en FUENTES_APAGADAS. Aportan catálogo
     // (ANIME_SITES_CATALOG = "0" las deja solo como video)
-    animeSites: { jkanime: on('jkanime', 'JKANIME_ENABLED'), monoschinos: on('monoschinos', 'MONOSCHINOS_ENABLED') },
+    animeSites: { jkanime: on('jkanime', 'JKANIME_ENABLED'), monoschinos: on('monoschinos', 'MONOSCHINOS_ENABLED'), retrotve: on('retrotve'), doramasflix: on('doramasflix') },
     animeSitesCatalog: env.ANIME_SITES_CATALOG !== '0',
     animeSitesIndexBase: String(env.ANIME_SITES_INDEX_URL || 'https://tvchile.pages.dev').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip

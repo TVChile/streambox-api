@@ -186,6 +186,40 @@ object EmbedHosts {
     }
 
     // ---------- Vidhide ----------
+    // ---------- ok.ru ----------
+    // 23-12 (RetroTVE, pedido del usuario: «integra RetroTVE y DoramasFlix»): muchas de sus series están en ok.ru. Su
+    // página de video (ok.ru/videoembed/<número>) trae en `data-options` un JSON con la lista HLS (`ondemandHls`, varias
+    // calidades) y los MP4 por calidad. El enlace va atado a quien lo saca (lleva su IP): siempre desde la casa. 1 pedido.
+    private val OK_OPTIONS = Regex("""data-options="([^"]+)"""")
+    private val OK_BLOCKED = Regex("""Видео заблокировано|video (?:has been|was) (?:blocked|deleted)|Видео не найдено|vp_video_stub""", RegexOption.IGNORE_CASE)
+    private val OK_ORDER = listOf("full", "quad", "hd", "sd", "low", "lowest", "mobile")
+
+    /** La lista (o el MP4 de más calidad) de una página de ok.ru ya bajada; null si no trae video. */
+    internal fun okruIn(html: String): Pair<String, Boolean>? {
+        val raw = OK_OPTIONS.find(html)?.groupValues?.get(1) ?: return null
+        val opts = runCatching { org.json.JSONObject(unescape(raw)) }.getOrNull() ?: return null
+        val fv = opts.optJSONObject("flashvars") ?: return null
+        val md = fv.optJSONObject("metadata") ?: runCatching { org.json.JSONObject(fv.optString("metadata")) }.getOrNull() ?: return null
+        md.optString("ondemandHls").takeIf { it.startsWith("http") }?.let { return it to true }
+        md.optString("hlsManifestUrl").takeIf { it.startsWith("http") }?.let { return it to true }
+        val vids = md.optJSONArray("videos") ?: return null
+        val list = (0 until vids.length()).mapNotNull { vids.optJSONObject(it) }.filter { it.optString("url").startsWith("http") }
+        return list.minByOrNull { OK_ORDER.indexOf(it.optString("name")).let { i -> if (i < 0) 99 else i } }?.optString("url")?.let { it to false }
+    }
+    private fun unescape(s: String) = s.replace("&quot;", "\"").replace("&#34;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+    /** hls: si es la lista HLS (si no, un MP4). */
+    class OkVideo(val url: String, val hls: Boolean, val headers: Map<String, String>)
+
+    fun okru(code: String, ua: String): OkVideo? {
+        val page = "https://ok.ru/videoembed/$code"
+        val (status, html) = get(page, ua, mapOf("Referer" to "https://ok.ru/"))
+        if (status == 404 || (status == 200 && OK_BLOCKED.containsMatchIn(html) && !html.contains("data-options"))) throw Gnula.NotFound("ok.ru: ya no está")
+        if (status != 200) throw IOException("ok.ru: HTTP $status")
+        val (url, hls) = okruIn(html) ?: run { if (OK_BLOCKED.containsMatchIn(html)) throw Gnula.NotFound("ok.ru: bloqueado"); return null }
+        return OkVideo(url, hls, mapOf("Referer" to "https://ok.ru/", "Origin" to "https://ok.ru"))
+    }
+
     fun vidhide(a: Activity, code: String): Video? {
         val (url, headers) = CineCalidad.captureVideo(a, "https://morencius.com/embed/$code", "https://embed69.org/") { u ->
             u.contains(".m3u8")

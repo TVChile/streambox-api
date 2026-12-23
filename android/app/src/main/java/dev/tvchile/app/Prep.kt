@@ -520,6 +520,8 @@ object Prep {
                 "streamwish" -> EmbedHosts.streamwish(code, UA)?.let { v ->
                     EmbedHosts.firstWorking(v.alts.ifEmpty { listOf(v.url) }, v.headers, v.ua, 10_000L).first?.let { ok ->
                         Ready(ok, true, v.headers, v.ua, source, sourceId, null) } }
+                "okru" -> EmbedHosts.okru(code, UA)?.let { v ->
+                    probe(v.url, v.headers, UA)?.let { ok -> Ready(ok, v.hls, v.headers, UA, source, sourceId, null) } }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"
                     Videoapi.extract(player)?.let { u -> Ready(u, true, emptyMap(), Videoapi.UA, source, sourceId, null, player = player) }

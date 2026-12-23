@@ -1015,6 +1015,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     if (ok == null) { playErrors.add("streamwish: el video no respondió ($why)"); return null }
                     Link(ok, true, v.headers, v.ua)
                 }
+                // 23-12 (RetroTVE): ok.ru por HTTP; su lista HLS trae varias calidades
+                "okru" -> {
+                    val v = EmbedHosts.okru(code, UA) ?: run { playErrors.add("okru: la página no trae el video"); return null }
+                    val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("okru: el video no respondió"); return null }
+                    Link(ok, v.hls, v.headers, UA)
+                }
                 "voe", "vidhide" -> {
                     val v = (if (host == "voe") EmbedHosts.voe(this, code) else EmbedHosts.vidhide(this, code))
                         ?: run { playErrors.add("$host: no entregó el video"); return null }

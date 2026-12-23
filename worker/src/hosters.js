@@ -34,6 +34,9 @@ export const HOSTS = {
   // ofrece al reproducir (off)
   vidhide: { name: 'Vidhide guardado', origin: 'embed69', quality: 1080, languages: ['es'], off: true },
   voe: { name: 'Voe guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
+  // 23-12 (RetroTVE): ok.ru. La app lo saca desde la casa (EmbedHosts.okru, app 1.9.502+; LG 1.11.61+): su enlace lleva
+  // la IP de quien lo pide. Las versiones anteriores lo saltan solas
+  okru: { name: 'ok.ru guardado', origin: 'retrotve', quality: 720, languages: ['es'] },
 };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;
