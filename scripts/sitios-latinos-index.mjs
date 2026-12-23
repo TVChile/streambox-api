@@ -77,7 +77,9 @@ function loadState(keepDir, id) {
   const read = (x) => { try { return existsSync(x) ? JSON.parse(readFileSync(x, 'utf8')) : null; } catch { return null; } };
   const kept = read(f);
   const seed = read(join(SEED_DIR, `${id}.json`));
-  const state = (seed && (!kept || (seed.savedAt || 0) > (kept.savedAt || 0)) ? seed : kept) || { fullAt: 0, items: {}, eps: {}, probedAt: {}, imdb: {} };
+  // Un estado sin nada (p. ej. de una vuelta en que el sitio no respondió) nunca le gana al del repositorio
+  const size = (x) => Object.keys(x?.eps || {}).length;
+  const state = (seed && (!kept || size(kept) < size(seed) || (seed.savedAt || 0) > (kept.savedAt || 0)) ? seed : kept) || { fullAt: 0, items: {}, eps: {}, probedAt: {}, imdb: {} };
   return { file: f, state };
 }
 const saveState = (s) => { s.state.savedAt = Date.now(); writeFileSync(s.file, JSON.stringify(s.state)); };
