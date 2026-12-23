@@ -158,4 +158,19 @@ class MkvTracksFixTest {
         val notMkv = ByteArray(5000) { (it % 7).toByte() }
         assertNull(MkvTracksFix.plan(notMkv, 5000) { _, _ -> null })
     }
+
+    /** 23-12: comienzo real de «Los padrinos mágicos» (subido cortado: dice 683 MB y en Telegram hay 569): la entrada del
+     *  índice (Cues, en 683 MB) se ve como relleno; la del resto (Info, Tracks, Tags) sigue igual */
+    @org.junit.Test
+    fun archivoCortadoNoBuscaElIndice() {
+        val head = res("cortado-inicio.bin")
+        val cut = MkvTracksFix.beyondEnd(head, 569_638_912L)!!
+        org.junit.Assert.assertEquals(1, cut.size)
+        val buf = head.copyOf()
+        MkvTracksFix.apply(cut, 0, buf, 0, buf.size)
+        org.junit.Assert.assertEquals(0xEC.toByte(), buf[cut[0].at.toInt()]) // ahora es relleno
+        org.junit.Assert.assertFalse(buf.copyOfRange(52, 123).toList().windowed(4).any { it == listOf(0x1C, 0x53, 0xBB, 0x6B).map(Int::toByte) })
+        // completo no se toca
+        org.junit.Assert.assertNull(MkvTracksFix.beyondEnd(head, 690_000_000L))
+    }
 }

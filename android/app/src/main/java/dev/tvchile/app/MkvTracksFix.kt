@@ -134,6 +134,58 @@ object MkvTracksFix {
         return entries.values.map { segStart + it }.filter { it > clusterAt }.minOrNull()
     }
 
+    /** 23-12 («Los padrinos mágicos» de Mi fuente: el archivo subido a Telegram quedó CORTADO, 569 de 683 MB): el SeekHead
+     *  apunta a elementos (el índice `Cues`) más allá del final del archivo y el reproductor iba a buscarlos ahí y fallaba
+     *  antes de mostrar nada. Esas entradas se «ven» como relleno (`Void` del mismo largo): el reproductor no las busca y
+     *  se ve lo que sí está (sin índice: no se puede adelantar lejos). Null si nada apunta fuera del archivo. */
+    fun beyondEnd(head: ByteArray, size: Long): List<Patch>? {
+        val ebmlId = vint(head, 0, true) ?: return null
+        if (ebmlId.value != ID_EBML) return null
+        val ebmlSize = vint(head, ebmlId.len, false) ?: return null
+        var p = ebmlId.len + ebmlSize.len + ebmlSize.value.toInt()
+        val segId = vint(head, p, true) ?: return null
+        if (segId.value != ID_SEGMENT) return null
+        val segSize = vint(head, p + segId.len, false) ?: return null
+        val segStart = (p + segId.len + segSize.len).toLong()
+        p = segStart.toInt()
+        val out = ArrayList<Patch>()
+        while (p < head.size) {
+            val id = vint(head, p, true) ?: break
+            val sz = vint(head, p + id.len, false) ?: break
+            val data = p + id.len + sz.len
+            if (id.value == ID_CLUSTER) break
+            val end = data.toLong() + sz.value
+            if (end > head.size) break
+            if (id.value == ID_SEEKHEAD) {
+                var q = data
+                while (q < end) {
+                    val cid = vint(head, q, true) ?: break
+                    val csz = vint(head, q + cid.len, false) ?: break
+                    val cd = q + cid.len + csz.len
+                    val ce = cd + csz.value.toInt()
+                    if (ce > end) break
+                    if (cid.value == ID_SEEK) {
+                        var r = cd; var spos = -1L
+                        while (r < ce) {
+                            val a = vint(head, r, true) ?: break
+                            val z = vint(head, r + a.len, false) ?: break
+                            val d = r + a.len + z.len
+                            if (a.value == ID_SEEK_POS) { var v = 0L; for (k in 0 until z.value.toInt()) v = (v shl 8) or (head[d + k].toLong() and 0xFF); spos = v }
+                            r = d + z.value.toInt()
+                        }
+                        val len = ce - q
+                        if (spos >= 0 && segStart + spos >= size && len >= 2) {
+                            val v = ByteArray(len); fillVoid(v, 0, len); out.add(Patch(q.toLong(), v))
+                        }
+                    }
+                    q = ce
+                }
+            }
+            p = end.toInt()
+        }
+        return out.takeIf { it.isNotEmpty() }
+    }
+
     // Lo que dice el SeekHead: id del elemento → posición (relativa al Segment)
     private fun seekEntries(b: ByteArray, from: Int, to: Int): Map<Long, Long> {
         var p = from

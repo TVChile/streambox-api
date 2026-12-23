@@ -85,6 +85,7 @@ object Telegram {
         val size: Long = parts.sumOf { it.size }
         // MKV con la lista de pistas al final (MkvTracksFix): lo que se muestra distinto al leer; se calcula una vez
         @Volatile var patches: List<MkvTracksFix.Patch> = emptyList()
+        @Volatile var cut = false // 23-12: el archivo subido quedó incompleto (ver MkvTracksFix.beyondEnd)
         @Volatile var fixTried = false
         // 05-12: el comienzo (64 KB) y el final con el índice (≤ 2 MB) se leen una vez al abrir y quedan en memoria: el
         // reproductor los pide de nuevo (cabecera, índice al final) y salen al instante, sin ir al disco ni a Telegram,
@@ -498,6 +499,7 @@ object Telegram {
      *  la siguiente; solo se baja la parte que se está leyendo. */
     class DataSource(private val f: FileInfo) : BaseDataSource(true) {
         private var uri: Uri? = null
+        private var started = false
         private var pos = 0L // posición en el video entero
         private var remaining = 0L
         private var raf: RandomAccessFile? = null
@@ -566,7 +568,7 @@ object Telegram {
                 0 -> follow()
                 1 -> runCatching { follow() } // lo que sigue: si no se pudo pedir ahora, se pide al pasar al disco
             }
-            transferStarted(dataSpec)
+            transferStarted(dataSpec); started = true
             return remaining
         }
 
@@ -683,6 +685,12 @@ object Telegram {
                 }
             }.onFailure { note("revisar MKV falló: ${it.message?.take(60)}") }.getOrNull()
             if (patches != null) { f.patches = patches; note("MKV con las pistas al final: se ponen al comienzo") }
+            // 23-12: archivo cortado (el índice apunta más allá del final): se ve lo que hay, sin ir a buscar el índice
+            f.head?.let { h -> MkvTracksFix.beyondEnd(h, f.size) }?.let { cut ->
+                f.patches = f.patches + cut; f.cut = true
+                note("archivo CORTADO: el índice apunta más allá de ${f.size / 1_000_000} MB; se ve sin índice")
+                if (::app.isInitialized) report(app, "archivo cortado", f)
+            }
             part = -1 // lo que se pidió bajar para revisar no es lo que sigue: follow() vuelve a pedir
         }
 
@@ -720,7 +728,9 @@ object Telegram {
 
         override fun close() {
             raf?.close(); raf = null; rafPath = null
-            if (uri != null) { uri = null; transferEnded() }
+            // 23-12: transferEnded solo si el abrir llegó a transferStarted (si falló antes —posición fuera del archivo—, el
+            // medidor de velocidad se caía con NullPointerException y tapaba el error de verdad)
+            if (uri != null) { uri = null; if (started) { started = false; transferEnded() } }
         }
     }
 }
