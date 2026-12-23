@@ -6,7 +6,10 @@
 //   retrotve     retrotve.com: ~255 películas y ~350 series clásicas, casi todo en latino. Películas casi siempre en
 //                Filemoon; series sobre todo en ok.ru (también YourUpload, sendvid, Mega: la app no los abre).
 //                Cada reproductor sale de /?trembed=<n>&trid=<id>&trtype=<1 película | 2 capítulo>.
-//   doramasflix  doramasflix.in: su propia API GraphQL (user-api.seriesapi.co, la que usa su página) trae el número de
+//   doramasflix  (23-12: su API le responde 403 a GitHub: el índice se arma DESDE LA SESIÓN, como AnimeNeon:
+//                `SL_BUDGET_MS=5400000 node scripts/sitios-latinos-index.mjs public/app scripts/sitios-latinos-datos doramasflix`
+//                y se copia `latinos-doramasflix.json` a scripts/sitios-latinos-datos/doramasflix.json; GitHub publica lo guardado)
+//                doramasflix.in: su propia API GraphQL (user-api.seriesapi.co, la que usa su página) trae el número de
 //                TMDB y los idiomas de cada título (38 = latino); 436 doramas y 238 películas con latino (23-12). Cada
 //                capítulo trae sus servidores por idioma con un enlace corto cuyo contenido (visible) es la dirección
 //                real: Filemoon (byse…), StreamWish (ghbrisk…), Doodstream y Primeload (estos dos no se usan).
