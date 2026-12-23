@@ -229,6 +229,10 @@ class SettingsActivity : FragmentActivity() {
                 "Conecta con la API por HTTP/3 (el motor de Chrome): abrir y retomar la conexión es más rápido con Starlink o datos móviles. En prueba: si falla, sigue como siempre.",
                 values = { listOf("No", "Sí") }, current = { if (player.getBoolean("h3Api", false)) 1 else 0 },
                 choose = { i -> player.edit().putBoolean("h3Api", i == 1).apply() }),
+            // 23-12: prueba de MovieBox desde la casa (solo mira; el resultado va al registro, «moviebox»)
+            Option("Probar MovieBox",
+                "Pregunta a MovieBox por 3 títulos (Shrek 2, Coco, Miércoles) desde esta casa: si tiene el doblaje latino, en qué calidad y si entrega el video. No reproduce nada; el resultado va al registro.",
+                value = { "Probar ›" }, action = { probeMovieBox() }),
             Option("Monitor de recursos",
                 "Un recuadro en En vivo con la memoria, el procesador, los hilos, las imágenes botadas y cuánto tardó en partir cada canal.",
                 values = { listOf("No", "Sí") }, current = { if (LiveMonitor.on(this)) 1 else 0 },
@@ -243,6 +247,15 @@ class SettingsActivity : FragmentActivity() {
                 value = { "Buscar ahora ›" }, action = { Updater.checkNow(this) }),
         )),
     )
+
+    private fun probeMovieBox() {
+        val dlg = dev.tvchile.app.NvDialog.build(this, "MovieBox").message("Probando desde esta casa… (unos segundos)").button("Cerrar").show()
+        dev.tvchile.app.Bg.thread("moviebox-prueba") {
+            dev.tvchile.app.MovieBoxProbe.run(this) { r ->
+                runOnUiThread { if (!isFinishing && !isDestroyed) runCatching { dlg.message(r) } }
+            }
+        }
+    }
 
     private fun famOptions(): List<Option> {
         val open = { m: String -> dev.tvchile.app.family.FamilyActivity.open(this, m) }
