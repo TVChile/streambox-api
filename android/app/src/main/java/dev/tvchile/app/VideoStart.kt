@@ -55,10 +55,11 @@ object VideoStart {
             // 1.9.252: carpeta nueva. En «vstart» pudieron quedar trozos de Vidara con medio trozo repetido (el servidor
             // entregaba la 1.ª parte para todas: ParallelHttpDataSource.RangeIgnored); se borra de fondo
             val app = ctx.applicationContext
-            File(app.cacheDir, "vstart").takeIf { it.exists() }?.let { old ->
+            // 25-12: otra carpeta nueva: en «vstart2» quedaron trozos de ok.ru cortados a 256 KB (ver isWhole)
+            for (name in listOf("vstart", "vstart2")) File(app.cacheDir, name).takeIf { it.exists() }?.let { old ->
                 Thread { runCatching { SimpleCache.delete(old, StandaloneDatabaseProvider(app)) } }.apply { priority = Thread.MIN_PRIORITY }.start()
             }
-            val dir = File(app.cacheDir, "vstart2")
+            val dir = File(app.cacheDir, "vstart3")
             val free = runCatching { ctx.applicationContext.cacheDir.usableSpace }.getOrDefault(0L)
             totalBytes = (TOTAL_BYTES + ((free - RESERVE_BYTES).coerceAtLeast(0L) / 2)).coerceAtMost(MAX_TOTAL_BYTES)
             SimpleCache(dir, LeastRecentlyUsedCacheEvictor(totalBytes), StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }

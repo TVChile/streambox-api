@@ -75,6 +75,8 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Servidores con mañas** (se marcan una vez y valen para todas las fuentes que los usen):
   - Castigan varias conexiones (Vidara): como mucho 2 en toda la app, sin pedidos de respaldo (`isCrowdShy`).
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
+  - Responde 200 aunque entregue solo la parte pedida (ok.ru: RetroTVE, DoramasFlix): manda el `Content-Range`, no el
+    código (`isWhole`, 25-12). Antes se perdía el resto de cada trozo y el video «se adelantaba solo».
   - Nuve+ y Vimeos: **modo tranquilo** (una conexión, como un navegador; REGLA 4 para Nuve+).
 - **Dejar un trozo que no llega a tiempo** (`FastAbr`, 16-12, como YouTube/hls.js/Shaka): Media3 elige la calidad de
   cada trozo ANTES de bajarlo y después lo baja entero aunque vaya lentísimo. Ahora, mientras baja un trozo de video que
@@ -94,6 +96,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   entregan el MISMO video de Vimeos); si nada más sirve, se vuelve a él. Vale también tras adelantar o atrasar. Las
   reaperturas se olvidan tras 30 s de video bien. Con Mi fuente o la fuente elegida a mano solo se reabre. El reporte de
   trabadas trae `arreglos`. Prueba `SinDatosAMitadTest` (con el código anterior se queda en el segundo 12 para siempre).
+- **Tope de espera** (25-12): tras una trabada se junta como mucho lo que llega en ~25 s; 40 s seguidos parado aunque siga
+  llegando algo = ese servidor no alcanza: último recurso, otra fuente en el mismo punto (una vez por enlace). Una trabada
+  de 10 s o más anota el servidor como lento 3 h y olvida su enlace. Con menos de 8 s por delante, una parte colgada se
+  pide otra vez antes (`urgent`).
 - **Nunca un error si reintentar funciona** (17-12, 1.9.487 / LG 1.11.52; el usuario: «no debe marcar error si
   funciona»): un enlace que ya mostró video y falla se reabre (aunque vaya en los primeros segundos) antes de pasar a
   otra fuente; y antes de mostrar la pantalla de error, si la falla no es definitiva (no todas dijeron «no lo tengo»), se
@@ -121,6 +127,8 @@ Arreglos (valen para todas las fuentes HLS y archivos, actuales y futuras):
   pasa del 75 % o el equipo queda con poco libre se borra lo viejo.
 - **Adelante**: lo que el adelanto ya bajó sale del disco al instante. Lo que no, se pide en partes a la vez con la
   primera chica; el adelanto suelta la conexión 4 s y sigue desde el punto nuevo.
+- **MKV sin índice (`Cues`) o cortado** (25-12, `MkvSeek`): Media3 lo daba por «no se puede saltar» y volvía al comienzo;
+  ahora se calcula el punto por proporción y se corrige con la hora de los bloques (1–3 pedidos por salto).
 - **Torrents**: un salto mueve la ventana de piezas al instante (`Torrent.focusAt`, plazos por pieza).
 - **Telegram**: un salto vuelve a pedir a TDLib desde ese punto (`Telegram.DataSource.follow`).
 
@@ -188,5 +196,4 @@ Una fuente que en `saltos.porFuente` o `stalls` sale peor que las demás tiene a
 ## Lo que no depende de la app
 - Un servidor que entrega en total menos de lo que pide el video: se junta más colchón o se baja la calidad, pero no hay
   magia. La solución es otra fuente (REGLA 6).
-- Un MKV sin índice (`Cues`): Media3 lo da como «no se puede saltar» y vuelve al comienzo. Raro (mkvmerge y ffmpeg lo
-  escriben); los de Telegram con el índice al final ya se arreglan (`MkvTracksFix`).
+- Un archivo cortado (subida incompleta) termina donde se corta: se puede saltar dentro de lo que hay, nada más.

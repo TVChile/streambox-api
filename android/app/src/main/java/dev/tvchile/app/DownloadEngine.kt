@@ -267,7 +267,7 @@ internal class Downloader(
             contentExt(r.header("Content-Type"))?.let { ext = it }
             val total = r.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull() ?: -1L
             val start = r.header("Content-Range")?.let { rangeStart(it) }
-            if (code == 200) {
+            if (ParallelHttpDataSource.isWhole(code, r.header("Content-Range"))) { // ok.ru: 200 con Content-Range = sí da partes
                 // No da partes: de corrido por una conexión, aprovechando esta misma respuesta
                 ready(ext.ifEmpty { ".mp4" })
                 single(null, Pair(r, call))
@@ -319,7 +319,7 @@ internal class Downloader(
                 if (code == 416 && at > 0) return // ya estaba completo
                 if (code == 401 || code == 403) throw IOException("el enlace venció, vuelve a tocar Descargar")
                 if (code != 200 && code != 206) throw IOException("HTTP $code")
-                if (code == 200 && at > 0) { tmp.delete(); at = 0; synchronized(lock) { have = 0 } } // no acepta Range: desde cero
+                if (at > 0 && ParallelHttpDataSource.isWhole(code, r.header("Content-Range"))) { tmp.delete(); at = 0; synchronized(lock) { have = 0 } } // no acepta Range: desde cero
                 if (!told) { told = true; ready?.invoke((contentExt(r.header("Content-Type")) ?: extOfUrl(job.url)).ifEmpty { ".mp4" }) }
                 r.header("Content-Length")?.toLongOrNull()?.let { val t = it + at; hint(t); totalGuess = t }
                 r.body()!!.byteStream().use { input ->
@@ -485,8 +485,8 @@ internal class Downloader(
     private fun readChunk(r: Response, c: Chunk, ch: FileChannel, plan: Plan) {
         val code = r.code()
         if (code == 401 || code == 403 || code == 429 || code == 503) throw Refused(code)
-        if (code == 200) throw RangeIgnored()
-        if (code != 206) throw IOException("HTTP $code")
+        if (ParallelHttpDataSource.isWhole(code, r.header("Content-Range"))) throw RangeIgnored()
+        if (code != 206 && code != 200) throw IOException("HTTP $code")
         val start = r.header("Content-Range")?.let { rangeStart(it) }
         if (start != c.pos) throw RangeIgnored()
         val input = r.body()!!.byteStream()
@@ -725,7 +725,7 @@ internal class Downloader(
                     var skip = 0L
                     var take = Long.MAX_VALUE
                     if (s.len >= 0) {
-                        val from = if (code == 206) r.header("Content-Range")?.let { rangeStart(it) } ?: s.off else 0L
+                        val from = if (!ParallelHttpDataSource.isWhole(code, r.header("Content-Range"))) r.header("Content-Range")?.let { rangeStart(it) } ?: s.off else 0L
                         if (from > s.off) throw IOException("el servidor mandó otro pedazo")
                         skip = s.off - from
                         take = s.len

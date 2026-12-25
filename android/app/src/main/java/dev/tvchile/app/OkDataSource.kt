@@ -130,7 +130,8 @@ class OkDataSource private constructor(
             throw InvalidResponseCodeException(code, resp.message(), cause, headers, dataSpec, bytes)
         }
         // El servidor ignoró el rango (respondió 200 entero): se salta lo que no se pidió
-        if (code == 200 && dataSpec.position != 0L) toSkip = dataSpec.position
+        // (25-12: ok.ru responde 200 aunque SÍ entrega la parte pedida; lo dice su Content-Range: no hay nada que saltar)
+        if (dataSpec.position != 0L && ParallelHttpDataSource.isWhole(code, resp.header("Content-Range"))) toSkip = dataSpec.position
         val gzip = resp.header("Content-Encoding")?.equals("gzip", true) == true
         toRead = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length
         else if (gzip) C.LENGTH_UNSET.toLong()

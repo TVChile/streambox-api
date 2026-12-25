@@ -174,6 +174,9 @@ object EmbedHosts {
                     if (next != null && html.length < 4000) { page = next; return@repeat }
                     if (GONE.containsMatchIn(html)) throw Gnula.NotFound("Voe: ya no está")
                     voeIn(html)?.let { return Video(it, mapOf("Referer" to page), ua) }
+                    // 25-12 (reportes, 10 de 10): Voe pide «Confirme que es humano» (ALTCHA). No se salta: a la siguiente
+                    // fuente al tiro (antes 25 s con la ventana escondida sin que saliera nunca)
+                    if (html.contains("altcha", true)) return null
                 }
                 return@repeat
             }

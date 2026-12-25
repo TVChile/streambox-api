@@ -347,6 +347,7 @@ object CineCalidad {
         WebTunnel.onHost = { h, enc -> if (viaTunnel.add(h) && viaTunnel.size <= 8) note("túnel $h${if (enc) " (DNS cifrado)" else ""}") }
         var sslHost: String? = null // lo pone onReceivedSslError y lo lee la espera de abajo: los dos en la pantalla
         var reloads = 0
+        var refused = false // el servidor dijo que no lo entrega
         // Toques al centro (como una persona que aprieta «play»), cada 1,2 s hasta que aparezca el video
         val tap = object : Runnable {
             override fun run() {
@@ -379,6 +380,9 @@ object CineCalidad {
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, r: WebResourceResponse?) {
                 val u = request?.url?.toString() ?: return
                 if (!isJunk(u)) note("HTTP ${r?.statusCode} ${u.substringAfter("://").substringBefore('?')}")
+                // 25-12 (reportes): Filemoon responde 403 «Incrustación bloqueada: el dueño solo permite su reproductor en
+                // sus sitios». Nunca va a salir: se deja al tiro (antes se esperaban 25 s) y se pasa a la siguiente fuente
+                if (r?.statusCode == 403 && u.contains("/embed/details")) refused = true
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, e: android.webkit.WebResourceError?) {
                 val u = request?.url?.toString() ?: return
@@ -419,7 +423,7 @@ object CineCalidad {
             web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
-            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop()) {
+            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop() && !refused) {
                 val bad = sslHost
                 if (bad != null && reloads < 2) {
                     sslHost = null
@@ -432,7 +436,7 @@ object CineCalidad {
                 delay(100)
             }
             if (got.isCompleted) got.await() else {
-                if (!stop() && SystemClock.elapsedRealtime() - t0 > 8000) {
+                if (!stop() && !refused && SystemClock.elapsedRealtime() - t0 > 8000) {
                     // Cómo quedó la página por dentro (qué muestra, si armó el reproductor): 1 consulta a la propia ventana
                     val probe = CompletableDeferred<String?>()
                     runCatching { web.evaluateJavascript(PROBE_JS) { probe.complete(it) } }.onFailure { probe.complete(null) }

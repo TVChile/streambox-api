@@ -33,7 +33,8 @@ export const HOSTS = {
   // your browser»; la ventana escondida de la app lo es). No se salta: el código se sigue guardando (REGLA 6) pero no se
   // ofrece al reproducir (off)
   vidhide: { name: 'Vidhide guardado', origin: 'embed69', quality: 1080, languages: ['es'], off: true },
-  voe: { name: 'Voe guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
+  // 25-12: Voe pide «Confirme que es humano» a la app (10 de 10 reportes): no se salta; no se ofrece (off)
+  voe: { name: 'Voe guardado', origin: 'embed69', quality: 1080, languages: ['es'], off: true },
   // 23-12 (RetroTVE): ok.ru. La app lo saca desde la casa (EmbedHosts.okru, app 1.9.502+; LG 1.11.61+): su enlace lleva
   // la IP de quien lo pide. Las versiones anteriores lo saltan solas
   okru: { name: 'ok.ru guardado', origin: 'retrotve', quality: 720, languages: ['es'] },

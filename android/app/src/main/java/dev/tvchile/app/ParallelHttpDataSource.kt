@@ -40,6 +40,9 @@ class ParallelHttpDataSource(
         private const val CONNECT_MS = 15_000
         private const val READ_MS = 20_000
         private val RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+        /** ¿La respuesta trae el archivo entero? 200 sin `Content-Range` (ok.ru responde 200 CON él: es solo una parte). */
+        internal fun isWhole(code: Int, contentRange: String?): Boolean = code == 200 && !RANGE.containsMatchIn(contentRange.orEmpty())
+
         private val RANGE416 = Regex("""bytes \*/(\d+)""")
 
         private class Part(val bytes: ByteArray, val whole: Boolean, val finalUrl: String? = null)
@@ -167,7 +170,7 @@ class ParallelHttpDataSource(
                     }
                     val gz = conn.getHeaderField("Content-Encoding")?.contains("gzip", true) == true
                     val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { readCounted(it) }
-                    if (code == 200) return Part(bytes, true) to bytes.size.toLong()
+                    if (isWhole(code, conn.getHeaderField("Content-Range"))) return Part(bytes, true) to bytes.size.toLong()
                     val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
                     val total = cr?.get(3)?.toLongOrNull()
                     if (cr == null || (cr[1] == "0" && total != null && bytes.size.toLong() == total)) return Part(bytes, true) to bytes.size.toLong()
@@ -200,7 +203,12 @@ class ParallelHttpDataSource(
         @Volatile private var typicalMs = 1_500.0 // lo que suele tardar una parte en este equipo (promedio móvil)
         private val hedgePool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "parte").apply { isDaemon = true } }
 
-        internal fun hedgeAfterMs() = maxOf(HEDGE_MIN_MS, (typicalMs * 3).toLong())
+        // 25-12 (reportes: VerCineCalidad se pegaba 7 s con trozos de 100 KB que tardan 1,5 s): «lo normal» está medido para
+        // 1 MB, así que una parte chica colgada se esperaba como si fuera grande (4,5 s o más). Ahora la espera va según el
+        // tamaño y, con poco video por delante (`urgent`, lo dice PlayerActivity), el mínimo baja a 1,5 s
+        @Volatile var urgent = false
+        private const val HEDGE_URGENT_MS = 1_500L
+        internal fun hedgeAfterMs(scale: Double = 1.0) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, (typicalMs * 3 * (if (urgent) scale else 1.0)).toLong())
 
         private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> =
             hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0)) { onConn -> fetch(s, ua, headers, from, to, onConn) }
@@ -220,7 +228,7 @@ class ParallelHttpDataSource(
             launch()
             try {
                 while (true) {
-                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs() else READ_MS * 2L
+                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs(scale) else READ_MS * 2L
                     val r = try { results.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) {
                         Thread.currentThread().interrupt(); throw InterruptedIOException()
                     }
@@ -282,9 +290,13 @@ class ParallelHttpDataSource(
                     val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
                     throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                 }
-                if (code == 200 && rangeOnly) throw RangeIgnored("el servidor no entrega por partes")
+                // 25-12 (el usuario: «las de RetroTVE se adelantan solas»): ok.ru entrega BIEN la parte pedida pero responde
+                // 200 en vez de 206 (con su Content-Range). Se tomaba la 1.ª parte (256 KB) por el trozo ENTERO y el resto
+                // del trozo se perdía: el video saltaba varios segundos en cada trozo. Manda el Content-Range, no el código
+                val whole = isWhole(code, conn.getHeaderField("Content-Range"))
+                if (whole && rangeOnly) throw RangeIgnored("el servidor no entrega por partes")
                 val bytes = conn.inputStream.use { readCounted(it) }
-                if (code == 200) {
+                if (whole) {
                     // Sin pedidos por partes: vino el archivo entero
                     val skip = from.coerceAtMost(bytes.size.toLong()).toInt()
                     return Part(bytes.copyOfRange(skip, bytes.size), true) to bytes.size.toLong()

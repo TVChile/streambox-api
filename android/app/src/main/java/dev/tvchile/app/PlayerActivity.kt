@@ -139,6 +139,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val STALL_SILENT_AFTER_MS = 10_000L
         const val STALL_SLOW_MS = 12_000L
         const val STALL_REOPENS = 2
+        const val STALL_MAX_WAIT_MS = 25_000L // 25-12: lo que se está dispuesto a esperar juntando video tras una trabada
+        const val STALL_HOPELESS_MS = 40_000L // 25-12: 40 s seguidos parado aunque siga llegando algo: este servidor no alcanza
         // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
         // 19-12 (el usuario: «se demora demasiado en pasar a la otra»; reporte: un Vidara guardado que entregó la lista y
         // ningún trozo se abandonó recién a los 20 s): sin imagen a los 9 s y sin llegar NADA en los últimos 7 s → muda
@@ -1488,7 +1490,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // 1.9.182: el motor solo despierta cuando tiene algo que hacer (antes cada ~10 ms, aunque no hubiera nada)
             .experimentalSetDynamicSchedulingEnabled(true)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
+            // 25-12: MKV sin índice (o cortado): se puede adelantar y atrasar igual (MkvSeek; antes volvía al comienzo)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(
                 when {
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
@@ -2039,7 +2042,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun applyRebufferGoal() {
         val now = SystemClock.elapsedRealtime()
         while (recentStalls.isNotEmpty() && now - recentStalls.first() > 180_000) recentStalls.removeFirst()
-        val goal = maxOf(when (recentStalls.size) { 0, 1 -> 0L; 2 -> 15_000L; else -> 30_000L }, paceGoalMs())
+        val r = paceRatio()
+        val cap = if (r in 0.0..1.25) (STALL_MAX_WAIT_MS * r).toLong().coerceAtLeast(6_000L) else 30_000L
+        val goal = maxOf(when (recentStalls.size) { 0, 1 -> 0L; 2 -> 15_000L; else -> 30_000L }.coerceAtMost(cap), paceGoalMs())
         loadCtl?.let { it.rebufferGoalUs = maxOf(goal * 1000, 0L).coerceAtLeast(1) }
     }
 
@@ -2093,7 +2098,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val r = paceRatio()
         if (r < 0 || r >= 1.25) return 0
         val left = (p.duration - p.currentPosition).takeIf { p.duration > 0 } ?: 30 * 60_000L
-        return (left * (1.25 - r)).toLong().coerceIn(6_000L, 120_000L)
+        // 25-12 (reportes: «Capitán América» y «El Chavo» en Vidara, 28–107 s parados juntando hasta 2 min de video): lo que
+        // se junta tiene además un tope de ESPERA: nunca más de lo que llega en ~25 s
+        return (left * (1.25 - r)).toLong().coerceAtMost((STALL_MAX_WAIT_MS * r).toLong()).coerceIn(6_000L, 120_000L)
     }
 
     // ---------- Sin datos a mitad del video (17-12) ----------
@@ -2118,6 +2125,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var reopenPos = 0L // dónde se reabrió por última vez (las reaperturas se olvidan tras 30 s de video bien)
     private var stallNetSeen = 0L
     private var stallNetAt = 0L // última vez que llegó algo (o que se reabrió el enlace)
+    private val hopelessUrls = HashSet<String>() // 25-12: ya se dejaron una vez por no alcanzar (si se vuelve a ellos, se espera)
     private var stallReopens = 0 // reaperturas del enlace actual en esta trabada
     private var stallUrl: String? = null
     private var stallOpenedAt = 0L // cuándo se (re)abrió el enlace que suena, dentro de esta trabada (0 = el de antes)
@@ -2183,7 +2191,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val bps = if (span >= 6_000) (got - first[1]).coerceAtLeast(0) * 8_000 / span else -1L
             val since = now - (if (stallOpenedAt > 0) stallOpenedAt else watchFrom)
             val trickle = since >= STALL_SLOW_MS && bps >= 0 && bps < (neededBps(p) + 128_000L) / 4
-            if (silent < limit && !trickle) { ui.postDelayed(this, 1000); return }
+            // 25-12 (reportes: 57 y 107 s parado con el servidor mandando la mitad de lo que pide el video): 40 s seguidos sin
+            // volver a verse ya es una fuente que no sirve aunque «llegue algo»: último recurso, otra en el mismo punto (si
+            // nada más sirve, se vuelve a esta). Con Mi fuente o la elegida a mano se sigue esperando
+            val hopeless = now - watchFrom >= STALL_HOPELESS_MS && since >= STALL_HOPELESS_MS && forcedSource == null && sourceId != "mifuente" && l.url !in hopelessUrls
+            if (silent < limit && !trickle && !hopeless) { ui.postDelayed(this, 1000); return }
+            if (hopeless && silent < limit) { hopelessUrls.add(l.url); stallSwitch(p, l, "no alcanza: ${since / 1000} s parado (${bps / 1000} kb/s)"); return }
             val why = if (silent >= limit) "no llegó nada en ${silent / 1000} s" else "llega a gotas (${bps / 1000} kb/s)"
             if (stallReopens < STALL_REOPENS || forcedSource != null || sourceId == "mifuente") stallReopen(p, l, why) else stallSwitch(p, l, why)
         }
@@ -2240,6 +2253,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (stallFixes.isNotEmpty()) ev.put("arreglos", org.json.JSONArray(stallFixes)) // 17-12: reabrió / otra fuente
         if (homeKbps > 0) ev.put("casa", homeKbps) // internet de la casa medido contra Cloudflare (kb/s)
         if (exited) ev.put("salio", true) // se salió del reproductor sin que volviera el video
+        // 25-12: una trabada larga por un servidor que no alcanza: queda anotado como lento 3 h y su enlace ya no es «el
+        // último bueno» (antes, salir y volver a entrar abría otra vez el mismo enlace lento)
+        val l = link
+        if (l != null && l.nuve == null && l.torrent == null && l.telegram == null && ev.optLong("ms") >= 10_000 && forcedSource == null && sourceId != "mifuente") {
+            SlowHosts.mark(SlowHosts.hostOf(l.url))
+            Prep.forget(this, itemKey())
+        }
         StallReport.add(this, ev)
     }
 
@@ -2525,12 +2545,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // el mismo enlace, se vio bien). Una pausa corta: el servidor de Filemoon a veces da un 404 que se pasa solo
         // 23-12: un video de Telegram que el reproductor no puede leer (error del archivo, no de la red) no se reabre:
         // salía igual y tras ~30 s quedaba la pantalla de error sin probar las demás fuentes. Se pasa a la siguiente
-        if (l?.telegram != null && (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || error.errorCode in 3000..3999)) {
+        // 25-12: si ya se estaba viendo y lo que falló fue el archivo en el disco (Android o TDLib lo borró), se reabre en el
+        // mismo punto (hasta 2 veces): el video está bien
+        val tgGone = l?.telegram != null && loaded && reconnects < 2 && generateSequence(error.cause) { it.cause }.take(5).any { it is java.io.FileNotFoundException }
+        if (l?.telegram != null && !tgGone && (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || error.errorCode in 3000..3999)) {
             playErrors.add("Telegram: el archivo no se pudo leer (${error.cause?.javaClass?.simpleName ?: error.errorCodeName})")
             tgGaveUp = true; Telegram.release(); Prep.forgetTelegram(this, itemKey())
             next(); return
         }
-        val shown = l != null && l.url == playedUrl && playedItem == itemKey()
+        val shown = tgGone || (l != null && l.url == playedUrl && playedItem == itemKey())
         if (l != null && (position > 3000 || resumed || shown) && reconnects < RECONNECTS) {
             reconnects++
             showStatus("Reconectando…")
@@ -3721,6 +3744,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // sin esperar a medir (fuentes con servidor lento que no bajan de calidad, como GnulaHD/Vidara)
         readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, videoBps())
         if (!req.optBoolean("live")) paceSample(p)
+        // 25-12: con menos de 8 s por delante, una parte del video que se queda colgada se pide otra vez antes
+        ParallelHttpDataSource.urgent = loaded && !req.optBoolean("live") && p.playWhenReady && p.bufferedPosition - p.currentPosition < 8_000
         // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
         if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
             nuveList = mp
