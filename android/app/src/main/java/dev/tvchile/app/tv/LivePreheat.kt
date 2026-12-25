@@ -26,9 +26,22 @@ object LivePreheat {
     private const val MAX = 3 // como mucho 3 canales calientes a la vez (vecinos + el marcado con números)
     private val targets = ConcurrentHashMap<String, Spec>()
 
+    // 25-12 (el usuario: «marca Canales temporalmente sin señal siendo que se estaba reproduciendo bien»): CAUSA de la
+    // memoria llena en En vivo. Los Simpson, Futurama y El Chavo del 8 no tienen lista: su dirección ES el video (.flv), que
+    // no termina nunca. Al ser vecinos del canal que suena, aquí se leía «la lista» entera: el video se bajaba a la memoria
+    // sin parar (~8–15 MB por minuto), también después de cambiar de canal o abrir una película (la lectura no miraba si ya
+    // no hacía falta), hasta llenar la memoria: el canal que se veía bien fallaba («señal caída») o la app se cerraba.
+    // Ahora un video directo no se calienta, lo que no empieza como una lista se corta en el momento y una lista se lee
+    // como mucho hasta LIST_MAX
+    private const val LIST_MAX = 1024 * 1024
+    private val VIDEO = Regex("\\.(flv|ts|mp4|m4s|mkv|webm|mp3|aac|ogg)$", RegexOption.IGNORE_CASE)
+    /** ¿La dirección es un video directo (no una lista)? */
+    fun isVideo(url: String) = VIDEO.containsMatchIn(url.substringBefore('?').substringBefore('#'))
+    private class NotList : java.io.IOException("no es una lista")
+
     /** Mantiene calientes [specs] (los anteriores que no estén aquí dejan de calentarse). */
     fun warm(specs: List<Spec>) {
-        val want = specs.distinctBy { it.url }.take(MAX)
+        val want = specs.distinctBy { it.url }.filter { !isVideo(it.url) }.take(MAX)
         val keep = want.map { it.url }.toSet()
         targets.keys.retainAll(keep)
         for (s in want) if (targets.putIfAbsent(s.url, s) == null) start(s)
@@ -36,7 +49,7 @@ object LivePreheat {
 
     /** Agrega [s] a los calientes sin soltar los demás (al marcar un número). */
     fun add(s: Spec) {
-        if (targets.containsKey(s.url)) return
+        if (targets.containsKey(s.url) || isVideo(s.url)) return
         if (targets.size >= MAX) targets.keys.firstOrNull()?.let { targets.remove(it) }
         if (targets.putIfAbsent(s.url, s) == null) start(s)
     }
@@ -57,7 +70,7 @@ object LivePreheat {
 
     private fun loop(s: Spec) {
         while (targets[s.url] === s) {
-            runCatching {
+            val r = runCatching {
                 val (master, final) = get(s.url, s.ua, s.headers)
                 // Lista principal lista para el reproductor (si es maestra): al abrir este canal no la vuelve a pedir.
                 // Solo si el servidor no redirigió (las direcciones de adentro pueden ser relativas a la dirección final)
@@ -65,6 +78,7 @@ object LivePreheat {
                 // Lista de la mejor calidad (la que elige el reproductor en vivo); si no es lista maestra, ya está
                 variant(final, master)?.let { get(it, s.ua, s.headers) }
             }
+            if (r.exceptionOrNull() is NotList) { targets.remove(s.url, s); return } // es un video: no se vuelve a pedir
             // Cada 20 s (la conexión sigue abierta y el servidor no la cierra), mirando cada 0,5 s si dejó de hacer falta
             for (i in 0 until 40) { if (targets[s.url] !== s) return; Thread.sleep(500) }
         }
@@ -75,10 +89,27 @@ object LivePreheat {
         // 08-12: por las mismas conexiones de En vivo (HTTP/1.1, Net.liveClient) que después usa el reproductor
         val rb = okhttp3.Request.Builder().url(u).header("User-Agent", ua)
         for ((k, v) in headers) rb.header(k, v)
-        quick.newCall(rb.build()).execute().use { r ->
+        val call = quick.newCall(rb.build())
+        call.execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code()}")
-            return (r.body()?.string() ?: "") to r.request().url().toString()
+            val ins = r.body()?.byteStream() ?: return "" to u
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var known = false
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                // Una lista es texto: empieza con «#EXTM3U» (HLS) o «<» (DASH). Lo demás es video: se corta la conexión
+                if (!known && out.size() >= 16) { if (!looksList(out.toByteArray())) { call.cancel(); throw NotList() }; known = true }
+                if (out.size() > LIST_MAX) { call.cancel(); throw NotList() }
+            }
+            return String(out.toByteArray(), Charsets.UTF_8) to r.request().url().toString()
         }
+    }
+    private fun looksList(b: ByteArray): Boolean {
+        val t = String(b, 0, minOf(b.size, 64), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+        return t.startsWith("#") || t.startsWith("<")
     }
     private val quick by lazy {
         dev.tvchile.app.Net.liveClient.newBuilder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)

@@ -57,6 +57,8 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     companion object {
         const val STARTUP_LIST_RETRIES = 2
         const val PLAYING_RETRIES = 12
+        /** 25-12: ¿el canal falló porque a la APP le faltó memoria? (no es el canal ni su servidor) */
+        fun appFault(e: Throwable?): Boolean = generateSequence(e) { it.cause }.take(10).any { it is OutOfMemoryError }
         // Errores que no se arreglan reintentando al momento: el servidor dice que no (4xx) o no existe
         fun definitive(e: Throwable?): Boolean {
             var t = e

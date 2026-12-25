@@ -879,7 +879,17 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 // 2 veces por minuto, también con el canal ya visto, más las reaperturas por cifrado, por un 404 al partir y
                 // por servidor ocupado). El reproductor ya insistió por su cuenta (LiveErrorPolicy): el siguiente enlace del
                 // canal o, si no hay, el aviso de canal caído. Si fue por internet, vuelve solo al regresar la conexión
-                if (failover()) return
+                // 25-12: con la memoria de la app llena la culpa no es del enlace: se suelta lo que sobra y se reabre el mismo
+                val fault = LiveErrorPolicy.appFault(error)
+                val seen = everReady
+                if (!(fault && seen) && failover()) return
+                if (base != null && seen && seenRetry()) {
+                    reportReopen(base, error)
+                    if (fault) { LivePreheat.stop(); memFree() }
+                    ui.post { if (playing === base && !isFinishing) { play(base, fresh = special); ui.removeCallbacks(deadWatch); ui.postDelayed(deadWatch, DEAD_MS) } }
+                    return
+                }
+                if (fault && seen && failover()) return
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
@@ -1469,6 +1479,25 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     } }
     private var megaPending: Api.Channel? = null
     private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }
+
+    // 25-12 (el usuario: «marca Canales temporalmente sin señal siendo que se estaba reproduciendo bien y si salgo y vuelvo
+    // sigue funcionando»): un canal que YA se veía y cuyo reproductor se detuvo con un error de verdad (por falta de memoria
+    // de la app, o el siguiente enlace no existe) se vuelve a abrir solo, lo mismo que salir y volver; el aviso de caído sale
+    // solo si al reabrirlo tampoco se ve. NO es un vigilante: el reproductor ya se rindió y si no quedaría el aviso puesto.
+    // Hasta 2 veces cada 5 min
+    private val seenRetries = ArrayDeque<Long>()
+    private fun seenRetry(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (seenRetries.isNotEmpty() && now - seenRetries.first() > 5 * 60_000L) seenRetries.removeFirst()
+        if (seenRetries.size >= 2) return false
+        seenRetries.addLast(now)
+        return true
+    }
+    private fun reportReopen(c: Api.Channel, e: PlaybackException) {
+        val root = generateSequence(e as Throwable) { it.cause }.take(10).last()
+        dev.tvchile.app.TimingReport.add(this, "vivo-reabierto", org.json.JSONObject().put("canal", c.name.take(60)).put("error", e.errorCodeName)
+            .put("causa", root.javaClass.simpleName).put("causaMsg", (root.message ?: "").take(160)).put("memoria", dev.tvchile.app.MemWatch.usedPct()))
+    }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()

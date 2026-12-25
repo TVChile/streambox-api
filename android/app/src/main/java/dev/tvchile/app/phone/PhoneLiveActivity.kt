@@ -227,7 +227,16 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
                         // 11-12 (pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el
                         // internet y vuelve»): ya no se reabre el mismo enlace (antes hasta 2 veces por minuto). El reproductor
                         // ya insistió solo (LiveErrorPolicy): el siguiente enlace del canal o, si no hay, el aviso de caído
-                        if (failover()) return
+                        val fault = dev.tvchile.app.tv.LiveErrorPolicy.appFault(error) // 25-12: ver seenRetry
+                        val seen = everReady
+                        if (!(fault && seen) && failover()) return
+                        if (base != null && seen && seenRetry()) {
+                            reportReopen(base, error)
+                            if (fault) Runtime.getRuntime().gc()
+                            ui.post { if (playing === base && !isFinishing) play(base, fresh = special) }
+                            return
+                        }
+                        if (fault && seen && failover()) return
                         base?.let { dev.tvchile.app.tv.LiveFallback.forget(this@PhoneLiveActivity, it) }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
                         lastErr = error
@@ -386,6 +395,25 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 
+
+    // 25-12 (el usuario: «marca Canales temporalmente sin señal siendo que se estaba reproduciendo bien y si salgo y vuelvo
+    // sigue funcionando»): un canal que YA se veía y cuyo reproductor se detuvo con un error de verdad (por falta de memoria
+    // de la app, o el siguiente enlace no existe) se vuelve a abrir solo, lo mismo que salir y volver; el aviso de caído sale
+    // solo si al reabrirlo tampoco se ve. NO es un vigilante: el reproductor ya se rindió y si no quedaría el aviso puesto.
+    // Hasta 2 veces cada 5 min
+    private val seenRetries = ArrayDeque<Long>()
+    private fun seenRetry(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (seenRetries.isNotEmpty() && now - seenRetries.first() > 5 * 60_000L) seenRetries.removeFirst()
+        if (seenRetries.size >= 2) return false
+        seenRetries.addLast(now)
+        return true
+    }
+    private fun reportReopen(c: Api.Channel, e: PlaybackException) {
+        val root = generateSequence(e as Throwable) { it.cause }.take(10).last()
+        dev.tvchile.app.TimingReport.add(this, "vivo-reabierto", org.json.JSONObject().put("canal", c.name.take(60)).put("error", e.errorCodeName)
+            .put("causa", root.javaClass.simpleName).put("causaMsg", (root.message ?: "").take(160)).put("memoria", dev.tvchile.app.MemWatch.usedPct()))
+    }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()

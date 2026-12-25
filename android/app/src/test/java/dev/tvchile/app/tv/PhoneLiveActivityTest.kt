@@ -172,4 +172,52 @@ class PhoneLiveActivityTest {
         org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, act.requestedOrientation)
         c.pause().stop().destroy(); loop.idle()
     }
+
+    // 25-12 (el usuario: «marca Canales temporalmente sin señal siendo que se estaba reproduciendo bien y si salgo y vuelvo
+    // sigue funcionando»): un canal que ya se veía y cuyo reproductor se detiene con un error (aquí, sin memoria) se reabre
+    // solo; si sigue fallando una y otra vez, recién ahí sale el aviso de caído
+    @Test fun canalYaVistoQueFallaSeReabreSolo() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(25, "Visto", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 25).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            return PhoneLiveActivity::class.java.getDeclaredField("player").apply { isAccessible = true }.get(act) as androidx.media3.exoplayer.ExoPlayer?
+        }
+        val err = act.findViewById<android.view.View>(dev.tvchile.app.R.id.downCard)
+        fun seen(s: Int): Boolean { for (i in 0 until s * 10) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (player()?.isPlaying == true) return true }; return false }
+        fun fallar() {
+            player()!!.createMessage { _, _ -> throw androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(RuntimeException(OutOfMemoryError("prueba"))) }.send()
+            for (i in 0 until 50) { loop.idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(20); if (player()?.isPlaying != true) return }
+        }
+        org.junit.Assert.assertTrue("el canal no partió", seen(8))
+        repeat(2) { n ->
+            fallar()
+            org.junit.Assert.assertTrue("no se reabrió solo (${n + 1})", seen(8))
+            org.junit.Assert.assertNotEquals("marcó caído un canal que funciona", android.view.View.VISIBLE, err.visibility)
+        }
+        fallar() // la 3.ª en menos de 5 min: ya no insiste, sale el aviso
+        for (i in 0 until 10) { loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(20) }
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, err.visibility)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
 }
