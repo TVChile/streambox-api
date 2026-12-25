@@ -37,6 +37,7 @@ import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe, allca
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
+import { simAdmin, simEpgFile, simFile, simListText } from './sim.js';
 import { triviaAdmin, triviaText } from './trivia.js';
 import { lgUpdateGet, lgUpdateAdmin } from './lgupdate.js';
 import { drmCheck, adminToken } from './drmcheck.js';
@@ -438,6 +439,25 @@ async function route(req, c) {
     // volver «débil» la huella al comprimir, por eso se compara sin el «W/»
     const { text, etag } = await liveListText(c, url.origin);
     return tagged(req, text, 60, etag);
+  }
+  // Canales simulados 24/7 (sim.js): creados o editados desde /tv; Pages Functions los sirve en /sim/<id>.json y /epg/s/<id>.json
+  if (path === '/v1/sim') {
+    if (req.method === 'POST') {
+      const r = await simAdmin(c, await req.json().catch(() => null));
+      return json(r.body, r.status);
+    }
+    const { text, etag } = await simListText(c);
+    return tagged(req, text, 60, etag);
+  }
+  if ((m = /^\/v1\/sim\/([a-z0-9-]+)\.epg\.json$/.exec(path))) {
+    const f = await simEpgFile(c, m[1]);
+    if (!f) return fail(404, 'not_found', 'No existe esa guía simulada');
+    return tagged(req, f.text, 60, f.etag);
+  }
+  if ((m = /^\/v1\/sim\/([a-z0-9-]+)\.json$/.exec(path))) {
+    const f = await simFile(c, m[1]);
+    if (!f) return fail(404, 'not_found', 'No existe ese canal simulado en la base');
+    return tagged(req, f.text, 60, f.etag);
   }
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);

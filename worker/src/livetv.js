@@ -34,6 +34,7 @@ function byUrl(u) {
 }
 function guessTvg(r) {
   if (r.tvg_id) return r.tvg_id;
+  if (/^sim:[a-z0-9-]{1,40}$/i.test(r.url || '')) return `sim-${r.url.slice(4).trim().toLowerCase()}`;
   const main = byUrl(r.url);
   if (main) return main;
   const backups = r.backups ? (safeJson(r.backups) || []) : [];

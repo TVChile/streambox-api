@@ -70,6 +70,44 @@
     .wlhero span { color: #E6E6E6; font-size: 22px; letter-spacing: .02em; white-space: nowrap; }
     .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: var(--chip) center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: var(--chip) center/cover no-repeat; flex: 0 0 auto; }
+    /* Canales simulados 24/7 */
+    .sim-row { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+    .sim-row:first-child { border-top: 0; }
+    .sim-row .info { flex: 1 1 200px; min-width: 0; }
+    .sim-row .nm { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .sim-row .meta { color: var(--muted); font-size: .88rem; }
+    .sim-badge { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; color: var(--soft); font-weight: 500; }
+    .sim-badge.edited { border-color: var(--ok); color: var(--ok); }
+    .sim-badge.missing { border-color: var(--warn, #e3b341); color: var(--warn, #e3b341); }
+    .sim-ed { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+    .sim-grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 700px) { .sim-grid3 { grid-template-columns: 1fr; } }
+    .sim-now { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); font-size: .92rem; color: var(--soft); }
+    .sim-now b { color: var(--text); }
+    .sim-panel { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); }
+    .sim-ep-list { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); max-height: 60vh; overflow-y: auto; }
+    .sim-ep { border-top: 1px solid var(--line); }
+    .sim-ep:first-child { border-top: 0; }
+    .sim-ep-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; }
+    .sim-ep-head .se { flex: 0 0 auto; font-size: .82rem; font-weight: 700; color: var(--soft); background: var(--chip); border-radius: 6px; padding: 2px 7px; min-width: 58px; text-align: center; }
+    .sim-ep-head .ep-info { flex: 1 1 0; min-width: 0; }
+    .sim-ep-head .ep-t { font-weight: 600; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sim-ep-head .ep-u { color: var(--muted); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sim-ep-head .ep-dur { flex: 0 0 auto; font-size: .85rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+    .sim-ep-head .ep-acts { display: flex; gap: 4px; flex: 0 0 auto; align-items: center; }
+    .sim-ep-head .ep-acts button { min-height: 34px; padding: 4px 10px; font-size: .85rem; }
+    .sim-ep-body { padding: 4px 12px 12px; border-top: 1px dashed var(--line); background: var(--card); }
+    .sim-ep-body .ep-row2 { display: grid; grid-template-columns: 90px 90px 1fr; gap: 0 10px; }
+    .sim-ep-body .ep-row3 { display: grid; grid-template-columns: 180px 1fr; gap: 0 10px; }
+    .sim-ep-body .ep-imgprev { width: 128px; aspect-ratio: 16/9; border-radius: 8px; background: var(--chip) center/cover no-repeat; margin-top: 6px; flex: 0 0 auto; }
+    .sim-ep-body textarea { min-height: 64px; }
+    @media (max-width: 650px) {
+      .sim-ep-head { flex-wrap: wrap; }
+      .sim-ep-head .ep-info { flex: 1 1 160px; }
+      .sim-ep-head .ep-acts { margin-left: auto; }
+      .sim-ep-body .ep-row2, .sim-ep-body .ep-row3 { grid-template-columns: 1fr; }
+    }
+    .sim-small { min-height: 38px !important; padding: 6px 12px !important; font-size: .88rem !important; }
     [hidden] { display: none !important; }
   </style>
   <link rel="stylesheet" href="/panel.css">
@@ -92,7 +130,7 @@
       <datalist id="cats"></datalist>
       <label for="cUrl">Enlace del canal (m3u8 o mpd)</label>
       <input id="cUrl" placeholder="https://…/canal.m3u8" autocomplete="off">
-      <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Para <b>Mega 2</b> escribe <code>mega:631a1d95d3d77c082535e614</code> (solo se ve en la app de Android, desde Chile: la app saca la señal al reproducir). Para un <b>canal simulado 24/7</b> (capítulos en orden, todos ven lo mismo) escribe <code>sim:heidi</code> (app de Android 1.9.298 o más nueva).</p>
+      <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Para <b>Mega 2</b> escribe <code>mega:631a1d95d3d77c082535e614</code> (solo se ve en la app de Android, desde Chile: la app saca la señal al reproducir). Para un <b>canal simulado 24/7</b> (capítulos en orden, todos ven lo mismo) escribe <code>sim:heidi</code> (app de Android 1.9.298+ o TV LG/Samsung); puedes crearlos y editar sus videos más abajo en <b>Canales simulados 24/7</b>.</p>
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Si un canal <b>cambia de servidor</b> cada tanto (su m3u8 cambia), escribe <code>page:</code> y la dirección de su página, p. ej. <code>page:http://teleclasica.com/</code>: la app (1.9.68+) busca el enlace actual al reproducir. Solo en la app.</p>
       <label for="cLogo">Logo (opcional): súbelo desde tu equipo o pega su dirección</label>
       <div class="row" style="align-items:center">
@@ -149,6 +187,98 @@
       <input id="mUrl" placeholder="https://…/lista.m3u" autocomplete="off">
       <div class="row" style="margin-top:12px"><button id="impBtn" class="ghost">Importar lista</button></div>
       <div class="msg" id="impMsg"></div>
+    </section>
+
+    <section class="card" id="simSection">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Canales simulados 24/7</h2>
+        <button type="button" id="simNewBtn">+ Nuevo canal simulado</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Crea canales 24/7 (como <b>Heidi</b>, <b>Candy</b> y <b>Mundo Natural</b>) o edita sus capítulos y enlaces de video. No hace falta republicar la web ni actualizar la app: la guía se actualiza en ~1 minuto y cada equipo toma la lista nueva al volver a pedirla (máximo 1 hora).</p>
+      <div id="simList" style="margin-top:8px"><p class="muted">Cargando…</p></div>
+      <div class="msg" id="simListMsg"></div>
+
+      <div id="simEd" class="sim-ed" hidden>
+        <div class="row" style="justify-content:space-between;margin-bottom:4px">
+          <h2 id="simEdTitle" style="margin:0">Editar canal simulado</h2>
+          <button type="button" class="ghost sim-small" id="simCloseTop">Cerrar</button>
+        </div>
+        <div class="sim-grid3">
+          <div>
+            <label for="simName">Nombre</label>
+            <input id="simName" maxlength="80" placeholder="Ej. Los Supercampeones">
+          </div>
+          <div>
+            <label for="simSlug">Identificador (<code id="simSlugPrev">sim:…</code>)</label>
+            <input id="simSlug" maxlength="40" placeholder="ej. supercampeones" autocomplete="off">
+          </div>
+          <div>
+            <label for="simImdb">IMDb ID (opcional)</label>
+            <input id="simImdb" maxlength="16" placeholder="tt0070968" autocomplete="off">
+          </div>
+        </div>
+        <div class="grid" style="align-items:end">
+          <div>
+            <label for="simEpoch">Inicio del capítulo 1 (hora de Chile)</label>
+            <input id="simEpoch" type="datetime-local">
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button type="button" class="ghost sim-small" id="simEpochToday">Hoy 00:00</button>
+            <button type="button" class="ghost sim-small" id="simEpochNow">Ahora</button>
+          </div>
+        </div>
+        <div id="simAddLiveBox" hidden style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--field);border:1px solid var(--line)">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text);cursor:pointer">
+            <input type="checkbox" id="simAddLive" checked>
+            <span>Agregar también a <b>En vivo</b> al guardar</span>
+          </label>
+          <div style="max-width:260px;margin-top:6px">
+            <input id="simLiveCat" placeholder="Categoría (ej. Infantiles)" list="cats" value="Infantiles">
+          </div>
+        </div>
+        <div id="simNow" class="sim-now"></div>
+
+        <div class="row" style="margin-top:12px">
+          <input id="simFilter" type="search" placeholder="Buscar capítulo (número, título o enlace)…" style="flex:1 1 220px;min-height:42px">
+          <button type="button" class="ghost sim-small" id="simAddEp">+ Capítulo</button>
+          <button type="button" class="ghost sim-small" id="simReplaceBtn">Reemplazar URLs</button>
+          <button type="button" class="ghost sim-small" id="simImportBtn">Importar</button>
+          <button type="button" class="ghost sim-small" id="simExportBtn">Exportar JSON</button>
+        </div>
+
+        <div id="simReplaceBox" class="sim-panel" hidden>
+          <p class="muted" style="margin:0 0 6px">Cambia un trozo de dirección en todos los capítulos (útil si un servidor cambió de dominio).</p>
+          <div class="grid">
+            <div><label for="simRepFrom" style="margin-top:6px">Buscar texto</label><input id="simRepFrom" placeholder="https://viejo.com/"></div>
+            <div><label for="simRepTo" style="margin-top:6px">Reemplazar por</label><input id="simRepTo" placeholder="https://nuevo.com/"></div>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button type="button" class="sim-small" id="simRepApply">Aplicar reemplazo</button>
+            <button type="button" class="ghost sim-small" id="simRepClose">Cerrar</button>
+            <span class="muted" id="simRepInfo"></span>
+          </div>
+        </div>
+
+        <div id="simImportBox" class="sim-panel" hidden>
+          <p class="muted" style="margin:0 0 6px">Pega el contenido de un archivo <b>JSON</b> de canal simulado (reemplaza la lista) o una <b>lista de enlaces de video</b> (uno por línea, se agregan al final).</p>
+          <textarea id="simImportText" style="min-height:110px;font-family:ui-monospace,monospace;font-size:13px" placeholder='https://servidor.com/cap-01.mp4&#10;https://servidor.com/cap-02.mp4&#10;o pega un JSON {"name":"...","epoch":...,"items":[...]}'></textarea>
+          <div class="row" style="margin-top:8px">
+            <label class="muted" style="margin:0">Duración por defecto al pegar enlaces (mm:ss):</label>
+            <input id="simImportDur" value="23:30" style="width:100px;min-height:38px;padding:6px 10px">
+            <button type="button" class="sim-small" id="simImportApply">Cargar</button>
+            <button type="button" class="ghost sim-small" id="simImportClose">Cerrar</button>
+          </div>
+        </div>
+
+        <div id="simEpList" class="sim-ep-list"></div>
+        <div class="muted" id="simEpCount" style="margin-top:6px"></div>
+
+        <div class="row" style="margin-top:14px">
+          <button type="button" id="simSaveBtn">Guardar canal simulado</button>
+          <button type="button" class="ghost" id="simCancelBtn">Cerrar</button>
+        </div>
+        <div class="msg" id="simMsg"></div>
+      </div>
     </section>
 
     <section class="card">
@@ -359,15 +489,18 @@ function render() {
     const el = document.createElement('div'); el.className = 'ch' + (c.hidden ? ' oculto' : ''); el.dataset.id = c.id;
     const no = c.hidden ? 0 : vis.indexOf(c) + 1;
     const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+    const simMatch = /^sim:([a-z0-9-]{1,40})$/i.exec(c.url || '');
     el.innerHTML = `<div class="grip" title="Arrastra para cambiar el orden">⠿</div>
       <div class="num" title="${c.hidden ? 'Oculto: no se ve en la app' : 'Toca para llevarlo a otro número'}">${c.hidden ? '—' : no}</div>
       <div class="logo">${c.upLogo || c.logo ? `<img src="${esc(c.upLogo ? imgUrl(c.upLogo) : c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
       ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.hidden ? ' <span title="No se ve en la app; tócalo en «Mostrar» para que vuelva" style="font-size:12px;border:1px solid #9a9aa6;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c8cc">Oculto</span>' : ''}${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.backups && c.backups.length ? ` <span title="${esc(c.backups.map((b, i) => `Respaldo ${i + 1}: ${b.url}`).join('\n'))}" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">+${c.backups.length} respaldo${c.backups.length === 1 ? '' : 's'}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${simMatch ? ' <span title="Canal simulado 24/7" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">24/7</span>' : ''}${c.hidden ? ' <span title="No se ve en la app; tócalo en «Mostrar» para que vuelva" style="font-size:12px;border:1px solid #9a9aa6;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c8cc">Oculto</span>' : ''}${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.backups && c.backups.length ? ` <span title="${esc(c.backups.map((b, i) => `Respaldo ${i + 1}: ${b.url}`).join('\n'))}" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">+${c.backups.length} respaldo${c.backups.length === 1 ? '' : 's'}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
       <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
+      ${simMatch ? '<button class="ghost sim-open-btn" style="padding:6px 12px" title="Editar capítulos y URLs de este canal simulado">Capítulos</button>' : ''}
       <button class="ghost edit-btn" style="padding:6px 12px">Editar</button>
       <button class="ghost hide-btn" style="padding:6px 12px" title="${c.hidden ? 'Que vuelva a verse en la app' : 'Que no se vea en la app (queda guardado aquí)'}">${c.hidden ? 'Mostrar' : 'Ocultar'}</button>
       <button class="danger del-btn" style="padding:6px 12px">Quitar</button>`;
+    if (simMatch) el.querySelector('.sim-open-btn').onclick = () => openSim(simMatch[1].toLowerCase(), true);
     el.querySelector('.hide-btn').onclick = async () => {
       const b = el.querySelector('.hide-btn'); b.disabled = true;
       try { await call('setHidden', { id: c.id, hidden: !c.hidden }); c.hidden = c.hidden ? 0 : 1; render(); say($('#orderMsg'), c.hidden ? `${c.name} quedó oculto (en la app desaparece al volver a abrirla)` : `${c.name} vuelve a verse en la app al volver a abrirla`, true); }
@@ -394,6 +527,7 @@ function render() {
     dragRow(el, el.querySelector('.grip'));
     box.append(el);
   });
+  renderSimList();
 }
 
 // ---------- Orden (pedido del usuario, 09-11) ----------
@@ -699,6 +833,633 @@ $('#impBtn').onclick = async () => {
 $('#clearBtn').onclick = async () => {
   if (!confirm(`¿Quitar los ${channels.length} canales?`)) return;
   try { await call('clear'); channels = []; render(); } catch (e) { alert(e.message); }
+};
+
+// ---------- Canales simulados 24/7 (crear y editar desde /tv) ----------
+const SIM_BUILTIN = [
+  { id: 'heidi', name: 'Heidi' },
+  { id: 'candy', name: 'Candy Candy' },
+  { id: 'mundo-natural', name: 'Mundo Natural' },
+];
+const SIM_TZ = 'America/Santiago';
+const simFmt = new Intl.DateTimeFormat('en-CA', { timeZone: SIM_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function simSlug(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+}
+function chileParts(ms) {
+  return Object.fromEntries(simFmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+}
+function msToChileInput(ms) {
+  const p = chileParts(ms);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+function chileOffsetMs(ms) {
+  const p = chileParts(ms);
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return asUtc - Math.floor(ms / 60000) * 60000;
+}
+function chileInputToMs(val) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(val || ''));
+  if (!m) return NaN;
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const off1 = chileOffsetMs(guess);
+  const off2 = chileOffsetMs(guess - off1);
+  return guess - off2;
+}
+function chileMidnightMs(now = Date.now()) {
+  const p = chileParts(now);
+  return chileInputToMs(`${p.year}-${p.month}-${p.day}T00:00`);
+}
+function fmtDur(ms) {
+  const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function fmtLoop(ms) {
+  const min = Math.round((Number(ms) || 0) / 60000);
+  const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
+  const parts = [];
+  if (d) parts.push(`${d} d`);
+  if (h) parts.push(`${h} h`);
+  if (m || !parts.length) parts.push(`${m} min`);
+  return parts.join(' ');
+}
+function parseDur(txt) {
+  const s = String(txt || '').trim();
+  if (!s) return NaN;
+  if (/^\d{4,}$/.test(s)) return Number(s); // ya está en ms
+  const parts = s.split(':').map((x) => x.trim());
+  if (parts.some((x) => !/^\d+(\.\d+)?$/.test(x))) return NaN;
+  if (parts.length === 1) return Math.round(Number(parts[0]) * 1000);
+  if (parts.length === 2) return Math.round((Number(parts[0]) * 60 + Number(parts[1])) * 1000);
+  if (parts.length === 3) return Math.round((Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2])) * 1000);
+  return NaN;
+}
+function simSrcBadge(it) {
+  if (it.nm) return it.ott === 'pv' ? 'Prime' : 'NetMirror';
+  if (it.play) return 'Mi fuente';
+  if (/\.m3u8(\?|$)/i.test(it.url || '')) return 'HLS';
+  if (/\.mp4(\?|$)/i.test(it.url || '')) return 'MP4';
+  if (it.url) return 'URL';
+  return 'Sin video';
+}
+function simItemSummary(it) {
+  return it.url || it.play || (it.nm ? `nm:${it.nm}${it.ott === 'pv' ? ' (pv)' : ''}` : 'Sin enlace');
+}
+function simItemType(it) {
+  if (it.url) return 'url';
+  if (it.play) return 'play';
+  if (it.nm) return 'nm';
+  return 'url';
+}
+
+let simDb = [];       // canales guardados en D1 (/v1/sim)
+let simCur = null;    // { id, isNew, name, imdbId, epoch, items, openIdx, dirty }
+
+function simMergedList() {
+  const dbMap = new Map(simDb.map((x) => [x.id, x]));
+  const builtinIds = new Set(SIM_BUILTIN.map((x) => x.id));
+  const ids = new Set([...SIM_BUILTIN.map((x) => x.id), ...simDb.map((x) => x.id)]);
+  for (const ch of channels) {
+    const m = /^sim:([a-z0-9-]{1,40})$/i.exec(ch.url || '');
+    if (m) ids.add(m[1].toLowerCase());
+  }
+  return [...ids].map((id) => {
+    const db = dbMap.get(id);
+    const bi = SIM_BUILTIN.find((x) => x.id === id);
+    const live = channels.find((x) => String(x.url || '').toLowerCase() === `sim:${id}`);
+    return {
+      id,
+      name: db?.name || bi?.name || live?.name || id,
+      builtin: builtinIds.has(id),
+      inDb: !!db,
+      inLive: !!live,
+      count: db?.count ?? null,
+      totalMs: db?.totalMs ?? null,
+      updated: db?.updated ?? null,
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+function renderSimList() {
+  const box = $('#simList');
+  const rows = simMergedList();
+  if (!rows.length) { box.innerHTML = '<p class="muted">Todavía no hay canales simulados.</p>'; return; }
+  box.innerHTML = '';
+  for (const r of rows) {
+    const el = document.createElement('div');
+    el.className = 'sim-row';
+    const badge = r.inDb
+      ? '<span class="sim-badge edited">Editado</span>'
+      : r.builtin
+        ? '<span class="sim-badge">Original</span>'
+        : '<span class="sim-badge missing">Sin grilla</span>';
+    const liveTag = r.inLive ? '' : ' <span class="sim-badge">No está en En vivo</span>';
+    const meta = [
+      `<code>sim:${esc(r.id)}</code>`,
+      r.count != null ? `${r.count} cap.` : '',
+      r.totalMs ? fmtLoop(r.totalMs) : '',
+      r.updated ? `act. ${fechaCorta(r.updated)}` : '',
+    ].filter(Boolean).join(' · ');
+    el.innerHTML = `<div class="info"><div class="nm">${esc(r.name)} ${badge}${liveTag}</div><div class="meta">${meta}</div></div>
+      <div class="row" style="gap:6px">
+        <button type="button" class="ghost sim-small" data-act="edit">Editar</button>
+        <a class="btn ghost sim-small" href="../sim/${encodeURIComponent(r.id)}.json" target="_blank" rel="noopener">JSON</a>
+        ${r.inDb ? `<button type="button" class="danger sim-small" data-act="del">${r.builtin ? 'Volver al original' : 'Borrar'}</button>` : ''}
+      </div>`;
+    el.querySelector('[data-act="edit"]').onclick = () => openSim(r.id, false);
+    const delBtn = el.querySelector('[data-act="del"]');
+    if (delBtn) delBtn.onclick = async () => {
+      const msg = r.builtin
+        ? `¿Volver «${r.name}» a su archivo original? Se perderán los cambios guardados en la base de datos.`
+        : `¿Borrar la grilla del canal simulado «${r.name}» (sim:${r.id})?`;
+      if (!confirm(msg)) return;
+      delBtn.disabled = true;
+      try {
+        await simCall('remove', { id: r.id });
+        if (simCur && simCur.id === r.id) closeSim(true);
+        say($('#simListMsg'), r.builtin ? `«${r.name}» volvió a su versión original.` : `Se borró la grilla de «${r.name}».`, true);
+        await loadSim();
+      } catch (e) {
+        say($('#simListMsg'), e.message, false);
+        delBtn.disabled = false;
+      }
+    };
+    box.append(el);
+  }
+}
+
+async function loadSim() {
+  try {
+    const r = await simCall('list');
+    simDb = r.channels || [];
+    say($('#simListMsg'), '');
+  } catch (e) {
+    simDb = [];
+    say($('#simListMsg'), `No se pudo leer la lista editada (${e.message}). Si aún no se aplicó la migración 0044, solo se muestran los originales.`, false);
+  }
+  renderSimList();
+}
+
+function updateSimNow() {
+  const el = $('#simNow');
+  if (!simCur) { el.innerHTML = ''; return; }
+  const items = simCur.items.filter((x) => Number(x.dur) > 0);
+  const total = items.reduce((a, x) => a + Number(x.dur), 0);
+  if (!items.length || !total || !Number.isFinite(simCur.epoch)) {
+    el.innerHTML = `Total: <b>${simCur.items.length}</b> capítulo${simCur.items.length === 1 ? '' : 's'} · Agrega al menos uno con duración para calcular qué va ahora.`;
+    return;
+  }
+  let pos = (((Date.now() - simCur.epoch) % total) + total) % total;
+  let i = 0;
+  while (i < items.length - 1 && pos >= items[i].dur) { pos -= items[i].dur; i++; }
+  const it = items[i];
+  const label = it.full ? it.t : `T${it.s}:E${it.e} · ${it.t}`;
+  el.innerHTML = `Total: <b>${items.length}</b> capítulo${items.length === 1 ? '' : 's'} · Ciclo de <b>${fmtLoop(total)}</b><br>Ahora va: <b>${esc(label || '(sin título)')}</b> (minuto ${fmtDur(pos)} de ${fmtDur(it.dur)})`;
+}
+
+function syncSimHeader() {
+  if (!simCur) return;
+  $('#simEdTitle').textContent = simCur.isNew ? 'Nuevo canal simulado' : `Editando: ${simCur.name || simCur.id}`;
+  $('#simName').value = simCur.name || '';
+  $('#simSlug').value = simCur.id || '';
+  $('#simSlug').disabled = !simCur.isNew;
+  $('#simSlugPrev').textContent = `sim:${simCur.id || '…'}`;
+  $('#simImdb').value = simCur.imdbId || '';
+  $('#simEpoch').value = msToChileInput(simCur.epoch || chileMidnightMs());
+  const inLive = !simCur.isNew && channels.some((c) => String(c.url || '').toLowerCase() === `sim:${simCur.id}`);
+  $('#simAddLiveBox').hidden = inLive;
+  updateSimNow();
+}
+
+function renderSimEpisodes() {
+  const box = $('#simEpList');
+  if (!simCur) { box.innerHTML = ''; return; }
+  const q = ($('#simFilter').value || '').trim().toLowerCase();
+  const matches = [];
+  simCur.items.forEach((it, idx) => {
+    const hay = `${idx + 1} t${it.s}:e${it.e} ${it.s}x${it.e} ${it.t || ''} ${it.url || ''} ${it.play || ''} ${it.nm || ''}`.toLowerCase();
+    if (!q || hay.includes(q)) matches.push({ it, idx });
+  });
+  $('#simEpCount').textContent = q
+    ? `Mostrando ${matches.length} de ${simCur.items.length} capítulos.`
+    : `${simCur.items.length} capítulo${simCur.items.length === 1 ? '' : 's'}. Toca «Editar» en cualquier capítulo para cambiar su enlace de video, título o duración.`;
+  if (!matches.length) {
+    box.innerHTML = `<p class="muted" style="padding:14px;margin:0">${simCur.items.length ? 'Ningún capítulo coincide con la búsqueda.' : 'Aún no hay capítulos. Toca «+ Capítulo» o «Importar».'}</p>`;
+    return;
+  }
+  box.innerHTML = '';
+  for (const { it, idx } of matches) {
+    const wrap = document.createElement('div');
+    wrap.className = 'sim-ep';
+    const isOpen = simCur.openIdx === idx;
+    const head = document.createElement('div');
+    head.className = 'sim-ep-head';
+    head.innerHTML = `<div class="se">${esc(`T${it.s}:E${it.e}`)}</div>
+      <div class="ep-info">
+        <div class="ep-t">${esc(it.t || '(sin título)')} <span class="sim-badge" style="margin-left:4px">${esc(simSrcBadge(it))}</span></div>
+        <div class="ep-u">${esc(simItemSummary(it))}</div>
+      </div>
+      <div class="ep-dur">${esc(fmtDur(it.dur))}</div>
+      <div class="ep-acts">
+        <button type="button" class="ghost" data-up title="Subir" ${idx === 0 ? 'disabled' : ''}>▲</button>
+        <button type="button" class="ghost" data-down title="Bajar" ${idx === simCur.items.length - 1 ? 'disabled' : ''}>▼</button>
+        <button type="button" class="ghost" data-tog>${isOpen ? 'Listo' : 'Editar'}</button>
+        <button type="button" class="danger" data-del title="Quitar">✕</button>
+      </div>`;
+    head.querySelector('[data-up]').onclick = () => {
+      if (idx === 0) return;
+      [simCur.items[idx - 1], simCur.items[idx]] = [simCur.items[idx], simCur.items[idx - 1]];
+      if (simCur.openIdx === idx) simCur.openIdx = idx - 1;
+      else if (simCur.openIdx === idx - 1) simCur.openIdx = idx;
+      simCur.dirty = true; renderSimEpisodes(); updateSimNow();
+    };
+    head.querySelector('[data-down]').onclick = () => {
+      if (idx >= simCur.items.length - 1) return;
+      [simCur.items[idx + 1], simCur.items[idx]] = [simCur.items[idx], simCur.items[idx + 1]];
+      if (simCur.openIdx === idx) simCur.openIdx = idx + 1;
+      else if (simCur.openIdx === idx + 1) simCur.openIdx = idx;
+      simCur.dirty = true; renderSimEpisodes(); updateSimNow();
+    };
+    head.querySelector('[data-tog]').onclick = () => {
+      simCur.openIdx = isOpen ? -1 : idx;
+      renderSimEpisodes();
+    };
+    head.querySelector('[data-del]').onclick = () => {
+      if (!confirm(`¿Quitar T${it.s}:E${it.e} · ${it.t || ''}?`)) return;
+      simCur.items.splice(idx, 1);
+      if (simCur.openIdx === idx) simCur.openIdx = -1;
+      else if (simCur.openIdx > idx) simCur.openIdx--;
+      simCur.dirty = true; renderSimEpisodes(); updateSimNow();
+    };
+    wrap.append(head);
+
+    if (isOpen) {
+      const kind = simItemType(it);
+      const body = document.createElement('div');
+      body.className = 'sim-ep-body';
+      body.innerHTML = `<div class="ep-row2">
+          <div><label>Temp.</label><input data-f="s" type="number" min="0" value="${esc(it.s)}"></div>
+          <div><label>Cap.</label><input data-f="e" type="number" min="0" value="${esc(it.e)}"></div>
+          <div><label>Título</label><input data-f="t" maxlength="160" value="${esc(it.t || '')}" placeholder="Nombre del capítulo"></div>
+        </div>
+        <div class="ep-row3">
+          <div>
+            <label>Duración (mm:ss o hh:mm:ss)</label>
+            <div class="row" style="gap:6px;flex-wrap:nowrap">
+              <input data-f="dur" value="${esc(fmtDur(it.dur))}" placeholder="23:30" style="min-width:0;flex:1">
+              <button type="button" class="ghost sim-small" data-probe title="Detectar la duración real del video desde el navegador (0 gasto en la API)">Medir</button>
+            </div>
+          </div>
+          <div>
+            <label>Origen del video</label>
+            <select data-f="kind">
+              <option value="url" ${kind === 'url' ? 'selected' : ''}>Enlace directo (MP4, m3u8…)</option>
+              <option value="play" ${kind === 'play' ? 'selected' : ''}>Mi fuente (/v1/series/…/play/…)</option>
+              <option value="nm" ${kind === 'nm' ? 'selected' : ''}>NetMirror (id)</option>
+            </select>
+          </div>
+        </div>
+        <div data-box="url" ${kind === 'url' ? '' : 'hidden'}>
+          <label>Enlace del video (https://…)</label>
+          <input data-f="url" value="${esc(it.url || '')}" placeholder="https://…/capitulo.mp4 o .m3u8" autocomplete="off">
+        </div>
+        <div data-box="play" ${kind === 'play' ? '' : 'hidden'}>
+          <label>Ruta de la API (Mi fuente)</label>
+          <input data-f="play" value="${esc(it.play || '')}" placeholder="/v1/series/tt0070968/play/1/1" autocomplete="off">
+        </div>
+        <div data-box="nm" ${kind === 'nm' ? '' : 'hidden'}>
+          <div class="grid">
+            <div><label>ID en NetMirror</label><input data-f="nm" value="${esc(it.nm || '')}" placeholder="80094026" autocomplete="off"></div>
+            <div><label>Espejo</label><select data-f="ott"><option value="nf" ${(it.ott || 'nf') !== 'pv' ? 'selected' : ''}>Netflix (nf)</option><option value="pv" ${it.ott === 'pv' ? 'selected' : ''}>Prime Video (pv)</option></select></div>
+          </div>
+        </div>
+        <label>Descripción (opcional, se ve en la guía)</label>
+        <textarea data-f="d" maxlength="1500" placeholder="Sinopsis del capítulo…">${esc(it.d || '')}</textarea>
+        <div class="row" style="align-items:end;flex-wrap:nowrap">
+          <div style="flex:1;min-width:0"><label>Imagen (opcional, https://…)</label><input data-f="img" value="${esc(it.img || '')}" placeholder="https://…/imagen.jpg" autocomplete="off"></div>
+          <div class="ep-imgprev" data-imgprev ${it.img ? `style="background-image:url('${esc(it.img)}')"` : 'hidden'}></div>
+        </div>
+        <div class="row" style="margin-top:10px;gap:16px">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text);cursor:pointer"><input type="checkbox" data-f="full" ${it.full ? 'checked' : ''}> Título completo (sin «T1:E1 ·» en la guía)</label>
+          <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text);cursor:pointer"><input type="checkbox" data-f="movie" ${it.movie ? 'checked' : ''}> Es película</label>
+        </div>
+        <div class="muted" data-probemsg style="margin-top:6px"></div>`;
+
+      const refreshHead = () => {
+        head.querySelector('.se').textContent = `T${it.s}:E${it.e}`;
+        head.querySelector('.ep-t').innerHTML = `${esc(it.t || '(sin título)')} <span class="sim-badge" style="margin-left:4px">${esc(simSrcBadge(it))}</span>`;
+        head.querySelector('.ep-u').textContent = simItemSummary(it);
+        head.querySelector('.ep-dur').textContent = fmtDur(it.dur);
+        simCur.dirty = true;
+        updateSimNow();
+      };
+      body.querySelector('[data-f="s"]').oninput = (e) => { it.s = Math.max(0, Math.round(Number(e.target.value) || 0)); refreshHead(); };
+      body.querySelector('[data-f="e"]').oninput = (e) => { it.e = Math.max(0, Math.round(Number(e.target.value) || 0)); refreshHead(); };
+      body.querySelector('[data-f="t"]').oninput = (e) => { it.t = e.target.value; refreshHead(); };
+      body.querySelector('[data-f="dur"]').onchange = (e) => {
+        const ms = parseDur(e.target.value);
+        if (Number.isFinite(ms) && ms > 0) { it.dur = ms; e.target.value = fmtDur(ms); refreshHead(); }
+      };
+      body.querySelector('[data-f="kind"]').onchange = (e) => {
+        const k = e.target.value;
+        ['url', 'play', 'nm'].forEach((n) => { body.querySelector(`[data-box="${n}"]`).hidden = n !== k; });
+        if (k === 'url') { delete it.play; delete it.nm; delete it.ott; it.url = body.querySelector('[data-f="url"]').value.trim(); }
+        if (k === 'play') { delete it.url; delete it.nm; delete it.ott; it.play = body.querySelector('[data-f="play"]').value.trim(); }
+        if (k === 'nm') { delete it.url; delete it.play; it.nm = body.querySelector('[data-f="nm"]').value.trim(); const o = body.querySelector('[data-f="ott"]').value; if (o === 'pv') it.ott = 'pv'; else delete it.ott; }
+        refreshHead();
+      };
+      body.querySelector('[data-f="url"]').oninput = (e) => { it.url = e.target.value.trim(); if (!it.url) delete it.url; refreshHead(); };
+      body.querySelector('[data-f="play"]').oninput = (e) => { it.play = e.target.value.trim(); if (!it.play) delete it.play; refreshHead(); };
+      body.querySelector('[data-f="nm"]').oninput = (e) => { it.nm = e.target.value.trim(); if (!it.nm) delete it.nm; refreshHead(); };
+      body.querySelector('[data-f="ott"]').onchange = (e) => { if (e.target.value === 'pv') it.ott = 'pv'; else delete it.ott; refreshHead(); };
+      body.querySelector('[data-f="d"]').oninput = (e) => { it.d = e.target.value; if (!it.d.trim()) delete it.d; simCur.dirty = true; };
+      body.querySelector('[data-f="img"]').oninput = (e) => {
+        const v = e.target.value.trim();
+        if (v) it.img = v; else delete it.img;
+        const pv = body.querySelector('[data-imgprev]');
+        if (/^https?:\/\//i.test(v)) { pv.hidden = false; pv.style.backgroundImage = `url('${v}')`; }
+        else { pv.hidden = true; pv.style.backgroundImage = ''; }
+        simCur.dirty = true;
+      };
+      body.querySelector('[data-f="full"]').onchange = (e) => { if (e.target.checked) it.full = true; else delete it.full; simCur.dirty = true; updateSimNow(); };
+      body.querySelector('[data-f="movie"]').onchange = (e) => { if (e.target.checked) it.movie = true; else delete it.movie; simCur.dirty = true; };
+
+      // Medir duración directo en el navegador (0 subpeticiones en la API)
+      body.querySelector('[data-probe]').onclick = (e) => {
+        const btn = e.target, pm = body.querySelector('[data-probemsg]');
+        const u = (it.url || '').trim();
+        if (!/^https?:\/\//i.test(u)) { pm.textContent = 'Pega primero un enlace directo (https://…) para medir su duración.'; return; }
+        btn.disabled = true; pm.textContent = 'Leyendo duración del video…';
+        const v = document.createElement('video');
+        v.preload = 'metadata'; v.muted = true;
+        const done = (msg, ok) => {
+          clearTimeout(timer); v.removeAttribute('src'); v.load(); btn.disabled = false;
+          pm.textContent = msg; pm.style.color = ok ? 'var(--ok)' : 'var(--bad)';
+        };
+        const timer = setTimeout(() => done('No se pudo leer la duración (el servidor bloquea o tarda mucho). Escríbela a mano como mm:ss.', false), 10000);
+        v.onloadedmetadata = () => {
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            it.dur = Math.round(v.duration * 1000);
+            body.querySelector('[data-f="dur"]').value = fmtDur(it.dur);
+            refreshHead();
+            done(`Duración detectada: ${fmtDur(it.dur)} (${it.dur} ms).`, true);
+          } else done('El navegador no informó la duración. Escríbela a mano.', false);
+        };
+        v.onerror = () => done('El navegador no pudo abrir este enlace (puede no permitir CORS o ser HLS nativo). Escribe la duración a mano.', false);
+        v.src = u;
+      };
+      wrap.append(body);
+    }
+    box.append(wrap);
+  }
+}
+
+function closeSim(force = false) {
+  if (!force && simCur?.dirty && !confirm('Tienes cambios sin guardar. ¿Cerrar igual?')) return;
+  simCur = null;
+  $('#simEd').hidden = true;
+  $('#simReplaceBox').hidden = true;
+  $('#simImportBox').hidden = true;
+  say($('#simMsg'), '');
+}
+
+async function openSim(id, scroll = false) {
+  if (simCur?.dirty && !confirm('Tienes cambios sin guardar. ¿Abrir otro canal igual?')) return;
+  say($('#simMsg'), 'Cargando capítulos…');
+  $('#simEd').hidden = false;
+  $('#simEpList').innerHTML = '<p class="muted" style="padding:14px;margin:0">Cargando…</p>';
+  if (scroll) $('#simSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try {
+    let data = null;
+    try {
+      data = await simCall('get', { id });
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+    if (!data) {
+      // Si aún no está en D1, probar el archivo estático (../sim/<id>.json sirve en producción y en local)
+      const res = await fetch(`../sim/${encodeURIComponent(id)}.json`, { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        data = { id, name: j.name || id, imdbId: j.id || '', epoch: Number(j.epoch) || chileMidnightMs(), items: Array.isArray(j.items) ? j.items : [] };
+      } else {
+        const live = channels.find((c) => String(c.url || '').toLowerCase() === `sim:${id}`);
+        data = { id, name: live?.name || id, imdbId: '', epoch: chileMidnightMs(), items: [] };
+      }
+    }
+    simCur = {
+      id: data.id,
+      isNew: false,
+      name: data.name || id,
+      imdbId: data.imdbId || '',
+      epoch: Number(data.epoch) || chileMidnightMs(),
+      items: (data.items || []).map((x) => ({ ...x })),
+      openIdx: -1,
+      dirty: false,
+    };
+    $('#simFilter').value = '';
+    $('#simReplaceBox').hidden = true;
+    $('#simImportBox').hidden = true;
+    say($('#simMsg'), '');
+    syncSimHeader();
+    renderSimEpisodes();
+    if (scroll) $('#simEd').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    say($('#simMsg'), `No se pudo abrir sim:${id}: ${e.message}`, false);
+  }
+}
+
+$('#simNewBtn').onclick = () => {
+  if (simCur?.dirty && !confirm('Tienes cambios sin guardar. ¿Crear uno nuevo igual?')) return;
+  simCur = {
+    id: '',
+    isNew: true,
+    name: '',
+    imdbId: '',
+    epoch: chileMidnightMs(),
+    items: [{ s: 1, e: 1, t: 'Capítulo 1', dur: 1410000, url: '' }],
+    openIdx: 0,
+    dirty: false,
+  };
+  $('#simFilter').value = '';
+  $('#simReplaceBox').hidden = true;
+  $('#simImportBox').hidden = true;
+  $('#simEd').hidden = false;
+  say($('#simMsg'), '');
+  syncSimHeader();
+  renderSimEpisodes();
+  $('#simName').focus();
+};
+$('#simCloseTop').onclick = () => closeSim(false);
+$('#simCancelBtn').onclick = () => closeSim(false);
+$('#simName').oninput = (e) => {
+  if (!simCur) return;
+  simCur.name = e.target.value;
+  if (simCur.isNew && !$('#simSlug').dataset.touched) {
+    simCur.id = simSlug(simCur.name);
+    $('#simSlug').value = simCur.id;
+    $('#simSlugPrev').textContent = `sim:${simCur.id || '…'}`;
+  }
+  simCur.dirty = true;
+};
+$('#simSlug').oninput = (e) => {
+  if (!simCur || !simCur.isNew) return;
+  e.target.dataset.touched = e.target.value ? '1' : '';
+  simCur.id = simSlug(e.target.value);
+  $('#simSlugPrev').textContent = `sim:${simCur.id || '…'}`;
+  simCur.dirty = true;
+};
+$('#simImdb').oninput = (e) => { if (simCur) { simCur.imdbId = e.target.value.trim(); simCur.dirty = true; } };
+$('#simEpoch').onchange = (e) => {
+  if (!simCur) return;
+  const ms = chileInputToMs(e.target.value);
+  if (Number.isFinite(ms)) { simCur.epoch = ms; simCur.dirty = true; updateSimNow(); }
+};
+$('#simEpochToday').onclick = () => {
+  if (!simCur) return;
+  simCur.epoch = chileMidnightMs();
+  $('#simEpoch').value = msToChileInput(simCur.epoch);
+  simCur.dirty = true; updateSimNow();
+};
+$('#simEpochNow').onclick = () => {
+  if (!simCur) return;
+  simCur.epoch = Math.floor(Date.now() / 60000) * 60000;
+  $('#simEpoch').value = msToChileInput(simCur.epoch);
+  simCur.dirty = true; updateSimNow();
+};
+$('#simFilter').oninput = renderSimEpisodes;
+$('#simAddEp').onclick = () => {
+  if (!simCur) return;
+  const last = simCur.items[simCur.items.length - 1];
+  const nextS = last ? last.s : 1;
+  const nextE = last ? last.e + 1 : 1;
+  const dur = last ? last.dur : 1410000;
+  simCur.items.push({ s: nextS, e: nextE, t: `Capítulo ${nextE}`, dur, url: '' });
+  simCur.openIdx = simCur.items.length - 1;
+  simCur.dirty = true;
+  $('#simFilter').value = '';
+  renderSimEpisodes();
+  updateSimNow();
+  $('#simEpList').scrollTop = $('#simEpList').scrollHeight;
+};
+$('#simReplaceBtn').onclick = () => { $('#simReplaceBox').hidden = !$('#simReplaceBox').hidden; $('#simImportBox').hidden = true; };
+$('#simRepClose').onclick = () => { $('#simReplaceBox').hidden = true; };
+$('#simRepApply').onclick = () => {
+  if (!simCur) return;
+  const from = $('#simRepFrom').value;
+  const to = $('#simRepTo').value;
+  if (!from) { $('#simRepInfo').textContent = 'Escribe el texto a buscar.'; return; }
+  let changed = 0;
+  for (const it of simCur.items) {
+    if (it.url && it.url.includes(from)) { it.url = it.url.split(from).join(to); changed++; }
+    if (it.img && it.img.includes(from)) { it.img = it.img.split(from).join(to); changed++; }
+  }
+  simCur.dirty = simCur.dirty || changed > 0;
+  $('#simRepInfo').textContent = changed ? `Listo: ${changed} cambio${changed === 1 ? '' : 's'}. Recuerda guardar.` : 'No encontré ese texto en ningún enlace.';
+  renderSimEpisodes();
+};
+$('#simImportBtn').onclick = () => { $('#simImportBox').hidden = !$('#simImportBox').hidden; $('#simReplaceBox').hidden = true; };
+$('#simImportClose').onclick = () => { $('#simImportBox').hidden = true; };
+$('#simImportApply').onclick = () => {
+  if (!simCur) return;
+  const raw = ($('#simImportText').value || '').trim();
+  if (!raw) return;
+  try {
+    if (raw.startsWith('{') || raw.startsWith('[')) {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : parsed.items;
+      if (!Array.isArray(list) || !list.length) throw new Error('El JSON no trae una lista "items"');
+      if (!Array.isArray(parsed)) {
+        if (parsed.name && !simCur.name) simCur.name = parsed.name;
+        if (parsed.id && !simCur.imdbId) simCur.imdbId = parsed.id;
+        if (parsed.epoch) simCur.epoch = Number(parsed.epoch) || simCur.epoch;
+      }
+      simCur.items = list.map((x) => ({ ...x }));
+      simCur.openIdx = -1;
+      simCur.dirty = true;
+      syncSimHeader();
+      renderSimEpisodes();
+      say($('#simMsg'), `Importé ${list.length} capítulos desde el JSON. Revisa y toca «Guardar canal simulado».`, true);
+    } else {
+      const durMs = parseDur($('#simImportDur').value);
+      const dur = Number.isFinite(durMs) && durMs > 0 ? durMs : 1410000;
+      const urls = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l));
+      if (!urls.length) throw new Error('No encontré enlaces https://… (uno por línea) ni un JSON válido.');
+      let last = simCur.items[simCur.items.length - 1];
+      for (const u of urls) {
+        const s = last ? last.s : 1;
+        const e = last ? last.e + 1 : 1;
+        const item = { s, e, t: `Capítulo ${e}`, dur, url: u };
+        simCur.items.push(item);
+        last = item;
+      }
+      simCur.openIdx = -1;
+      simCur.dirty = true;
+      renderSimEpisodes();
+      updateSimNow();
+      say($('#simMsg'), `Agregué ${urls.length} enlace${urls.length === 1 ? '' : 's'} al final. Revisa y toca «Guardar canal simulado».`, true);
+    }
+    $('#simImportText').value = '';
+    $('#simImportBox').hidden = true;
+  } catch (err) {
+    say($('#simMsg'), `Error al importar: ${err.message}`, false);
+  }
+};
+$('#simExportBtn').onclick = () => {
+  if (!simCur) return;
+  const out = {
+    name: simCur.name || simCur.id,
+    ...(simCur.imdbId ? { id: simCur.imdbId } : {}),
+    epoch: simCur.epoch,
+    items: simCur.items,
+  };
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${simCur.id || 'canal-simulado'}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#simSaveBtn').onclick = async () => {
+  if (!simCur) return;
+  const btn = $('#simSaveBtn'); btn.disabled = true;
+  say($('#simMsg'), 'Guardando canal simulado…');
+  try {
+    const id = simSlug(simCur.id || simCur.name);
+    const epoch = chileInputToMs($('#simEpoch').value);
+    const r = await simCall('save', {
+      id,
+      name: $('#simName').value,
+      imdbId: $('#simImdb').value,
+      epoch: Number.isFinite(epoch) ? epoch : simCur.epoch,
+      items: simCur.items,
+    });
+    simCur.id = r.id;
+    simCur.isNew = false;
+    simCur.dirty = false;
+    let extra = '';
+    const alreadyInLive = channels.some((c) => String(c.url || '').toLowerCase() === `sim:${r.id}`);
+    if (!$('#simAddLiveBox').hidden && $('#simAddLive').checked && !alreadyInLive) {
+      await call('add', {
+        name: r.name,
+        category: $('#simLiveCat').value.trim() || 'Infantiles',
+        url: `sim:${r.id}`,
+        tvgId: `sim-${r.id}`,
+      });
+      channels = (await call('state')).channels || [];
+      render();
+      extra = ' También lo agregué a En vivo.';
+    }
+    delete $('#simSlug').dataset.touched;
+    syncSimHeader();
+    await loadSim();
+    say($('#simMsg'), `Guardado: ${r.name} (sim:${r.id}, ${r.count} capítulos).${extra}`, true);
+  } catch (e) {
+    say($('#simMsg'), e.message, false);
+  }
+  btn.disabled = false;
 };
 
 load();

@@ -25,11 +25,16 @@ export async function onRequestGet({ request, env }) {
     const key = /API_KEY\s*=\s*"([^"]*)"/.exec(cfg)?.[1] || '';
     if (!base) throw new Error('sin API_BASE');
     const api = (p) => fetch(`${base.replace(/\/$/, '')}${p}${key ? `?key=${encodeURIComponent(key)}` : ''}`);
-    // Programación propia (09-12, editada en /epg): va PRIMERO (la app usa la primera guía que empareja)
-    const [liveRes, manRes] = await Promise.all([api('/v1/live'), api('/v1/epgman').catch(() => null)]);
+    // Programación propia (09-12, editada en /epg) y canales simulados editados/creados en /tv: van PRIMERO
+    const [liveRes, manRes, simRes] = await Promise.all([
+      api('/v1/live'),
+      api('/v1/epgman').catch(() => null),
+      api('/v1/sim').catch(() => null),
+    ]);
     if (!liveRes.ok) throw new Error(`/v1/live ${liveRes.status}`);
     const live = (await liveRes.json()).channels || [];
     const manual = manRes && manRes.ok ? ((await manRes.json()).channels || []) : [];
+    const sims = simRes && simRes.ok ? ((await simRes.json()).channels || []) : [];
     const chans = all.channels || [];
     const used = new Set();
     // El canal y sus enlaces de respaldo (cada respaldo puede tener su propia guía: tvgId del respaldo, 09-11)
@@ -43,8 +48,18 @@ export async function onRequestGet({ request, env }) {
       const tvg = [m.id, ...(l && l.tvgId ? [String(l.tvgId).toLowerCase()] : [])];
       return { id: m.id, name: m.name, source: 'manual', sources: ['manual'], tz: 'America/Santiago', url: `m/${m.id}.json`, tvgId: [...new Set(tvg)], urlHas: l && l.url ? [l.url] : [] };
     });
-    const ownIds = new Set(own.map((c) => c.id));
-    const channels = [...own, ...chans.filter((c) => !ownIds.has(c.id) && (c.inApp || used.has(c.id))).map(({ inApp, ...c }) => c)];
+    const simOwn = sims.map((s) => ({
+      id: `sim-${s.id}`,
+      name: s.name,
+      source: 'sim',
+      sources: ['sim'],
+      tz: 'America/Santiago',
+      url: `s/${s.id}.json`,
+      tvgId: [`sim-${s.id}`],
+      urlHas: [`sim:${s.id}`],
+    }));
+    const ownIds = new Set([...own, ...simOwn].map((c) => c.id));
+    const channels = [...own, ...simOwn, ...chans.filter((c) => !ownIds.has(c.id) && (c.inApp || used.has(c.id))).map(({ inApp, ...c }) => c)];
     memo = { at: Date.now(), body: JSON.stringify({ updated: all.updated, sources: all.sources, live: true, channels }) };
     return reply(memo.body);
   } catch {
