@@ -310,13 +310,27 @@ async function call(action, data = {}) {
 }
 function say(el, text, ok) { el.textContent = text || ''; el.className = `msg ${ok === true ? 'ok' : ok === false ? 'bad' : ''}`; }
 
+async function simCall(action, data = {}) {
+  const res = await fetch(`${API_BASE}/v1/sim${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...data, action }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error?.message || `Error ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
 let channels = [];
 async function load() {
   try {
     channels = (await call('state')).channels || [];
     $('#app').hidden = false;
     render();
-  } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); }
+    loadSim();
+  } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); loadSim(); }
 }
 
 // ---------- Enlaces de respaldo (pedido del usuario, 09-11: «si falla uno, que siga otro») ----------
