@@ -328,6 +328,14 @@
         "sim:heidi"
       ]
     },
+    "sim-candy": {
+      "tvgId": [
+        "sim-candy"
+      ],
+      "urlHas": [
+        "sim:candy"
+      ]
+    },
     "diferencia": {
       "tvgId": [
         "diferencia",
