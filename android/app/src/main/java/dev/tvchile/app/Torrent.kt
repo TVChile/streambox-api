@@ -117,6 +117,8 @@ object Torrent {
         return listOf(Cand(hash = hash, fileIdx = -1, trackers = trackers, size = 0L, seeds = 1, quality = quality, score = 1.0, title = title))
     }
 
+    @Volatile internal var peerflixDownUntil = 0L // Peerflix no contestó hace poco: no se le pregunta
+
     // Los torrents latinos de este título, del mejor al peor. info = el `peerflix` del play: { base, type, id }
     fun candidates(ctx: Context, info: JSONObject, device: Device): List<Cand> {
         val base = info.getString("base").trimEnd('/')
@@ -124,14 +126,20 @@ object Torrent {
         val id = info.getString("id")
         // 1.9.267: la API ya pidió la lista (Peerflix le responde a Cloudflare) y manda solo los latinos: 0 pedidos
         // desde la casa. Sin eso (API antigua o Peerflix lento), se pide como antes
+        // 25-12: Peerflix dejó de contestar y cada play esperaba 15 s (a veces dos veces): ahora 4 s para conectar y 6 para
+        // responder y, si no contesta, no se le vuelve a preguntar en 20 min (es solo el último respaldo)
         val streams = info.optJSONArray("streams") ?: run {
+            if (SystemClock.elapsedRealtime() < peerflixDownUntil) throw IOException("Peerflix no está respondiendo")
             val c = URL("$base/stream/$type/${URLEncoder.encode(id, "UTF-8").replace("%3A", ":")}.json").openConnection() as HttpURLConnection
-            c.connectTimeout = 10_000
-            c.readTimeout = 15_000
+            c.connectTimeout = 4_000
+            c.readTimeout = 6_000
             c.setRequestProperty("User-Agent", UA)
             val body = try {
                 if (c.responseCode != 200) throw IOException("Peerflix HTTP ${c.responseCode}")
                 c.inputStream.bufferedReader().use { it.readText() }
+            } catch (e: IOException) {
+                peerflixDownUntil = SystemClock.elapsedRealtime() + 20 * 60_000L
+                throw e
             } finally {
                 c.disconnect()
             }

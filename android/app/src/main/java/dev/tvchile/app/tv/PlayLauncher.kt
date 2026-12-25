@@ -25,6 +25,8 @@ object PlayLauncher {
         } else base(ctx, d, "/movies/${d.id}", d.title)
         // Donde quedó: así se guarda el comienzo desde ahí (VideoStart); la portada del celular no guarda video
         req.put("start", cw?.optDouble("pos", 0.0) ?: 0.0).put("precache", precache)
+        // 25-12: desde la ficha (no la portada del celular) un video de Filemoon también queda listo (Prep, «ventana»)
+        if (precache) req.put("ficha", true)
         dev.tvchile.app.Prep.prepare(ctx, req)
     }
 

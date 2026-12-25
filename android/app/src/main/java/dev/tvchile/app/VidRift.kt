@@ -109,18 +109,27 @@ object VidRift {
         // 3) Doblaje latino de Orion (ya viene en el boot)
         latinoFrom(meta.optJSONArray("orionStreams"), abs, play)?.let { return it }
 
-        // 3b) Los demás servidores, de a uno, hasta encontrar latino
+        // 3b) Los demás servidores, hasta encontrar latino
         val token = meta.optString("playbackToken")
         val sinLatino = if (heard.isEmpty()) "no lo tiene en latino" else "no lo tiene en latino (trae: ${heard.take(4).joinToString(", ")})"
         if (token.isEmpty()) throw NotFound(sinLatino)
+        // 25-12: de a 3 a la vez (antes de a uno: 7 servidores = 3–7 s para decir «no lo tengo»); gana el de más arriba
         val start = System.currentTimeMillis()
-        for (server in SERVERS) {
-            if (System.currentTimeMillis() - start > BUDGET_MS) break
+        val pool = Executors.newFixedThreadPool(3)
+        fun ask(server: String): Video? {
+            if (System.currentTimeMillis() - start > BUDGET_MS) return null
             val q = "$embed/api/source/$path?token=${enc(token)}&provider=$server&parent=${enc(parent.substringAfter("://"))}"
-            val (c, t) = runCatching { http(q, mapOf("Accept" to "application/json, text/plain, */*", "x-embed-parent" to parent) + play) }.getOrNull() ?: continue
-            if (c != 200) continue
-            latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)?.let { return it }
+            val (c, t) = runCatching { http(q, mapOf("Accept" to "application/json, text/plain, */*", "x-embed-parent" to parent) + play) }.getOrNull() ?: return null
+            if (c != 200) return null
+            return latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)
         }
+        try {
+            for (f in SERVERS.map { s -> pool.submit(Callable { ask(s) }) }) {
+                val left = BUDGET_MS - (System.currentTimeMillis() - start)
+                if (left <= 0) break
+                runCatching { f.get(left, TimeUnit.MILLISECONDS) }.getOrNull()?.let { return it }
+            }
+        } finally { pool.shutdownNow() }
         throw NotFound(sinLatino)
     }
 

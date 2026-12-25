@@ -29,6 +29,7 @@ class FilemoonRapidoTest {
     private lateinit var srv: ServerSocket
     private val masterHits = AtomicInteger()
     private val apiHits = AtomicInteger()
+    private val sinVideo = AtomicInteger()
     private fun b64u(b: ByteArray) = android.util.Base64.encodeToString(b,
         android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
 
@@ -72,7 +73,7 @@ class FilemoonRapidoTest {
                             path == "/api/videos/abc123" -> 200 to JSONObject().put("playback", playback("$base/hls/master.m3u8", version)).toString()
                             path == "/hls/master.m3u8" && masterHits.incrementAndGet() == 1 -> 404 to "no"
                             path == "/hls/master.m3u8" -> 200 to "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Español\",LANGUAGE=\"es\"\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO=\"a\"\nv.m3u8\n"
-                            else -> 404 to "no"
+                            else -> { if (path.startsWith("/api/videos/")) sinVideo.incrementAndGet(); 404 to "no" }
                         }
                         val b = body.toByteArray()
                         sock.getOutputStream().apply {
@@ -84,7 +85,18 @@ class FilemoonRapidoTest {
         }
     }
 
-    @After fun down() { CineCalidad.fastHosts = null; CineCalidad.fastRounds = 4; srv.close() }
+    @After fun down() { CineCalidad.fastHosts = null; CineCalidad.fastRounds = 4; CineCalidad.resetFast(); srv.close() }
+
+    // 25-12: Filemoon responde 404 a TODO código en /api/videos: con 2 videos distintos el camino rápido se salta (la
+    // ventana parte de inmediato). Un solo código que no existe no lo apaga, ni el mismo repetido
+    @Test fun siFilemoonRechazaTodoSeSaltaElCaminoRapido() {
+        assertNull(CineCalidad.direct("uno")); assertNull(CineCalidad.direct("uno"))
+        assertNotNull(CineCalidad.direct("abc123")) // responde: sigue encendido y se olvida lo anterior
+        assertNull(CineCalidad.direct("dos")); assertNull(CineCalidad.direct("tres"))
+        val antes = sinVideo.get()
+        assertNull(CineCalidad.direct("cuatro"))
+        assertEquals("ya no debía preguntar", antes, sinVideo.get())
+    }
 
     @Test fun descifraYEligeEspanol() {
         val v = CineCalidad.direct("abc123")!!

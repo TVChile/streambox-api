@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 @Config(sdk = [35])
 class VidRiftTest {
     private lateinit var server: ServerSocket
+    @Volatile private var lento: String? = null
     private var port = 0
     private val routes = ConcurrentHashMap<String, String>() // ruta → cuerpo
     private val seen = ConcurrentHashMap<String, Map<String, String>>() // ruta → cabeceras
@@ -46,6 +47,7 @@ class VidRiftTest {
                         while (true) { val l = rd.readLine() ?: break; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim() }
                         val key = if (path.startsWith("/api/source/")) "$path?provider=" + full.substringAfter("provider=").substringBefore('&') else path
                         seen[key] = h
+                        if (lento != null && full.contains(lento!!)) Thread.sleep(600)
                         val body = routes[key]
                         val bytes = (body ?: "no").toByteArray()
                         val out = s.getOutputStream()
@@ -94,9 +96,19 @@ class VidRiftTest {
         routes["/api/source/movie/157336?provider=titan"] = JSONObject().put("streams", org.json.JSONArray()
             .put(JSONObject().put("url", "$base/titan.m3u8").put("name", "Titan · Latino"))).toString()
         assertEquals("$base/titan.m3u8", VidRift.resolve(info()).url)
-        // Se detuvo en el primero que tenía latino (no preguntó a los siguientes)
         assertTrue(seen.containsKey("/api/source/movie/157336?provider=orion"))
-        assertFalse(seen.containsKey("/api/source/movie/157336?provider=atlas"))
+    }
+
+    // 25-12: de a 3 a la vez, pero gana el de más arriba aunque uno de abajo conteste antes
+    @Test fun aLaVezPeroGanaElDeMasArriba() {
+        routes["/api/boot/movie/157336"] = JSONObject().put("meta", JSONObject().put("playbackToken", "t")).toString()
+        for (n in listOf("titan", "atlas")) routes["/api/source/movie/157336?provider=$n"] = JSONObject().put("streams", org.json.JSONArray()
+            .put(JSONObject().put("url", "$base/$n.m3u8").put("name", "$n · Latino"))).toString()
+        lento = "provider="
+        val t = System.currentTimeMillis()
+        assertEquals("$base/titan.m3u8", VidRift.resolve(info()).url)
+        val ms = System.currentTimeMillis() - t
+        assertTrue("tardó $ms ms (de a uno serían 1200)", ms < 1_100)
     }
 
     @Test(expected = VidRift.NotFound::class) fun sinLatinoPasaALaSiguiente() {

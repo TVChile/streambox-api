@@ -25,6 +25,7 @@ export const PEERFLIX_ID = 'peerflix';
 // (espacio, códec, pantalla) sin pedirle nada a Peerflix. Si no hay ninguno latino, ni se ofrece. Se guarda 6 h por
 // título/episodio; si Peerflix no contesta en 0,8 s, el teléfono la pide como antes. Consumo: 1 subpetición por
 // título/episodio cada 6 h y 1 lectura de D1 por play.
+// (25-12: ya no espera esos 0,8 s; ver peerflixStart.)
 const LATINO = /\blat(ino|am)?\b|🇲🇽|es-419|\bmx\b/i;
 async function peerflixLatino(c, type, pid) {
   const r = await fetch(`${c.cfg.peerflixUrl.replace(/\/$/, '')}/stream/${type}/${encodeURIComponent(pid).replace(/%3A/g, ':')}.json`, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36', Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
@@ -36,34 +37,63 @@ async function peerflixLatino(c, type, pid) {
   };
 }
 
-export async function peerflixCandidate(c, type, id, { priority }) {
-  if (!c.cfg.peerflixEnabled) return [];
+// 25-12 (el usuario: «que reproduzcan lo más rápido posible»; reportes: Peerflix dejó de contestar): 1) el play lo
+// esperaba 0,8 s SIEMPRE (con Peerflix caído nunca había nada guardado: 0,8 s de más en cada reproducción). Ahora se pide
+// a la vez que lo demás y se usa lo que haya cuando lo demás está listo (`take`), sin sumar nada. 2) Si falla 2 veces
+// seguidas se da por caído 20 min (kv `peerflix:down`, para todas las instancias) y NO se ofrece: el teléfono esperaba
+// 15 s (a veces dos veces) a un servidor que no contesta. Pasados los 20 min se prueba de nuevo (de fondo) y vuelve solo.
+// Consumo: 1 lectura de kv cada 5 min por instancia; 1 escritura cada 20 min como mucho mientras siga caído.
+const DOWN_MS = 20 * 60000;
+let fails = 0;
+let downUntil = 0;
+let askedAt = 0;
+let lastError = null;
+async function isDown(c) {
+  const now = Date.now();
+  if (downUntil > now) return true;
+  if (now - askedAt < 5 * 60000) return false;
+  askedAt = now;
+  const e = await c.cache.get('peerflix:down').catch(() => null);
+  if (e?.value?.until > now) { downUntil = e.value.until; lastError = e.value.error || null; fails = Math.max(fails, 1); }
+  return downUntil > now;
+}
+async function noteFail(c, e) {
+  fails += 1;
+  lastError = String(e?.message || e).slice(0, 120);
+  if (fails < 2 || downUntil > Date.now()) return;
+  downUntil = Date.now() + DOWN_MS;
+  await c.cache.set('peerflix:down', { until: downUntil, error: lastError }, DOWN_MS).catch(() => {});
+}
+
+// Empieza a pedir la lista y devuelve `take()`: el candidato con lo que haya en ese momento, sin esperar
+export function peerflixStart(c, type, id, { priority }) {
+  if (!c.cfg.peerflixEnabled) return () => [];
   const [titleId, season, episode] = id.split(':');
-  if (!/^tt\d+$/.test(titleId)) return []; // Peerflix solo conoce ids de IMDb
+  if (!/^tt\d+$/.test(titleId)) return () => []; // Peerflix solo conoce ids de IMDb
   const pid = type === 'series' ? `${titleId}:${Number(season)}:${Number(episode)}` : titleId;
-  // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
-  // lo busca el teléfono como antes
-  const job = c.cache.swr(`peerflix:lat:${type}:${pid}`, 6 * 3600000, () => peerflixLatino(c, type, pid), 2 * 86400000).catch(() => null);
-  c.ctx.waitUntil(job);
-  const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
-  if (found && !found.streams.length) return []; // sin torrents latinos: el teléfono no pregunta
-  const extract = {
-    base: c.cfg.peerflixUrl,
-    type,
-    id: pid,
-    ...(found ? { streams: found.streams } : {}),
+  let found = null;
+  let down = downUntil > Date.now();
+  c.ctx.waitUntil((async () => {
+    if (await isDown(c)) { down = true; return; }
+    found = await c.cache.swr(`peerflix:lat:${type}:${pid}`, 6 * 3600000, async () => {
+      try { const v = await peerflixLatino(c, type, pid); fails = 0; return v; } catch (e) { await noteFail(c, e); throw e; }
+    }, 2 * 86400000);
+  })().catch(() => {}));
+  return () => {
+    if (found ? !found.streams.length : down) return []; // sin torrents latinos, o caído: el teléfono no pregunta
+    return [{
+      stream: { url: `${c.cfg.peerflixUrl}/`, name: 'Peerflix (torrent en el dispositivo)' },
+      info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
+      accountId: PEERFLIX_ID,
+      src: { id: PEERFLIX_ID, available: true, limit() {}, recovered() {} },
+      pool: { id: PEERFLIX_ID, name: 'Peerflix', available: true },
+      priority,
+      last: true,
+      // Sin la lista todavía, la pide el teléfono como antes (con poca espera)
+      pfExtract: { base: c.cfg.peerflixUrl, type, id: pid, ...(found ? { streams: found.streams } : {}) },
+      check: { ok: true, checkedAt: Date.now(), finalUrl: `${c.cfg.peerflixUrl}/`, contentType: 'video/x-matroska' },
+    }];
   };
-  return [{
-    stream: { url: `${c.cfg.peerflixUrl}/`, name: 'Peerflix (torrent en el dispositivo)' },
-    info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
-    accountId: PEERFLIX_ID,
-    src: { id: PEERFLIX_ID, available: true, limit() {}, recovered() {} },
-    pool: { id: PEERFLIX_ID, name: 'Peerflix', available: true },
-    priority,
-    last: true,
-    pfExtract: extract,
-    check: { ok: true, checkedAt: Date.now(), finalUrl: `${c.cfg.peerflixUrl}/`, contentType: 'video/x-matroska' },
-  }];
 }
 
 // ---------- /v1/status ----------
@@ -75,10 +105,10 @@ export function peerflixStatus(c) {
     accounts: [{
       account: 'Peerflix (sin cuenta)',
       loaded: true,
-      paused: false,
-      pausedForSeconds: 0,
-      available: c.cfg.peerflixEnabled,
-      lastError: c.cfg.peerflixEnabled ? null : 'apagada (PEERFLIX_ENABLED)',
+      paused: downUntil > Date.now(),
+      pausedForSeconds: Math.max(0, Math.round((downUntil - Date.now()) / 1000)),
+      available: c.cfg.peerflixEnabled && downUntil <= Date.now(),
+      lastError: c.cfg.peerflixEnabled ? (fails ? lastError : null) : 'apagada (PEERFLIX_ENABLED)',
     }],
   };
 }

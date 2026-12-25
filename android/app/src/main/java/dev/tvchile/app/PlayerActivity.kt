@@ -117,6 +117,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // fuente ya lista (y casi siempre queda preparado al abrir la ficha: ver Prep)
         private const val CC_GRACE_MS = 8_000L
         private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
+        // 25-12: GnulaHD buscando el título en su sitio (después de encontrarlo se la espera como siempre, GNULA_TIMEOUT_MS)
+        private const val GN_SEARCH_GRACE_MS = 6_000L
         private const val RACE_TIMEOUT_MS = 8_000L
         // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s). 15-12: también
         // StreamWish (su servidor arma la lista en el momento y a veces tarda más de 8 s). 20-12: también Filemoon (su ventana escondida tarda 5–9 s)
@@ -151,6 +153,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val START_MAX_MS = 30_000L
         // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
         const val RESCUE_CHECK_MS = 9_000L // desde aquí: si baja a menos del 70 % de lo que pide el video, se cambia
+        // 25-12 (reportes: «sin imagen en 20 s» y «en 30 s»): un enlace que gotea (menos de 1/6 de lo que pide el video)
+        // no va a partir nunca: a los 12 s se deja aunque no haya otra lista (antes a los 18–30 s). Si nada más sirve, se vuelve
+        const val DRIP_MS = 12_000L
         const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
         private const val START_SLOW_MAX_MS = 20_000L // 15-12: llegando MUY justo (< 0,85 de lo que pide), 20 s
         private const val START_SLOW_MS = 8_000L // Nuve+ llegando lento: lo que se junta antes de partir (antes 1,5 s)
@@ -652,6 +657,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // preparado se inyecta en ella (runRaceInner): gana al instante solo si CineCalidad no tiene la película
             val ccMayOutrank = ready != null && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
                 ready.sourceId != "mifuente" && ready.sourceId != "netmirror" && ready.sourceId != "cinecalidad" &&
+                !CineCalidad.windowUnlikely() && // 25-12: en este equipo Filemoon no viene entregando el video: no se la espera
                 "cinecalidad" !in SourceMemory.skipped(this, itemKey()) && // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
                 // 12-12: un evento de lucha libre o MMA nunca está en CineCalidad (la API ya no la ofrece): lo preparado, directo
                 !CC_NEVER.containsMatchIn(req.optString("name").ifEmpty { req.optString("title") })
@@ -987,8 +993,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
     /** GnulaHD con sus servidores comprobados uno por uno y Filemoon con ventana de último recurso (13-12). Sus códigos se
      *  avisan a la API apenas se conocen (REGLA 6), aunque ninguno dé el video */
-    private fun gnulaResolve(gn: JSONObject): Gnula.Video = Gnula.resolve(gn,
-        onServers = { list -> list.forEach { noteEmb(it.host, it.code) } },
+    private fun gnulaResolve(gn: JSONObject, onFound: (() -> Unit)? = null): Gnula.Video = Gnula.resolve(gn,
+        onServers = { list -> onFound?.invoke(); list.forEach { noteEmb(it.host, it.code) } },
         check = { v -> probe(v.url, v.headers, v.ua) },
         lastResort = { s -> CineCalidad.resolveCode(this, s.code).let { c -> Gnula.Video(c.url, c.headers, CineCalidad.UA, latino = c.latino) } })
 
@@ -1078,7 +1084,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             return try {
                 // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173); 13-12: si no
                 // responde, el siguiente servidor de GnulaHD y, al final, Filemoon con la ventana escondida
-                val v = gnulaResolve(gn)
+                val v = gnulaResolve(gn) { run?.found = true }
                 Link(v.url, true, v.headers, v.ua, latino = v.latino)
             } catch (x: Gnula.NotFound) {
                 gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
@@ -1324,9 +1330,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     // título, y encima quedaba recordada. Si dicen «no lo tengo» (run.done sin enlace) la carrera pasa
                     // enseguida. CineCalidad confirma la película (run.found) antes de abrir Filemoon
                     val hold = when {
+                        // 25-12: GnulaHD con el título encontrado se espera hasta su tope, como siempre; mientras solo lo
+                        // está buscando en su sitio (no se sabe si lo tiene), como mucho 6 s (igual que CineCalidad)
+                        isGn(e) -> maxOf(grace, if (run.found) timeout(e) else GN_SEARCH_GRACE_MS)
+                        isCc(e) && CineCalidad.windowUnlikely() -> grace    // en este equipo Filemoon no viene entregando el video
                         run.found -> maxOf(grace, CC_GRACE_MS)              // CineCalidad con la película confirmada
                         isCc(e) -> maxOf(grace, CC_SEARCH_GRACE_MS)         // CineCalidad buscando en el sitio
-                        isNm(e) || isGn(e) -> maxOf(grace, timeout(e))      // NetMirror/GnulaHD sacando el enlace (hasta su tope)
+                        isNm(e) -> maxOf(grace, timeout(e))                 // NetMirror sacando el enlace (hasta su tope)
                         else -> grace
                     }
                     if (now - t0 < hold) break // la de más prioridad aún puede ganar
@@ -1913,7 +1923,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // Enlace preparado al abrir la ficha (o guardado): no hubo carrera, así que no se sabe qué más hay. Si a los
             // 18 s baja a menos de la mitad de lo que pide el video, se le pide otra fuente a la API (sin esta) en vez de
             // esperar hasta 45 s; si nada más sirve, se vuelve a esta (slowFallbacks)
-            if (!fromPrep || waited < RESCUE_MAX_MS || bps <= 0 || bps >= neededBps(p) / 2 || startFramed) return false
+            val drip = waited >= DRIP_MS && bps >= 0 && bps < neededBps(p) / 6
+            if (startFramed || (!drip && (!fromPrep || waited < RESCUE_MAX_MS || bps <= 0 || bps >= neededBps(p) / 2))) return false
             slowFallbacks.add(SlowLink(itemKey(), l, attempt, source, sourceId, kbps))
             rescues++
             ui.removeCallbacks(startWatch)

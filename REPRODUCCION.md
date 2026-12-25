@@ -31,6 +31,9 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   (mediana 11,5 s) esperando a CineCalidad, y un título que solo tenía AllCalidad nunca quedaba preparado. Voe y Vidhide
   (necesitan la ventana) siguen solo al tocar Reproducir. Una fuente nueva que use un servidor que se abre sin ventana
   entra sola: agregarlo en `Prep.hoster` (igual que `resolveHoster` del reproductor).
+- **Filemoon también desde la ficha** (25-12, 1.9.507): desde el 23-12 solo entrega el video en su reproductor (la ventana
+  escondida, ~6 s) y es el servidor de CineCalidad y del anime. Se abre mientras se mira la ficha si nada de más prioridad
+  está listo (con wifi o cable, nunca en equipos débiles o lentos para dibujar); al salir de la ficha se cierra.
 - **Comienzo guardado** (`VideoStart.precache`): ~10 s del video (desde donde quedó) al disco; en archivos, además el
   índice (`moov` al final del MP4, `Cues` del MKV).
 - **Último enlace bueno** (3 h) y **plan** (24 h): volver a un título no pregunta a la API.
@@ -54,6 +57,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s). Un enlace mudo
   (sin imagen a los 9 s y sin llegar nada en 7 s, o sin partir a los 30 s) se deja aunque no haya otro listo (19-12;
   antes 20 s / 10 s / 45 s; LG igual).
+- **Lo que no contesta no frena** (25-12): Peerflix caído se suspende solo 20 min (API, app y LG); un enlace que gotea
+  (menos de 1/6 de lo que pide el video) se deja a los 12 s (`DRIP_MS`); GnulaHD buscando en su sitio frena 6 s como mucho.
+- **Las mismas cabeceras para la página y el video** (25-12): Dropload firma el enlace con las cabeceras de quien pide su
+  página; con `Accept-Language` en una y no en el otro respondía 403 siempre.
 - **Cada fuente lo más rápido posible** (19-12): GnulaHD saca y comprueba TODOS sus servidores a la vez (gana el de
   más arriba que sirve: Vidara → Filemoon → Savefiles) y recuerda la página de cada título 30 días (sin buscar en el
   sitio la próxima vez); los videos guardados en su servidor («Vidara/Filemoon/Savefiles guardado») van justo antes de
@@ -146,6 +153,8 @@ Arreglos (valen para todas las fuentes HLS y archivos, actuales y futuras):
 
 ## LG (ipk) y Samsung (wgt): `webos/`
 El video lo reproduce el reproductor de la TV (HLS nativo) a través del servicio local (`webos/service/service.js`).
+- **Carrera entre fuentes** (25-12, LG 1.11.62, `Race` en `prep.js` + `raceStep` en `vod.js`): como `runRace` de Android.
+  Antes se sacaban a la vez pero se esperaban en fila y sin tope (20–23 s con otra ya lista).
 - **Adelanto** (`raPump`): ~90 s por delante en memoria, de a un trozo (Vidara/Vimeos castigan varias conexiones).
 - **Nuevo 15-12 (LG 1.11.40)**: lo recién visto queda **30 s en memoria** (atrasar un poco sale de ahí: medido en el
   computador, de 2,5 s a 1 ms) y un **salto** corta lo que el adelanto bajaba para el punto viejo y le deja la conexión

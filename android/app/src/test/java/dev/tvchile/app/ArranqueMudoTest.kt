@@ -50,6 +50,49 @@ class ArranqueMudoTest {
         out.write(body); out.flush(); s.close()
     }
 
+    // 25-12 (reportes: «sin imagen en 30 s», «sin imagen en 20 s»): el servidor no está mudo, gotea (~3 KB/s): nunca iba a
+    // partir y se esperaba 18–30 s. A los ~12 s se pasa a la siguiente fuente
+    @Test fun enlaceQueGoteaSeDejaALos12s() {
+        val m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n"
+        val gotea = Srv { path, out, s ->
+            if (path.contains(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", m3u8.toByteArray()) else {
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4000000\r\n\r\n".toByteArray())
+                while (true) { out.write(ByteArray(300)); out.flush(); Thread.sleep(10) } // 25 ms reales = 250 ms simulados
+            }
+        }
+        val video = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
+        var port = 0
+        val bueno = Srv { path, out, s ->
+            when {
+                path.startsWith("/v1/series/tt2/play/") -> send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/bueno.mp4")
+                    .put("contentType", "video/mp4").put("source", "Buena").put("sourceId", "buena").put("attempt", 0).put("remaining", 0).toString().toByteArray())
+                path.startsWith("/bueno.mp4") -> send(out, s, "video/mp4", video)
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = bueno.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            dev.tvchile.app.tv.SinRed.aplicar()
+            Prep.remember(ctx, "/series/tt2:1:1", "http://127.0.0.1:${gotea.port}/gotea.m3u8", true, emptyMap(), "UA", "GnulaHD", "gnula", null)
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/series/tt2").put("season", 1).put("episode", 1).put("title", "Serie")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup()
+            val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun f(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(act)
+            fun url(): String? = f("link")?.let { l -> l.javaClass.getDeclaredField("url").apply { isAccessible = true }.get(l) as String }
+            var simulado = 0L
+            val until = System.currentTimeMillis() + 20_000
+            while (url()?.endsWith("/bueno.mp4") != true && System.currentTimeMillis() < until) {
+                loop.idleFor(java.time.Duration.ofMillis(250)); simulado += 250; Thread.sleep(25)
+            }
+            val diag = "simulado=$simulado errores=${f("playErrors")}"
+            assertEquals("siguió esperando al que gotea $diag", "http://127.0.0.1:$port/bueno.mp4", url())
+            assertTrue("tardó $diag", simulado in 11_500..15_500)
+            c.pause().stop().destroy(); loop.idle()
+        } finally { gotea.close(); bueno.close() }
+    }
+
     @Test fun enlaceMudoPasaASiguienteFuente() {
         val video = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
         val m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n"

@@ -9,6 +9,41 @@
 //    de otra fuente.
 // Consumo (REGLA 1): 1 play a la API por ficha abierta (como mucho 1 por título cada 10 min; el mismo que se haría al
 // tocar Reproducir, antes) + a las fuentes, lo mismo que al reproducir. Al volver a ver algo en 3 h, 0 a la API.
+
+// La carrera entre fuentes (25-12), la misma regla para el reproductor (vod.js) y la preparación: dado el estado de las
+// opciones en orden ({ o, v, settled, done, at }), dice cuál gana, si queda alguna por llegar y cuáles se pasaron de tiempo.
+var Race = (function () {
+  var GRACE = 2500, MAX = 20000;
+  // Cuánto frena a las de abajo una opción que todavía se está sacando (como Android: las de prioridad alta, más)
+  function hold(o) {
+    if (o.telegram || o.sourceId === 'mifuente') return 25000; // REGLA 5: Mi fuente primero
+    if (o.netmirror) return 8000;
+    if (o.gnula) return o.gnula.found ? MAX : 6000; // buscando en su sitio: 6 s; con el título encontrado, hasta su tope
+    if (o.cinecalidad) return 6000;
+    return GRACE;
+  }
+  function lazy(o) { return !!(o.nuve || o.lamovie || o.peerflix); }
+  function step(opts, now) {
+    var r = { win: null, ready: false, waiting: false, expired: [] }, blocked = false;
+    for (var i = 0; i < opts.length; i++) {
+      var x = opts[i]; if (x.done) continue;
+      if (x.settled) {
+        if (!x.v) continue;
+        r.ready = true;
+        if (!blocked && !r.win) r.win = x;
+        continue;
+      }
+      if (lazy(x.o) && !x.watched) continue; // Nuve+ y torrents sin empezar no frenan a nadie
+      var age = now - (x.at || now);
+      if (!lazy(x.o) && !x.o.telegram && age > MAX) { r.expired.push(x); continue; }
+      r.waiting = true;
+      if (!lazy(x.o) && age < hold(x.o)) blocked = true;
+    }
+    return r;
+  }
+  return { step: step, hold: hold };
+})();
+
 var Prep = (function () {
   var PREP_MS = 10 * 60000, GOOD_MS = 3 * 3600000, GOOD_MAX = 30;
   var ready = null; // { key, at, total, tried, opts, unsure }
@@ -33,8 +68,8 @@ var Prep = (function () {
         var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;
         if (o.nuve || o.lamovie || o.peerflix) { st.unsure = true; return; } // Nuve+ (REGLA 4) y torrents nunca al preparar: solo al tocar Reproducir
         if (Src.supported(o)) {
-          var x = { a: a, o: o, p: null };
-          x.p = Src.resolve(o).then(function (v) { return v; }, function (err) { x.err = err; return null; });
+          var x = { a: a, o: o, p: null, at: Date.now() };
+          x.p = Src.resolve(o).then(function (v) { x.v = v; x.settled = true; return v; }, function (err) { x.err = err; x.settled = true; return null; });
           st.opts.push(x);
         } else st.unsure = true; // Nuve+, torrents, Telegram: la LG no los abre (no se sabe si lo tiene)
       });
@@ -53,11 +88,12 @@ var Prep = (function () {
     return tracks[0].name;
   }
   function warmMaster(st) {
-    var i = 0;
+    // 25-12: la misma carrera del reproductor (antes se esperaba en fila: una fuente colgada dejaba todo sin preparar)
     (function next() {
-      var x = st.opts[i++]; if (!x) return;
+      if (ready !== st) return;
+      var r = Race.step(st.opts, Date.now()), x = r.win;
+      if (!x) { if (r.waiting || r.ready) setTimeout(next, 150); return; }
       x.p.then(function (v) {
-        if (!v) return next();
         if (ready !== st) return;
         var hls = isHls(v);
         var startNow = function () {

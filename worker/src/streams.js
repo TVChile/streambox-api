@@ -26,7 +26,7 @@ import { CINECALIDADAM_ID, cinecalidadAmCandidates } from './cinecalidadam.js';
 import { PLAYLATINSRC_ID, playlatinsrcCandidates } from './playlatinsrc.js';
 import { EMBED69_ID, embed69Candidates } from './embed69.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
-import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
+import { PEERFLIX_ID, peerflixStart } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
 
 // ---------- Datos del stream a partir de su texto ----------
@@ -649,7 +649,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const e69Promise = round === 0 && hs && !disabled?.has(EMBED69_ID)
       ? capWait(EMBED69_ID, embed69Candidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
-    const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
+    const pfTake = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixStart(c, type, id, { priority: pools.length + 1 }) : null;
+    // 25-12: Mi fuente y los datos de Nuve+ (solo D1) también parten a la vez que lo demás (antes, uno detrás de otro)
+    const minePromise = round === 0 && !disabled?.has(MIFUENTE_ID) ? mifuenteCandidates(c, type, id, { tg }).catch(() => []) : null;
+    const nvPromise = round === 0 && nv && !disabled?.has(NUVE_ID) ? nuveCandidate(c, type, id).catch(() => []) : null;
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled, capMs: app && !fresh ? 1200 : 0 })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
@@ -673,10 +676,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const saved = await langFilter(c, await savedLinks(c, titleKey, live, disabled));
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
-    const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id, { tg }).catch(() => []) : [];
+    const mine = minePromise ? await minePromise : [];
     await attachChecks(c, mine);
-    // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). La lista la pide la API (21-11)
-    const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? await pfPromise : [];
     const mdItems = mdPromise ? await timed('moviedays', mdPromise) : [];
     await attachChecks(c, mdItems);
     const mbItems = mbPromise ? await timed('mubiplex', mbPromise) : [];
@@ -696,7 +697,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const asSeen = new Set([...anItems, ...laItems].map((s) => s.stream?.url));
     const asItems = (asPromise ? await timed('animesitios', asPromise) : []).filter((s) => !disabled?.has(s.pool.id) && !asSeen.has(s.stream.url));
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
-    const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
+    const nvItems = nvPromise ? await nvPromise : [];
     const ccItems = ccPromise ? await timed('cinecalidad', ccPromise) : [];
     // 06-12: los servidores en línea de LaMovie (Vimeos) van con los videos guardados, no al final con los torrents.
     // Si el mismo video ya estaba guardado en el título («Vimeos guardado»), queda UNO con el nombre LaMovie
@@ -717,6 +718,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       && !camItems.some((a) => a.stream.url === s.stream.url) && !plsItems.some((a) => a.stream.url === s.stream.url)
       && !e69Items.some((a) => a.stream.url === s.stream.url));
     lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
+    // Peerflix (peerflix.js): torrents latinos que reproduce la app (pf=1). La lista la pide la API (21-11); con lo que
+    // haya llegado hasta aquí, sin hacer esperar al play (25-12)
+    const pfItems = pfTake ? pfTake() : [];
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de

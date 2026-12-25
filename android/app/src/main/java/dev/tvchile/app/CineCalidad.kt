@@ -69,37 +69,42 @@ object CineCalidad {
     private val locks = ConcurrentHashMap<String, Any>()
     private val windowLock = Any()
 
-    fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null): Video {
+    fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null, stop: () -> Boolean = { false }): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         warmEngine(a)
         val code = codeFor(base, info)
         onFound?.invoke() // la tiene: en la carrera, las de abajo le esperan
-        return resolveCode(a, code, "$base/")
+        return resolveCode(a, code, "$base/", stop)
     }
 
     /** REGLA 6 (02-12): el video de Filemoon con SOLO su código (guardado en la API), sin pasar por el sitio. */
-    fun resolveCode(a: Activity, code: String, referer: String = "https://www.cinecalidad.my/"): Video {
+    // [stop]: quien lo pidió ya no lo necesita (se dejó la ficha, otra fuente ganó): la ventana se cierra al tiro
+    fun resolveCode(a: Activity, code: String, referer: String = "https://www.cinecalidad.my/", stop: () -> Boolean = { false }): Video {
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
             // 06-12: primero el camino rápido (~0,5 s, sin ventana). 20-12 (1.9.496): si en 2,5 s no salió, la ventana
             // escondida parte A LA VEZ y el camino rápido sigue intentando: gana el primero (el otro se corta)
             val won = java.util.concurrent.atomic.AtomicBoolean(false)
-            val fastJob = java.util.concurrent.FutureTask { direct(code) { won.get() } }
+            val fastJob = java.util.concurrent.FutureTask { direct(code) { won.get() || stop() } }
             Thread(fastJob, "filemoon-rapido").apply { isDaemon = true }.start()
             fun fastNow(waitMs: Long): Video? = try { fastJob.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
                 catch (_: java.util.concurrent.TimeoutException) { null }
                 catch (e: java.util.concurrent.ExecutionException) { (e.cause as? NotFound)?.let { throw it }; null }
             fastNow(FAST_ALONE_MS)?.let { v -> won.set(true); return v.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) } }
-            val caught = if (fastJob.isDone) synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") }) } }
-                else synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") },
-                    stop = { fastJob.isDone && runCatching { fastJob.get() }.getOrNull() != null }) } }
+            if (stop()) { won.set(true); throw IOException("Filemoon: ya no hace falta") }
+            val t0 = SystemClock.elapsedRealtime()
+            val caught = synchronized(windowLock) { if (stop()) null else runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") },
+                stop = { stop() || (fastJob.isDone && runCatching { fastJob.get() }.getOrNull() != null) }) } }
             won.set(true)
             if (caught == null) {
                 // La ventana no lo dio (o el camino rápido ganó): lo del camino rápido, si salió
                 fastNow(1_000)?.let { v -> return v.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) } }
+                if (stop()) throw IOException("Filemoon: ya no hace falta")
+                if (SystemClock.elapsedRealtime() - t0 > TIMEOUT_MS - 2_000) windowResult(false) // no salió en todo el plazo
                 throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
             }
+            windowResult(true)
             val (url, headers) = caught
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
@@ -187,19 +192,40 @@ object CineCalidad {
     internal var fastRounds = 4
     fun init(ctx: android.content.Context) {
         // (1.9.494 guardaba aquí la marca de 12 h; se borra la que haya quedado)
-        runCatching { ctx.applicationContext.getSharedPreferences("filemoon", android.content.Context.MODE_PRIVATE).let { if (it.contains("decoyAt")) it.edit().clear().apply() } }
+        if (fastPrefs != null) return
+        runCatching {
+            val p = ctx.applicationContext.getSharedPreferences("filemoon", android.content.Context.MODE_PRIVATE)
+            if (p.contains("decoyAt")) p.edit().clear().apply()
+            fastOffAt = p.getLong("fastOffAt", 0L)
+            fastPrefs = p
+        }
     }
 
+    // 25-12: hay equipos donde la ventana escondida nunca entrega el video (reportes de la TV box de Entel): tras 2 fallas
+    // seguidas (los 25 s enteros), por 24 h la carrera no la espera más que a las demás (se sigue intentando igual, y si
+    // un día sale, vuelve a tener su ventaja). Antes cada película de CineCalidad hacía esperar 8 s para nada
+    private fun windowResult(ok: Boolean) {
+        val p = fastPrefs ?: return
+        if (ok) { if (p.contains("winFails")) p.edit().remove("winFails").remove("winFailAt").apply() }
+        else p.edit().putInt("winFails", p.getInt("winFails", 0) + 1).putLong("winFailAt", System.currentTimeMillis()).apply()
+    }
+    /** ¿En este equipo la ventana de Filemoon viene fallando? (entonces no se la espera de más) */
+    fun windowUnlikely(): Boolean = fastPrefs?.let { it.getInt("winFails", 0) >= 2 && System.currentTimeMillis() - it.getLong("winFailAt", 0L) in 0 until 86_400_000L } == true
+
     internal fun direct(code: String, stop: () -> Boolean = { false }): Video? {
+        if (fastOff()) return null
         for (round in 0 until fastRounds) {
             var answered = false
+            var refused = 0
             for (host in hosts()) {
                 if (stop()) return null
                 val (st, body) = runCatching { http("$host/api/videos/$code", mapOf("Accept" to "application/json",
                     "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
+                if (st == 404) refused++
                 if (st != 200) continue
                 val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
                 answered = true
+                fastWorks()
                 val title = runCatching { JSONObject(body).optString("title") }.getOrDefault("")
                 val headers = mapOf("Referer" to "$host/", "Origin" to host)
                 // Su CDN a veces responde 404 al primer pedido del master y al rato lo entrega
@@ -211,7 +237,7 @@ object CineCalidad {
                 }
                 break // esta dirección no sirvió: la próxima vuelta pide otra
             }
-            if (!answered) return null // Filemoon no contestó (o el código no existe): queda la ventana
+            if (!answered) { if (round == 0 && refused == hosts().size) fastRefused(code); return null } // Filemoon no contestó (o el código no existe): queda la ventana
             if (round < fastRounds - 1) { if (stop()) return null; Thread.sleep(masterRetryMs) }
         }
         return null
@@ -243,6 +269,31 @@ object CineCalidad {
         }
         return null
     }
+
+    // 25-12 (el usuario: «que reproduzcan lo más rápido posible»; reportes: todo lo de Filemoon perdía 1,3–4 s): desde el
+    // 23-12 su /api/videos/<código> responde 404 «resource not found» a TODO código, también a los que existen, en sus
+    // cuatro sitios. Si pasa con 2 videos distintos seguidos, el camino rápido se salta 6 h (la ventana escondida parte
+    // de inmediato) y después se vuelve a probar; al primer código que sí responde, vuelve a usarse. No es lo de la
+    // 1.9.494 (que lo apagaba por el 404 de la LISTA, que sí se pasa solo)
+    private const val FAST_OFF_MS = 6 * 3600_000L
+    private var fastPrefs: android.content.SharedPreferences? = null
+    @Volatile private var fastOffAt = 0L
+    @Volatile private var refusedCode: String? = null
+    private fun fastOff(): Boolean = fastOffAt > 0 && System.currentTimeMillis() - fastOffAt in 0 until FAST_OFF_MS
+    private fun fastRefused(code: String) {
+        val before = refusedCode
+        refusedCode = code
+        if (before == null || before == code) return
+        fastOffAt = System.currentTimeMillis()
+        fastPrefs?.edit()?.putLong("fastOffAt", fastOffAt)?.apply()
+    }
+    private fun fastWorks() {
+        refusedCode = null
+        if (fastOffAt == 0L) return
+        fastOffAt = 0L
+        fastPrefs?.edit()?.remove("fastOffAt")?.apply()
+    }
+    internal fun resetFast() { fastOffAt = 0L; refusedCode = null; fastPrefs?.edit()?.remove("fastOffAt")?.commit() }
 
     // ---------- 4: el master responde y trae español ----------
     private fun latinoName(url: String, headers: Map<String, String>): String? {

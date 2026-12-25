@@ -120,16 +120,24 @@ var Src = (function () {
   try { localStorage.removeItem('fm_decoy'); } catch (e) {}
   var FM_ROUNDS = 4;
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  // 25-12 (como CineCalidad.kt): desde el 23-12 su /api/videos responde 404 a TODO código. Con 2 videos distintos seguidos
+  // Filemoon se salta 6 h (la LG no tiene la ventana escondida: solo hacía perder 2–4 s) y después se prueba de nuevo
+  var FM_OFF = 6 * 3600000, fmRefused = null;
+  function fmOff() { var t = parseInt(localStorage.getItem('fm_off') || '0', 10); return t > 0 && Date.now() - t < FM_OFF; }
+  function fmNo(code) { if (fmRefused && fmRefused !== code) try { localStorage.setItem('fm_off', String(Date.now())); } catch (e) {} fmRefused = code; }
   function filemoon(code) {
+    if (fmOff()) return Promise.reject(new Error('Filemoon no está entregando el video'));
     var round = 0;
     function attempt() {
-      var i = 0;
+      var i = 0, no = 0;
       function host() {
-        if (i >= FM_HOSTS.length) return Promise.reject(new Error('Filemoon no respondió'));
+        if (i >= FM_HOSTS.length) { if (no === FM_HOSTS.length) fmNo(code); return Promise.reject(new Error('Filemoon no respondió')); }
         var h = FM_HOSTS[i++];
         return get(h + '/api/videos/' + code, { Accept: 'application/json', Referer: h + '/e/' + code, Origin: h, 'User-Agent': CHROME }, 8000).then(function (r) {
+          if (r.status === 404) no++;
           if (r.status !== 200) return host();
           var o; try { o = JSON.parse(r.text); } catch (e) { return host(); }
+          fmRefused = null;
           return decrypt(o.playback || {}).then(function (url) {
             if (!url) return host();
             var headers = { Referer: h + '/', Origin: h, 'User-Agent': CHROME }, tries = 0;
@@ -418,6 +426,7 @@ var Src = (function () {
           });
         });
         if (!servers.length) throw nf('GnulaHD no lo tiene en latino');
+        info.found = true; // la carrera ya sabe que lo tiene: se la espera hasta su tope (Race.hold)
         var order = { vidara: 0, filemoon: 1, savefiles: 2 };
         servers.sort(function (a, c) { return order[a.host] - order[c.host]; });
         // 13-12 (como Gnula.kt): el video de Vidara/Savefiles se comprueba; si no responde, el siguiente servidor
@@ -686,9 +695,12 @@ var Src = (function () {
       throw nf('LaMovie: sin torrent dual latino');
     });
   }
+  var pfDown = 0; // 25-12: Peerflix dejó de contestar: 6 s como mucho y, si falla, 20 min sin preguntarle (antes 15 s cada vez)
   function peerflix(pf) {
-    var list = pf.streams ? Promise.resolve(pf.streams) : get(String(pf.base).replace(/\/+$/, '') + '/stream/' + pf.type + '/' + encodeURIComponent(pf.id).replace(/%3A/g, ':') + '.json', { 'User-Agent': CHROME }, 15000)
-      .then(function (r) { if (r.status !== 200) throw new Error('Peerflix HTTP ' + r.status); return JSON.parse(r.text).streams || []; });
+    if (!pf.streams && Date.now() < pfDown) return Promise.reject(new Error('Peerflix no está respondiendo'));
+    var list = pf.streams ? Promise.resolve(pf.streams) : get(String(pf.base).replace(/\/+$/, '') + '/stream/' + pf.type + '/' + encodeURIComponent(pf.id).replace(/%3A/g, ':') + '.json', { 'User-Agent': CHROME }, 6000)
+      .then(function (r) { if (r.status !== 200) throw new Error('Peerflix HTTP ' + r.status); return JSON.parse(r.text).streams || []; })
+      .catch(function (e) { pfDown = Date.now() + 20 * 60000; throw e; });
     var minutes = pf.type === 'series' ? 45 : 110;
     return list.then(function (streams) {
       var out = [];

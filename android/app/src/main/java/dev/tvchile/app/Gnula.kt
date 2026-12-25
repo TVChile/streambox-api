@@ -290,7 +290,8 @@ object Gnula {
         c.readTimeout = 15000
         c.instanceFollowRedirects = true
         c.setRequestProperty("User-Agent", UA)
-        c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
+        // 25-12: solo al sitio; a los servidores de video, las mismas cabeceras que el reproductor (ver Dropload.kt)
+        if (type == null) c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (body != null) {
             c.requestMethod = "POST"

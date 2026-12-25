@@ -33,7 +33,7 @@ class DroploadTest {
                     val first = r.readLine() ?: return@use
                     val h = HashMap<String, String>()
                     while (true) { val l = r.readLine() ?: break; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).lowercase()] = l.substring(i + 1).trim() }
-                    synchronized(seen) { seen.add(h["user-agent"] + " | " + h["referer"]) }
+                    synchronized(seen) { seen.add(h["user-agent"] + " | " + h["referer"] + (h["accept-language"]?.let { " | idioma" } ?: "")) }
                     val body = (if (first.contains("borrado")) "<b>File is no longer available as it expired or has been deleted.</b>" else page).toByteArray()
                     so.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
@@ -46,6 +46,7 @@ class DroploadTest {
             val v = Dropload.resolve("dropload", "abc123", "UA-de-prueba")!!
             assertEquals("https://r1.dropcdn.io/master.m3u8?t=abc", v.url)
             assertTrue(v.headers["Referer"]!!.startsWith("http://127.0.0.1"))
+            // 25-12: sin Accept-Language (con ella el enlace salía firmado para otras cabeceras y el video daba 403 siempre)
             assertEquals("UA-de-prueba | https://playlatinsrc.co/", seen[0])
             try { Dropload.resolve("dropload", "borrado", "x"); fail("debía decir que ya no está") } catch (_: Gnula.NotFound) {}
         } finally {

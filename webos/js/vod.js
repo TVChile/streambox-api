@@ -205,6 +205,7 @@ var Vod = (function () {
     tm = { t0: Date.now(), via: 'api', enlaces: 0, sent: false, continuar: !!(req && req.start) };
     stopVideo();
     try { Subs.stop(); } catch (e) {}
+    raceEnd();
     opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null; slowBack = null;
     skipInfo = null; skipAsked = false; hideSkip();
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
@@ -283,7 +284,6 @@ var Vod = (function () {
       opts.sort(function (x, y) { return x.a - y.a; });
       // Todas a la vez (como la carrera de Android); gana la de más arriba que esté lista
       // Nuve+ NO (REGLA 4) ni los torrents: solo cuando les toca (pickNext), así si otra fuente lo tiene no se les pide nada
-      opts.forEach(function (x) { if (!x.p && !x.o.nuve && !x.o.lamovie && !x.o.peerflix) x.p = Src.resolve(x.o).then(function (v) { x.v = v; return v; }, function (e) { x.err = e; return null; }); });
       pickNext(me);
     }, function (e) {
       if (me !== my) return;
@@ -297,23 +297,57 @@ var Vod = (function () {
     for (var a = 0; a < total && a < 60; a++) if (!tried[a]) return loadPlay(a);
     allFailed();
   }
+  // 25-12 (el usuario: «busca la forma que las películas/series reproduzcan lo más rápido posible»; reportes: «Miraculous»
+  // tardaba 20–23 s en partir en la LG): las opciones se sacaban a la vez, pero se ESPERABAN EN FILA y sin tope: una fuente
+  // de arriba que no contestaba frenaba a otra que ya estaba lista. Ahora es una carrera de verdad, como runRace de Android:
+  // gana la de más arriba que esté lista; la que todavía se está sacando frena a las de abajo solo su ventaja (Race.hold:
+  // 2,5 s; las de prioridad alta, más) y a los 20 s se da por fallida. Nuve+ (REGLA 4) y los torrents, solo si a esa altura
+  // no hay ninguna lista. 0 peticiones nuevas
+  var raceTimer = null, raceOn = false, raceAt = 0;
+  function lazy(o) { return !!(o.nuve || o.lamovie || o.peerflix); }
+  function startOpt(x) {
+    if (x.watched) return;
+    x.watched = true; if (!x.at) x.at = Date.now();
+    if (!x.p) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; });
+    var me = my;
+    x.p.then(function (v) { x.v = v; x.settled = true; if (raceOn && me === my) raceStep(me); });
+  }
   function pickNext(me) {
-    var x = null;
-    for (var i = 0; i < opts.length; i++) if (!opts[i].done) { x = opts[i]; break; }
-    if (!x) return nextRound(me);
-    x.done = true;
-    if (!x.p) x.p = Src.resolve(x.o).then(function (v) { x.v = v; return v; }, function (e) { x.err = e; return null; });
-    x.p.then(function (v) {
-      if (me !== my) return;
-      if (!v) {
-        failures.push({ src: x.o.sourceId || x.o.source, nf: !!(x.err && x.err.notFound), why: x.err ? String(x.err.message || x.err) : 'sin enlace' });
-        if (x.err && !x.err.notFound) unsure = true;
-        return pickNext(me);
-      }
-      stage(0.35);
-      play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
-        sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, torrent: !!v.torrent, x: x }, req.start || 0);
+    if (me !== my) return;
+    raceOn = true; raceAt = Date.now();
+    opts.forEach(function (x) { if (!x.done && !lazy(x.o)) startOpt(x); });
+    clearInterval(raceTimer);
+    raceTimer = setInterval(function () { if (me !== my || !raceOn) { clearInterval(raceTimer); return; } raceStep(me); }, 100);
+    raceStep(me);
+  }
+  function raceEnd() { raceOn = false; clearInterval(raceTimer); }
+  function raceStep(me) {
+    if (me !== my || !raceOn) return;
+    opts.forEach(function (x) {
+      if (x.done || !x.settled || x.v) return;
+      x.done = true;
+      failures.push({ src: x.o.sourceId || x.o.source, nf: !!(x.err && x.err.notFound), why: x.err ? String(x.err.message || x.err) : 'sin enlace' });
+      if (x.err && !x.err.notFound) unsure = true;
+      // REGLA 4: si Nuve+ no lo tiene, no se le pregunta a la cuenta de respaldo (es el mismo catálogo)
+      if (x.o.nuve && x.err && x.err.notFound) opts.forEach(function (y) { if (y.o.nuve && !y.watched) y.done = true; });
     });
+    var r = Race.step(opts, Date.now());
+    r.expired.forEach(function (x) { x.done = true; unsure = true; failures.push({ src: x.o.sourceId || x.o.source, nf: false, why: 'no respondió a tiempo' }); });
+    if (r.win) {
+      var x = r.win, v = x.v;
+      raceEnd(); x.done = true;
+      stage(0.35);
+      return play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
+        sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, torrent: !!v.torrent, x: x }, req.start || 0);
+    }
+    if (r.ready) return; // hay una lista: solo falta que se cumpla la ventaja de las de más arriba
+    // Ninguna lista: Nuve+ (a los 1,5 s) y los torrents (cuando ya no queda otra), de a uno y en su orden
+    for (var i = 0; i < opts.length; i++) {
+      var y = opts[i]; if (y.done || !lazy(y.o)) continue;
+      if (!y.watched && (!r.waiting || (y.o.nuve && Date.now() - raceAt > 1500))) startOpt(y);
+      if (y.watched || y.o.nuve) return;
+    }
+    if (!r.waiting) { raceEnd(); nextRound(me); }
   }
 
   // 11-12 (el usuario: «en la LG no reproduce el capítulo 1 y 2 de La casa de la pradera, la de Mi fuente»): la LG no

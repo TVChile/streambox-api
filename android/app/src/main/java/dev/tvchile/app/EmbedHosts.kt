@@ -236,7 +236,7 @@ object EmbedHosts {
         c.readTimeout = 10000
         c.instanceFollowRedirects = true
         c.setRequestProperty("User-Agent", ua)
-        c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
+        // 25-12: sin Accept-Language: la página y el video se piden con las mismas cabeceras (ver Dropload.kt)
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         return try {
             val code = c.responseCode

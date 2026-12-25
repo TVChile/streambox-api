@@ -46,7 +46,8 @@ object Dropload {
         c.instanceFollowRedirects = true
         c.setRequestProperty("User-Agent", ua)
         c.setRequestProperty("Referer", "https://playlatinsrc.co/")
-        c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
+        // 25-12: SIN Accept-Language. El servidor firma el enlace con las cabeceras de quien pide la página: con esta
+        // cabecera aquí y sin ella al pedir el video (el reproductor no la manda), respondía 403 SIEMPRE
         try {
             val status = c.responseCode
             if (status == 404) throw Gnula.NotFound("$host: ya no está")

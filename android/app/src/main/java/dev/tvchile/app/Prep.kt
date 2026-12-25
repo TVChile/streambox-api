@@ -41,6 +41,61 @@ object Prep {
     private const val WINDOW_TIMEOUT_MS = 20_000L
     private val windowHosts = ConcurrentHashMap<String, java.lang.ref.WeakReference<android.app.Activity>>()
     private fun windowFor(item: String) = windowHosts[item]?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+    // 25-12 (el usuario: «busca la forma que las películas/series reproduzcan lo más rápido posible»): desde el 23-12
+    // Filemoon SOLO entrega el video en su reproductor (la ventana escondida, ~6 s), y es el servidor de CineCalidad (la
+    // 2.ª fuente en prioridad) y del anime: nada de eso quedaba preparado y al tocar Reproducir se esperaban 8–20 s. Ahora
+    // también se abre desde la FICHA, mientras se mira: solo si nada de más prioridad lo tiene ya listo, con la ficha a la
+    // vista (al salir de ella se cierra al tiro), con wifi o cable, y nunca en equipos débiles o que dibujan lento (donde
+    // encender el navegador del equipo trabaría la pantalla). Es la misma ventana que se abriría al tocar Reproducir: su
+    // video queda guardado 2 h y no se vuelve a abrir. Nunca desde el foco del Catálogo ni la portada
+    private val fichaHosts = ConcurrentHashMap<String, java.lang.ref.WeakReference<android.app.Activity>>()
+    private val pendingWindow = ConcurrentHashMap<String, JSONObject>() // lo que quedó sin preparar por falta de la ventana
+    private val urgent = ConcurrentHashMap.newKeySet<String>()
+    private const val WINDOW_WAIT_MS = 3_000L // lo que se espera a las demás antes de abrirla
+    private fun fichaFor(item: String): android.app.Activity? = fichaHosts[item]?.get()?.takeIf { a ->
+        !a.isFinishing && !a.isDestroyed && (a as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true }
+    private fun registerFicha(ctx: Context, item: String) {
+        if (ctx !is android.app.Activity || dev.tvchile.app.tv.LiveLight.weakDevice(ctx) || FrameWatch.slowUi(ctx) || !VideoStart.unmetered(ctx)) return
+        if (CineCalidad.windowUnlikely()) return // en este equipo no viene funcionando
+        fichaHosts.entries.removeAll { it.value.get() == null }
+        fichaHosts[item] = java.lang.ref.WeakReference(ctx)
+    }
+    /** Los avisos de una carrera para la ventana: ¿ya no hace falta?, ¿una de más prioridad está lista?, ¿aún la busca? */
+    private class Turn(val stop: () -> Boolean, val better: () -> Boolean, val above: () -> Boolean)
+
+    /** El video de Filemoon con la ventana, desde el reproductor o la ficha; null si no se puede o no hace falta. */
+    private fun viaWindow(item: String, turn: Turn, open: (android.app.Activity, () -> Boolean) -> CineCalidad.Video): CineCalidad.Video? {
+        windowFor(item)?.let { return open(it, turn.stop) }
+        val end = SystemClock.elapsedRealtime() + WINDOW_WAIT_MS
+        while (SystemClock.elapsedRealtime() < end && (turn.above() || fichaFor(item) == null)) {
+            if (item in urgent || turn.stop() || turn.better()) return null
+            Thread.sleep(50)
+        }
+        val a = fichaFor(item) ?: return null
+        val stop = { item in urgent || turn.stop() || turn.better() || fichaFor(item) == null }
+        return if (stop()) null else open(a, stop)
+    }
+
+    // La ficha llegó después de preparar desde el Catálogo (sin ventana): se saca ahora lo que quedó pendiente
+    private fun windowNow(ctx: Context, item: String, e: JSONObject, req: JSONObject) {
+        val alone = !ready.containsKey(item)
+        if (alone) running.add(item)
+        val since = System.currentTimeMillis()
+        val g = gen.incrementAndGet()
+        BgThread({
+            try {
+                val turn = Turn({ stale(g) }, { false }, { false })
+                val win = runCatching { resolve(ctx, e, item, turn) }.getOrNull()
+                if (win != null) {
+                    missed.remove(item)
+                    keepReady(ctx, item, win, since)
+                    if (alone) running.remove(item)
+                    if (!stale(g)) { precached.remove(item); if (wantsBytes(req, item)) doPrecache(ctx, item, win, startOf(req, item), g) }
+                }
+            } finally { if (alone) running.remove(item) }
+        }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
+    }
+
     private const val STAGGER_MS = 800L
     const val SLOW_WAIT_MS = 5_000L // 11-12: lo que se espera a otra opción antes de usar un servidor lento (SlowHosts)
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -78,7 +133,9 @@ object Prep {
     // listo. Ahora se deja de esperar apenas el enlace está listo (lo que se alcanzó a bajar igual se usa)
     fun await(item: String, maxMs: Long) {
         val end = SystemClock.elapsedRealtime() + maxMs
-        while (item in running && !ready.containsKey(item) && SystemClock.elapsedRealtime() < end) Thread.sleep(30)
+        urgent.add(item) // ya se tocó Reproducir: la ventana de la ficha no hace esperar (el reproductor abre la suya)
+        try { while (item in running && !ready.containsKey(item) && SystemClock.elapsedRealtime() < end) Thread.sleep(30) }
+        finally { urgent.remove(item) }
     }
 
     fun itemKey(req: JSONObject) = req.optString("path") +
@@ -263,6 +320,7 @@ object Prep {
         val item = itemKey(req)
         if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
             windowHosts[item] = java.lang.ref.WeakReference(ctx)
+        if (req.optBoolean("ficha")) registerFicha(ctx, item)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
@@ -271,6 +329,12 @@ object Prep {
         // 16-12: si antes se preparó solo el enlace (foco o clic en el Catálogo, sin bajar video) y ahora se pide con el
         // comienzo del video (la ficha), se baja solo eso: con el enlace ya listo, o al terminar la preparación en curso
         val wants = req.optBoolean("precache", true)
+        if (item !in running && fichaFor(item) != null) {
+            // Quedó algo de Filemoon sin sacar y manda sobre lo que hay listo (o no hay nada listo)
+            val r = ready[item]
+            pendingWindow.remove(item)?.takeIf { r == null || (it.optJSONObject("cinecalidad") != null && r.sourceId != MIFUENTE && r.sourceId != "netmirror") }
+                ?.let { windowNow(ctx.applicationContext, item, it, req); return }
+        }
         ready[item]?.let { r -> if (now - r.at < FRESH_MS) { if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
         started[item]?.let { if (now - it < FRESH_MS) { if (wants && item in running) wantPrecache[item] = req.optDouble("start", 0.0); return } }
         precached.remove(item)
@@ -285,6 +349,7 @@ object Prep {
             if (!mineBlocks && System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) good = true } // vence en más de 10 min: sirve
         started[item] = now
         missed.remove(item)
+        pendingWindow.remove(item)
         val app = ctx.applicationContext
         NetMirror.init(app)
         running.add(item)
@@ -399,7 +464,7 @@ object Prep {
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
         val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) { stale(g) }
-            ?: run { if (stale(g)) started.remove(item) else { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return }
+            ?: run { if (stale(g)) started.remove(item) else if (!pendingWindow.containsKey(item)) { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return } // 25-12: con uno de Filemoon pendiente no es «nadie lo tiene» (antes iba primero a Nuve+)
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
         keepReady(ctx, item, win, since)
         Log.i(TAG, "listo $item: ${win.source}")
@@ -411,9 +476,12 @@ object Prep {
 
     private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, stop: () -> Boolean = { false }): Ready? {
         val runs = arrayOfNulls<Run>(entries.size)
+        val decided = java.util.concurrent.atomic.AtomicBoolean(false)
         fun start(i: Int) {
             val run = Run(); runs[i] = run
-            Thread { run.link = try { resolve(ctx, entries[i], item) } catch (_: Throwable) { null }; run.done = true }.start()
+            val turn = Turn({ decided.get() || stop() }, { (0 until i).any { runs[it]?.link?.let { l -> !SlowHosts.isSlowUrl(l.url) } == true } },
+                { (0 until i).any { runs[it]?.done != true } })
+            Thread { run.link = try { resolve(ctx, entries[i], item, turn) } catch (_: Throwable) { null }; run.done = true }.start()
         }
         val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift", "videoapi", "nasriplay").none { e.optJSONObject(it) != null } }
         entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
@@ -422,7 +490,9 @@ object Prep {
         // demás (como mucho SLOW_WAIT_MS desde que quedó listo)
         var slowCand: Ready? = null
         var slowSince = 0L
-        while (true) {
+        // La ventana de Filemoon desde la ficha: CineCalidad y los videos guardados en Filemoon tienen más plazo
+        val viaWin = { e: JSONObject -> e.optJSONObject("hoster")?.optString("host") == "filemoon" || e.optJSONObject("cinecalidad") != null }
+        try { while (true) {
             if (stop()) return null // se abrió otra ficha: lo que falta ni parte
             val now = SystemClock.elapsedRealtime()
             if (now - t0 >= STAGGER_MS) entries.indices.forEach { if (runs[it] == null) start(it) }
@@ -430,14 +500,14 @@ object Prep {
             for (i in entries.indices) {
                 val run = runs[i]
                 if (run == null || !run.done) {
-                    if (run != null && now - run.at > (if (windowFor(item) != null && entries[i].optJSONObject("hoster")?.optString("host") == "filemoon") WINDOW_TIMEOUT_MS else TIMEOUT_MS)) continue
+                    if (run != null && now - run.at > (if ((windowFor(item) != null || fichaFor(item) != null) && viaWin(entries[i])) WINDOW_TIMEOUT_MS else TIMEOUT_MS)) continue
                     waiting = true
                     // Respeta la prioridad (pedido del usuario 03-12): NetMirror/GnulaHD, que el teléfono tarda unos
                     // segundos en sacar, bloquean a las de menor prioridad (videoapi.la) hasta que confirmen; si dicen
                     // «no lo tengo» (run.done sin enlace) la carrera pasa enseguida
                     val e = entries[i]
                     val hiPri = e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null || e.optJSONObject("cinecalidad") != null
-                    val hold = if (i == 0) grace else if (hiPri) TIMEOUT_MS else GRACE_MS
+                    val hold = if (e.optJSONObject("cinecalidad") != null && fichaFor(item) != null) WINDOW_TIMEOUT_MS else if (i == 0) grace else if (hiPri) TIMEOUT_MS else GRACE_MS
                     if (now - t0 < hold) break else continue
                 }
                 run.link?.let { l ->
@@ -447,10 +517,10 @@ object Prep {
             }
             if (!waiting || (slowCand != null && now - slowSince >= SLOW_WAIT_MS)) return slowCand
             Thread.sleep(40)
-        }
+        } } finally { decided.set(true) }
     }
 
-    private fun resolve(ctx: Context, e: JSONObject, item: String): Ready? {
+    private fun resolve(ctx: Context, e: JSONObject, item: String, turn: Turn): Ready? {
         val source = e.optString("source").ifEmpty { null }
         val sourceId = e.optString("sourceId").ifEmpty { null }
         e.optJSONObject("netmirror")?.let { nm ->
@@ -491,11 +561,12 @@ object Prep {
         // preparado se usa directo (ya no se corre la carrera esperando a CineCalidad)
         e.optJSONObject("cinecalidad")?.let { cc ->
             return try {
-                val v = CineCalidad.fast(cc) ?: return null // la tiene, pero hace falta la ventana: al tocar Reproducir
+                val v = CineCalidad.fast(cc) ?: viaWindow(item, turn) { a, stop -> CineCalidad.resolve(a, cc, stop = stop) }
+                    ?: run { pendingWindow[item] = e; return null } // la tiene, pero hace falta la ventana: desde la ficha o al tocar Reproducir
                 Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino)
             } catch (_: CineCalidad.NotFound) { SourceMemory.notHave(ctx, item, "cinecalidad"); null }
         }
-        e.optJSONObject("hoster")?.let { hs -> return hoster(hs, source, sourceId, item) }
+        e.optJSONObject("hoster")?.let { hs -> return hoster(hs, source, sourceId, item, turn) ?: run { if (hs.optString("host") == "filemoon") pendingWindow.putIfAbsent(item, e); null } }
         val url = e.optString("url").ifEmpty { null } ?: return null
         val h = mutableMapOf<String, String>()
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
@@ -506,11 +577,11 @@ object Prep {
 
     // 16-12: un video guardado en su servidor (REGLA 6), solo lo que se abre sin ventana. Igual que resolveHoster del
     // reproductor; null si no sirve (Voe y Vidhide: la ventana, solo al tocar Reproducir)
-    private fun hoster(h: JSONObject, source: String?, sourceId: String?, item: String = ""): Ready? {
+    private fun hoster(h: JSONObject, source: String?, sourceId: String?, item: String, turn: Turn): Ready? {
         val host = h.optString("host"); val code = h.optString("code").ifEmpty { return null }
         return try {
             when (host) {
-                "filemoon" -> (CineCalidad.fastCode(code) ?: windowFor(item)?.let { a -> CineCalidad.resolveCode(a, code) })
+                "filemoon" -> (CineCalidad.fastCode(code) ?: viaWindow(item, turn) { a, stop -> CineCalidad.resolveCode(a, code, stop = stop) })
                     ?.let { v -> Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino) }
                 "vidara", "savefiles" -> Gnula.byCode(host, code)?.let { v ->
                     probe(v.url, v.headers, v.ua)?.let { ok -> Ready(ok, true, v.headers, v.ua, source, sourceId, v.latino) } }

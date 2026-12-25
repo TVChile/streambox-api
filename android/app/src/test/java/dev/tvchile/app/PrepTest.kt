@@ -78,6 +78,21 @@ class PrepTest {
         assertTrue(asked.none { it.contains("plus.example") })
     }
 
+    // 25-12: un título que solo está en Filemoon (anime) necesita la ventana: eso no es «nadie lo tiene» (antes quedaba
+    // marcado así y al tocar Reproducir se le preguntaba primero a Nuve+)
+    @Test fun loQueNecesitaLaVentanaNoVaANuve() {
+        val port = server { _ -> JSONObject().put("hoster", JSONObject().put("host", "filemoon").put("code", "abc")).put("source", "AnimeNeon").put("sourceId", "animeneon").toString() }
+        CineCalidad.fastHosts = listOf("http://127.0.0.1:1")
+        try {
+            Prep.prepare(ctx, req(port, "tt4"))
+            val t = System.currentTimeMillis()
+            Prep.await("/movies/tt4", 6_000L)
+            assertTrue("tocar Reproducir no espera la ventana", System.currentTimeMillis() - t < 2_500)
+            assertNull(Prep.take("/movies/tt4"))
+            assertFalse(Prep.onlyNuve("/movies/tt4"))
+        } finally { CineCalidad.fastHosts = null }
+    }
+
     @Test fun ningunaFuenteLoTieneVaDirectoANuve() {
         // La única opción es un enlace que no responde con video: la carrera termina sin ganador
         val port = server { p -> JSONObject().put("url", "http://127.0.0.1:$p/v1/no-es-video").put("source", "DeepFlix").toString() }
