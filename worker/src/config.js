@@ -164,6 +164,7 @@ export function getConfig(env) {
     fuegocineEnabled: on('fuegocine', 'FUEGOCINE_ENABLED'),
     // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p. Se apaga con «vercine» en FUENTES_APAGADAS
     vercineEnabled: on('vercine', 'VERCINE_ENABLED'),
+    vercineCatalog: env.VERCINE_CATALOG !== '0', // 26-12: suma su catálogo por IMDb (vercineStep)
     // Pro Flixs (proflix.js, 13-12): blog de estrenos con Pixeldrain (MKV latino 1080p directo). Índice en Pages
     // (scripts/proflix-index.mjs). Se apaga con «proflix» en FUENTES_APAGADAS
     proflixEnabled: on('proflix', 'PROFLIX_ENABLED'),
@@ -183,9 +184,9 @@ export function getConfig(env) {
     // AnimeNeon (animeneon.js, 06-12): anime latino y japonés subtitulado, Filemoon por código (índice en Pages,
     // scripts/animeneon-index.mjs). Se apaga con «animeneon» en FUENTES_APAGADAS
     animeneonEnabled: on('animeneon', 'ANIMENEON_ENABLED'),
-    // Por ahora solo video, sin aportar catálogo (pedido del usuario 06-12): no suma títulos ni cuenta en la verificación.
-    // ANIMENEON_CATALOG = "1" lo enciende
-    animeneonCatalog: env.ANIMENEON_CATALOG === '1',
+    // Desde el 26-12 también aporta catálogo (pedido del usuario: «que las fuentes den todo de sí… todo su catálogo»; el
+    // 06-12 había pedido solo video). ANIMENEON_CATALOG = "0" lo apaga
+    animeneonCatalog: env.ANIMENEON_CATALOG !== '0',
     animeneonIndexUrl: String(env.ANIMENEON_INDEX_URL || 'https://tvchile.pages.dev/animeneon').replace(/\/$/, ''),
     // Fuentes de anime por índice (animesitios.js, 06-12): JKAnime y MonosChinos, Filemoon/Savefiles por código (índice
     // en Pages, scripts/anime-sitios-index.mjs). Cada una se apaga con su nombre en FUENTES_APAGADAS. Aportan catálogo

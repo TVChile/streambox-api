@@ -25,6 +25,7 @@
 // robots.txt (regla 18b).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CODES_V, codesOf } from './servidores.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const PARALLEL = 6;
@@ -58,18 +59,6 @@ async function pool(items, fn, until) {
   }));
 }
 const decode = (s) => String(s || '').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#8217;/g, '’').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).trim();
-
-// ---------- Servidores: dirección del reproductor → código ----------
-const BYSE = /^https?:\/\/[^/]*(?:byse[a-z]*|filemoon)\.[a-z.]+\/[ed]\/([A-Za-z0-9]{4,64})/i;
-const SW = /^https?:\/\/(?:www\.)?(?:streamwish|embedwish|hanerix|hglink|ghbrisk|wishembed|strwish|awish|playerwish|sfastwish|wishfast|cdnwish|mwish|dwish|flaswish|obeywish|jodwish|swhoi|swdyu|iplayerhls|wishonly|streamhg)\.[a-z.]+\/(?:e|v|f)\/([A-Za-z0-9]{6,32})/i;
-const OK = /^(?:https?:)?\/\/(?:www\.|m\.)?ok\.ru\/video(?:embed)?\/(\d{5,20})/i;
-const VOE = /^https?:\/\/(?:www\.)?voe\.sx\/(?:e\/)?([A-Za-z0-9]{8,20})/i;
-
-/** De varias direcciones de reproductores, los códigos que la app sabe abrir (uno por servidor, en este orden). */
-export function codesOf(urls) {
-  const pick = (re, pre) => { for (const u of urls) { const m = re.exec(u || ''); if (m) return pre + m[1]; } return ''; };
-  return [pick(BYSE, ''), pick(SW, 'sw:'), pick(OK, 'ok:'), pick(VOE, 'vo:')].filter(Boolean).join(',');
-}
 
 // ---------- Estado entre vueltas ----------
 function loadState(keepDir, id) {
@@ -118,7 +107,7 @@ async function resolveItems(api, list) {
 
 // ---------- RetroTVE ----------
 const RT = 'https://retrotve.com';
-const RT_SKIP = /^(mega|yourupload|mediafire|1fichier|sendvid|ouo|download|descargar)$/i;
+const RT_SKIP = /^(mega|mediafire|1fichier|ouo|download|descargar)$/i; // 26-12: YourUpload y Sendvid ya se abren
 
 /** Las opciones de reproductor de una página: [{ n, name, lang }] (lang: lat | cast | sub | '') */
 export function rtOptions(html) {
@@ -192,6 +181,15 @@ async function runRetro(st, until, api) {
       const ids = await resolveItems(api, part.map((u) => ({ name: st.items[u].name, year: st.items[u].year || undefined, type: st.items[u].type })));
       part.forEach((u, j) => { if (ids[j] !== undefined) st.imdb[u] = ids[j]; });
     }
+  }
+  // 26-12: una sola vez, lo que quedó sin ningún servidor se vuelve a leer (YourUpload, Sendvid, uqload… ya se abren)
+  if ((st.codesV || 0) < CODES_V) {
+    for (const [u, eps] of Object.entries(st.eps)) {
+      let n = 0;
+      for (const k of Object.keys(eps)) if (!eps[k]) { delete eps[k]; n++; }
+      if (n) { delete st.probedAt[u]; if (st.items[u]?.type === 'movie') delete st.items[u].name; }
+    }
+    st.codesV = CODES_V;
   }
   // Capítulos de las series identificadas: lo nunca leído primero; cada serie, completa de una vez
   const series = Object.keys(st.items).filter((u) => st.items[u].type === 'series' && st.imdb[u] && st.items[u].eps);

@@ -30,10 +30,11 @@ const SERVERS = [
   { name: /wish/i, host: 'streamwish', re: /\/(?:e|v|f)\/([A-Za-z0-9]{6,20})/ },
   { name: /vidhide|minochinos|vhide/i, host: 'vidhide', re: /\/(?:embed|v|e|f)\/([A-Za-z0-9]{6,20})/ },
   { name: /voe/i, host: 'voe', re: /\/(?:e\/)?([A-Za-z0-9]{8,20})(?:[/?#]|$)/ },
+  { name: /vidara/i, host: 'vidara', re: /\/(?:e|v)\/([A-Za-z0-9_-]{6,32})/ }, // 26-12
   { name: /filemoon|byse/i, host: 'filemoon', re: /\/(?:e|d)\/([A-Za-z0-9]{8,20})/ },
 ];
 // Orden de preferencia (StreamWish sale rápido por HTTP en la app y en la LG; Voe y Vidhide piden la ventana escondida)
-const ORDER = ['streamwish', 'filemoon', 'vidhide', 'voe'];
+const ORDER = ['streamwish', 'vidara', 'filemoon', 'vidhide', 'voe'];
 
 let lastError = null;
 let lastOk = null;

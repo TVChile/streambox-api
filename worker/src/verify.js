@@ -39,7 +39,7 @@ import { animeSitesCheck } from './animesitios.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
-const STEP_CALLS = 4; // en el cron, pocas a la vez: muchas juntas saturan a Addon Latam (los IPTV ya no se prueban)
+const STEP_CALLS = 6; // en el cron, pocas a la vez (26-12: 6, antes 4; Addon Latam, la que se saturaba, ya no existe)
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 const NULL_DEGRADE_MS = 3 * 24 * 3600 * 1000; // 3 días de reintentos nulos → se oculta el título
@@ -399,13 +399,44 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs 
 
 // Cron: verifica los títulos nunca verificados o con la verificación vencida (los más atrasados primero, por
 // índice: lee solo esas filas). Si no hay ninguno, 1 lectura.
+// 26-12 (el usuario: «que todo el catálogo de las fuentes sea reproducible»): un «no se sabe» no cambia `checked`, así que
+// los mismos 16 títulos quedaban PRIMEROS en la fila para siempre y nadie más se verificaba (One Piece y miles de animes
+// ocultos, «sin revisar», aunque una fuente los tenía). Ahora la fila sigue donde quedó la vuelta anterior
+// (state `verify_at`: [checked, type, id] del último mirado) y, al llegar al final, vuelve a empezar: los que no se
+// supo esperan su turno como todos. 1 escritura por vuelta con trabajo; mismas lecturas (índice titles_checked)
+const CURSOR = 'verify_at';
 export async function verifyStep(c) {
   const due = Date.now() - RECHECK_MS;
   const cap = BATCH * STEP_CALLS;
-  const { results } = await c.db
-    .prepare('SELECT type, id, year FROM titles WHERE checked < ? ORDER BY checked LIMIT ?')
-    .bind(due, cap)
-    .all();
+  const saved = await c.db.prepare('SELECT value FROM state WHERE key = ?').bind(CURSOR).first().catch(() => null);
+  let from = null;
+  try { from = JSON.parse(saved?.value || 'null'); } catch { /* desde el principio */ }
+  // Dos consultas para que el índice (checked, type, id) salte directo al lugar: lo que queda con el mismo `checked` y lo
+  // que sigue (una sola con (checked, type, id) > (…) recorría todos los nunca revisados en cada vuelta)
+  const next = async (limit, after) => {
+    const cols = 'SELECT type, id, year, checked FROM titles WHERE';
+    if (!after) return c.db.prepare(`${cols} checked < ? ORDER BY checked, type, id LIMIT ?`).bind(due, limit).all();
+    const [ck, type, id] = after;
+    const a = ck < due ? (await c.db.prepare(`${cols} checked = ? AND (type, id) > (?, ?) ORDER BY type, id LIMIT ?`).bind(ck, type, id, limit).all()).results : [];
+    if (a.length >= limit) return { results: a };
+    const b = (await c.db.prepare(`${cols} checked > ? AND checked < ? ORDER BY checked, type, id LIMIT ?`).bind(ck, due, limit - a.length).all()).results;
+    return { results: [...a, ...b] };
+  };
+  let { results } = await next(cap, Array.isArray(from) && from.length === 3 ? from : null);
+  let at = results.length === cap ? results[cap - 1] : null;
+  if (from && results.length < cap) {
+    // Fin de la fila: se sigue desde el principio (sin repetir los de esta vuelta)
+    const had = new Set(results.map(keyOf));
+    const first = (await next(cap - results.length, null)).results.filter((r) => !had.has(keyOf(r)));
+    if (results.length + first.length === cap && first.length) at = first[first.length - 1];
+    results = [...results, ...first];
+  }
+  const cursor = at ? JSON.stringify([at.checked, at.type, at.id]) : null;
+  if (cursor !== (saved?.value || null)) {
+    await (cursor
+      ? c.db.prepare('INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)').bind(CURSOR, cursor)
+      : c.db.prepare('DELETE FROM state WHERE key = ?').bind(CURSOR)).run().catch(() => {});
+  }
   // Lo que sobra del cupo: los de confianza aún no revisados con otras fuentes (una vez cada uno, por índice).
   // Los que no se supo, de nuevo solo una vez por hora (si no, se repetirían los mismos cada 5 min)
   if (results.length < cap) {

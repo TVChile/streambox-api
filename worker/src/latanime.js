@@ -13,7 +13,7 @@
 // verificación 1 a Filemoon + hasta 3 a su CDN. Nunca se guarda su dirección (token que vence): noSave.
 import { getDetails } from './catalog.js';
 import { indexAddDue, indexAddStep, readAdd } from './animeav1.js';
-import { lightCheck } from './health.js';
+import { CODE_QUALITY, codesHave, firstCodes, parseCodes } from './codigos.js';
 
 export const LATANIME_ID = 'latanime';
 const FILEMOON = 'https://filemoon.sx';
@@ -141,62 +141,36 @@ const langCode = (lang) => (lang === 'sub' ? 'ja' : 'es');
 // escondida de CineCalidad). Se le manda el código y no la dirección que sacó el Worker: esa dirección lleva datos de la
 // red de quien la pidió (asn=) y puede no servir desde otra conexión. Así el play de la app no gasta la subpetición a
 // Filemoon. La web y las apps viejas reciben la dirección sacada por el Worker.
-export async function latanimeCandidates(c, type, id, { priority, hs = false, verifyOnly = false }) {
+export async function latanimeCandidates(c, type, id, { priority, hs = false }) {
   if (!c.cfg.latanimeEnabled) return [];
   const t = await latanimeTarget(c, type, id);
-  // El código de Filemoon viene en el índice (LatAnime le responde 403 a Cloudflare: el Worker no lee sus páginas)
-  const code = t?.code;
-  if (!code) return [];
+  // Los códigos vienen en el índice (LatAnime le responde 403 a Cloudflare: el Worker no lee sus páginas). 26-12: todos
+  // sus servidores, no solo Filemoon. La web y las apps viejas no los reciben: el video va atado a quien lo saca
+  const codes = parseCodes(t?.code);
+  if (!codes.length || !hs) return [];
   const subbed = t.lang === 'sub'; // subtitulado al final (streams.js), como AnimeAV1
-  const info = { quality: 1080, codec: 'H264', hdr: 'SDR', languages: [langCode(t.lang)] };
-  if (hs) {
-    return [{
-      stream: { url: `hoster:filemoon/${code}`, name: 'LatAnime (en el dispositivo)', title: langLabel(t.lang) },
-      info, accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true, subbed,
-      hsExtract: { host: 'filemoon', code, origin: LATANIME_ID },
-      // Lo comprueba la verificación del catálogo (latanimeCheck); aquí no se gasta nada más
-      check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:filemoon/${code}`, contentType: 'application/vnd.apple.mpegurl' },
-    }];
-  }
-  // Sin hs (la web y las apps viejas) no se ofrece: medido el 06-12, la dirección que saca el Worker trae la lista
-  // principal desde otra red pero la del video da 404 siempre (va atada a quien la pidió). Solo sirve para verificar
-  if (!verifyOnly) return [];
-  const res = await resolveByse(`${FILEMOON}/e/${code}`, c.cfg.sourceTimeoutMs).catch((err) => { lastError = String(err.message || err).slice(0, 160); return null; });
-  if (!res?.url) return [];
-  return [{
-    stream: { url: res.url, name: 'LatAnime', title: langLabel(t.lang), behaviorHints: { notWebReady: false }, headers: { Referer: res.referer, 'User-Agent': UA } },
-    info, accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true, subbed,
-  }];
+  return codes.map(({ host, code }) => ({
+    stream: { url: `hoster:${host}/${code}`, name: 'LatAnime (en el dispositivo)', title: langLabel(t.lang) },
+    info: { quality: CODE_QUALITY[host] || 1080, codec: 'H264', hdr: 'SDR', languages: [langCode(t.lang)] },
+    accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true, subbed,
+    hsExtract: { host, code, origin: LATANIME_ID },
+    // Lo comprueba la verificación del catálogo (latanimeCheck); aquí no se gasta nada más
+    check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:${host}/${code}`, contentType: 'application/vnd.apple.mpegurl' },
+  }));
 }
 
 // ---------- Verificación (verify.js): 1 = da video, 0 = no lo tiene, null = no se supo ----------
 export async function latanimeCheck(c, type, id) {
   if (!c.cfg.latanimeEnabled) return 0;
-  let list;
   try {
-    // Una serie sin capítulo: el 1.º de la primera página que tenga en el índice (puede ser solo la temporada 3)
-    if (type === 'series' && !id.includes(':')) {
-      // (el primer capítulo que tenga Filemoon)
-      const entry = ((await shardFor(c, id))[id] || []).find((x) => x[4] !== 'm' && x[6]?.some(Boolean));
-      if (!entry) return 0;
-      const n = entry[6].findIndex(Boolean) + 1;
-      id = entry[0] >= 0 ? `${id}:${entry[0]}:${entry[2] + n}` : `${id}:1:${n}`;
-    }
-    list = await latanimeCandidates(c, type, id, { priority: 0, verifyOnly: true });
+    // Una serie sin capítulo: el 1.º que tenga algo en el índice (puede ser solo la temporada 3)
+    const codes = type === 'series' && !id.includes(':')
+      ? firstCodes((await shardFor(c, id))[id])
+      : parseCodes((await latanimeTarget(c, type, id))?.code);
+    return codes.length ? await codesHave(codes) : 0;
   } catch {
     return null;
   }
-  if (!list.length) return 0;
-  // Medido el 06-12: su CDN responde 404 a los primeros pedidos de una lista y al rato la entrega (la arma al pedirla).
-  // La misma dirección hasta 3 veces con 1,5 s entre medio; si no, «no se sabe» (Filemoon ya dijo que el video existe:
-  // no se oculta el título por esto). Como mucho 4 subpeticiones
-  let check;
-  for (let i = 0; i < 3; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 1500));
-    check = await lightCheck(c, list[0].stream, { playlists: true }).catch(() => ({ ok: false, error: true }));
-    if (check.ok) return 1;
-  }
-  return null;
 }
 
 // ---------- Diagnóstico: GET /v1/latanime?type=series&id=tt…:1:3 ----------
@@ -205,7 +179,8 @@ export async function latanimeProbe(c, type, id, code = '') {
   const out = { type, id };
   try {
     out.target = id ? await latanimeTarget(c, type, id) : null;
-    const k = code || out.target?.code;
+    out.codes = parseCodes(out.target?.code);
+    const k = code || out.codes.find((x) => x.host === 'filemoon')?.code;
     // La dirección entera: sirve para comprobar desde otra conexión que el video no va atado a la red del Worker
     if (k) out.video = await resolveByse(`${FILEMOON}/e/${k}`, 10000).then((x) => (x ? { ok: true, url: x.url, referer: x.referer } : { ok: false })).catch((e) => ({ error: String(e) }));
   } catch (err) {

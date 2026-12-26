@@ -18,6 +18,7 @@
 // listas (lo nuevo) y las páginas nuevas, y el directorio entero cada 7 días.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { codesOf } from './servidores.mjs';
 
 const SITE = 'https://latanime.org';
 const FRIBB = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-full.json';
@@ -31,16 +32,10 @@ const MAX_EPISODES_PER_RUN = Number(process.env.LA_MAX || 12000);
 // 40 min de GitHub: se cancelaba y no salían ni la APK ni la LG). Lo que no alcanza queda pendiente para la vuelta siguiente.
 const EP_BUDGET_MS = Number(process.env.LA_EP_BUDGET_MS || 6 * 60 * 1000);
 
-// El código del 1.er servidor de la familia Byse/Filemoon de una página de capítulo ('' si no tiene). Los códigos sirven
-// en cualquier dominio de la familia (probado el 06-12: el mismo video en filemoon.sx, bysekoze y bysewihe)
-export function filemoonCode(html) {
-  for (const m of html.matchAll(/data-player="([^"]+)"/g)) {
-    let url = '';
-    try { url = Buffer.from(m[1], 'base64').toString('utf8'); } catch { continue; }
-    const c = /^https?:\/\/[^/]*(?:byse[a-z]*|filemoon)\.[a-z.]+\/e\/([A-Za-z0-9]{4,64})/i.exec(url);
-    if (c) return c[1];
-  }
-  return '';
+// Los códigos de todos los servidores de una página de capítulo que la app sabe abrir ('' si ninguno). 26-12: antes solo
+// Filemoon, y 1 de cada 4 capítulos quedaba «sin video» aunque estaba en mp4upload, ok.ru o uqload
+export function episodeCodes(html) {
+  return codesOf([...html.matchAll(/data-player="([^"]+)"/g)].map((m) => { try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } }));
 }
 
 async function getText(url, tries = 3) {
@@ -90,6 +85,9 @@ export function langOf(name) {
 export const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 
+/** Un título tal cual, sin mayúsculas, acentos ni espacios de más (conserva «(2014)», «Part 2», «II»). */
+export const exact = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[’‘`´]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+
 /**
  * Los nombres a buscar de una página y su temporada: «Tokyo Ghoul:re S3 Latino» → { names: ['tokyo ghoul re'], season: 3 }.
  * Quita el idioma, «Audio», «Redoblaje», «AMZ»…; separa lo que va entre paréntesis o tras « / »; la temporada sale de
@@ -128,12 +126,15 @@ export function namesOf(name, alt) {
 export function buildIndex(pages, manami, fribb, opts = {}) {
   // MyAnimeList → datos de manami (tipo, capítulos, año) y nombre normalizado → MyAnimeList
   const byName = new Map();
+  const byTitle = new Map(); // 26-12: el título principal de MyAnimeList tal cual (con «(2014)», «Part 2»…)
   const malInfo = new Map();
   for (const a of manami) {
     const mal = (a.sources || []).map((u) => /myanimelist\.net\/anime\/(\d+)/.exec(u)?.[1]).find(Boolean);
     if (!mal) continue;
     const id = Number(mal);
     malInfo.set(id, { type: a.type, eps: Number(a.episodes) || 0, year: a.animeSeason?.year || 0 });
+    const full = exact(a.title);
+    if (full) byTitle.set(full, [...(byTitle.get(full) || []), id]);
     for (const t of [a.title, ...(a.synonyms || [])]) {
       const n = norm(t);
       if (!n) continue;
@@ -170,6 +171,21 @@ export function buildIndex(pages, manami, fribb, opts = {}) {
     let cands = [];
     for (const n of names) for (const mal of byName.get(n) || []) if (malFribb.has(mal)) cands.push(mal);
     cands = [...new Set(cands)];
+    // 26-12 (Fairy Tail, Persona 4, Aldnoah.Zero… quedaban fuera): varios animes comparten nombre o sinónimos (la serie, su
+    // 2.ª parte, un especial). Si el nombre de la página es EXACTO al título principal de UNO, es ese: su temporada y su
+    // desfase ya vienen en la lista. Tiene que ser película si la página lo es (y al revés: «Little Witch Academia» es el
+    // corto y la serie). Dos con el mismo título (Fairy Tail 2009 y 2014): el del año de la página o el más antiguo
+    const isM = (m) => malFribb.get(m).movie || malInfo.get(m)?.type === 'MOVIE';
+    const same = /latino|castellano/i.test(name) ? [] : (byTitle.get(exact(name)) || []).filter((m) => malFribb.has(m) && isM(m) === (eps <= 1));
+    const yearOf = (m) => malInfo.get(m)?.year || 9999;
+    const main = same.filter((m) => !year || Math.abs(yearOf(m) - year) <= 1).sort((x, y) => yearOf(x) - yearOf(y))[0] || 0;
+    let sure = Boolean(main);
+    // Sin temporada en la lista: vale solo si es el más antiguo de su serie (es la 1.ª); si no, lo de siempre
+    if (sure && !isM(main) && malFribb.get(main).season == null) {
+      const tv = (byImdb.get(malFribb.get(main).imdb) || []).filter((x) => !x.movie && malInfo.get(x.mal)?.type === 'TV');
+      if (tv.length > 1 && tv.some((x) => yearOf(x.mal) < yearOf(main))) sure = false;
+    }
+    if (sure) cands = [main];
     if (!cands.length) { skipped.noMatch++; continue; }
     if (year) {
       const y = cands.filter((m) => Math.abs((malInfo.get(m)?.year || 0) - year) <= 1);
@@ -177,10 +193,10 @@ export function buildIndex(pages, manami, fribb, opts = {}) {
     }
     // Película (1 capítulo, o dice «película») contra serie
     const movies = cands.filter((m) => malFribb.get(m).movie || malInfo.get(m)?.type === 'MOVIE');
-    const isMovie = eps <= 1 && (movieHint || (movies.length && movies.length === cands.length));
+    const isMovie = sure ? movies.length === 1 : eps <= 1 && (movieHint || (movies.length && movies.length === cands.length));
     cands = isMovie ? movies : cands.filter((m) => !malFribb.get(m).movie && malInfo.get(m)?.type !== 'MOVIE');
     // Un especial (OVA, temporada 0) no puede ser una página con bastantes más capítulos que él
-    if (!isMovie && !season) {
+    if (!isMovie && !season && !sure) {
       const fit = cands.filter((m) => {
         const f = malFribb.get(m);
         const i = malInfo.get(m);
@@ -203,7 +219,10 @@ export function buildIndex(pages, manami, fribb, opts = {}) {
       const matched = [...new Map(cands.map((m) => malFribb.get(m)).filter((x) => x.season != null).map((x) => [`${x.season}:${x.offset}`, x])).values()];
       let s;
       let offset = 0;
-      if (season) {
+      if (sure) {
+        s = matched[0]?.season ?? 1;
+        offset = matched[0]?.offset || 0;
+      } else if (season) {
         if (!all.some((x) => x.season === season)) {
           // «S2» en LatAnime pero TheTVDB no tiene esa temporada para este IMDb: no se sabe dónde cae
           skipped.season++;
@@ -300,11 +319,20 @@ export async function buildLatanimeIndex(outDir, keepDir = '.anime-copias') {
   // LatAnime cae, sus videos se siguen viendo desde Filemoon (REGLA 6). Cada capítulo se lee una sola vez; los de lo que
   // sigue en emisión, a medida que aparecen. Tope por vuelta: lo que falte queda para la siguiente
   state.eps ||= {};
+  state.v2 ||= {}; // 26-12: páginas ya releídas con todos sus servidores
   const want = [];
+  const again = [];
   for (const body of Object.values(shards)) for (const list of Object.values(body)) for (const e of list) {
     const codes = (state.eps[e[1]] ||= []);
-    for (let n = 1; n <= (e[3] || 0); n++) if (codes[n - 1] == null) want.push([e[1], n]);
+    // v2: ya leído con todos los servidores (desde el 26-12); lo demás se relee de a poco, primero lo que quedó vacío
+    for (let n = 1; n <= (e[3] || 0); n++) {
+      if (codes[n - 1] == null) want.push([e[1], n]);
+      else if (!(state.v2[e[1]] || [])[n - 1]) again.push([codes[n - 1] ? 1 : 0, e[1], n]);
+    }
   }
+  again.sort((a, b) => a[0] - b[0]);
+  const fresh = want.length;
+  want.push(...again.map((x) => x.slice(1)));
   const epTodo = want.slice(0, MAX_EPISODES_PER_RUN);
   let epRead = 0;
   let epFailed = 0;
@@ -313,15 +341,17 @@ export async function buildLatanimeIndex(outDir, keepDir = '.anime-copias') {
     if (Date.now() > epUntil) return; // sin tiempo: queda pendiente
     try {
       const h = await getText(`${SITE}/ver/${encodeURIComponent(slug)}-episodio-${n}`);
-      state.eps[slug][n - 1] = h ? filemoonCode(h) : '';
+      const codes = h ? episodeCodes(h) : '';
+      if (codes || state.eps[slug][n - 1] == null) state.eps[slug][n - 1] = codes; // releído sin nada: queda lo que había (REGLA 6)
+      (state.v2[slug] ||= [])[n - 1] = 1;
       epRead++;
     } catch {
       epFailed++;
     }
   });
   writeFileSync(stateFile, JSON.stringify(state));
-  console.log(`[latanime] capítulos: ${epRead} leídos, ${epFailed} fallaron, ${want.length - epRead} pendientes`);
-  // [temporada, slug, desfase, capítulos, tipo, idioma, [código de Filemoon por capítulo ('' = no tiene)]]
+  console.log(`[latanime] capítulos: ${epRead} leídos, ${epFailed} fallaron, ${Math.max(0, fresh - epRead)} nuevos y ${want.length - epRead} en total pendientes`);
+  // [temporada, slug, desfase, capítulos, tipo, idioma, [códigos por capítulo ('' = no tiene; ver servidores.mjs)]]
   for (const body of Object.values(shards)) for (const list of Object.values(body)) for (const e of list) {
     const codes = state.eps[e[1]] || [];
     e.push(Array.from({ length: e[3] || 0 }, (_, i) => codes[i] || ''));

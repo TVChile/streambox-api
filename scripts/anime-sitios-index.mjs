@@ -20,6 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildIndex, namesOf } from './latanime-index.mjs';
+import { codesOf } from './servidores.mjs';
 
 const FRIBB = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-full.json';
 const MANAMI = 'https://github.com/manami-project/anime-offline-database/releases/latest/download/anime-offline-database-minified.json';
@@ -59,22 +60,6 @@ async function pool(items, fn, until) {
 
 const b64 = (s) => { try { return Buffer.from(s, 'base64').toString('utf8').trim(); } catch { return ''; } };
 const decode = (s) => String(s || '').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#8217;/g, '’').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).trim();
-const BYSE = /^https?:\/\/[^/]*(?:byse[a-z]*|filemoon)\.[a-z.]+\/[ed]\/([A-Za-z0-9]{4,64})/i;
-const SAVEFILES = /^https?:\/\/(?:www\.)?savefiles\.com\/(?:embed-|e\/|d\/)?([A-Za-z0-9]{6,32})(?:\.html)?/i;
-
-/** De una lista de direcciones de reproductores, los códigos que la app sabe abrir: «fm» primero, luego «sv:…». */
-export function codesOf(urls) {
-  const fm = [];
-  const sv = [];
-  for (const u of urls) {
-    const a = BYSE.exec(u)?.[1];
-    if (a && !fm.includes(a)) fm.push(a);
-    const b = SAVEFILES.exec(u)?.[1];
-    if (b && !sv.includes(`sv:${b}`)) sv.push(`sv:${b}`);
-  }
-  return [...fm.slice(0, 1), ...sv.slice(0, 1)].join(',');
-}
-
 // ---------- Adaptadores ----------
 // Cada uno: list(full) → { slug: {…} } (lo que hay en el directorio); page(slug, item) → { name, alt, langs, movie,
 // ongoing, base } (datos de la página del anime); episode(page, n) → { lat: 'códigos', sub: 'códigos' } | null (404)
@@ -166,6 +151,28 @@ async function probeEpisodes(st, slug, get, until) {
   }
 }
 
+/**
+ * Vuelve a leer los capítulos ya conocidos de una página para sumar sus otros servidores (26-12). Lo que no responda o ya no
+ * esté conserva lo guardado (REGLA 6). Devuelve true si la terminó.
+ */
+async function refreshEpisodes(st, slug, get, until) {
+  const e = st.eps[slug] || { lat: [], sub: [] };
+  const last = Math.max(e.lat.length, e.sub.length);
+  for (let n = 1; n <= last; n += PARALLEL) {
+    if (Date.now() > until) return false;
+    const batch = Array.from({ length: Math.min(PARALLEL, last - n + 1) }, (_, i) => n + i);
+    const res = await Promise.all(batch.map((k) => get(k).catch(() => undefined)));
+    if (res.every((r) => r === undefined)) return false; // el sitio no responde
+    res.forEach((r, i) => {
+      if (!r) return;
+      if (r.lat) e.lat[batch[i] - 1] = r.lat;
+      if (r.sub) e.sub[batch[i] - 1] = r.sub;
+    });
+  }
+  (st.v2 ||= {})[slug] = 1;
+  return true;
+}
+
 async function runJk(st, until) {
   const SITE = 'https://jkanime.org';
   const full = Date.now() - (st.fullAt || 0) > FULL_MS || !Object.keys(st.items).length;
@@ -250,8 +257,18 @@ async function indexByName(id, st, manami, fribb, episodeGet, until) {
     if (Date.now() > until) break;
     const done = st.probedAt[slug];
     if (done && (st.pages[slug]?.movie || !st.pages[slug]?.ongoing || Date.now() - done < ONGOING_MS)) continue;
-    if (await probeEpisodes(st, slug, (n) => episodeGet(slug, n), until)) probed++;
+    if (await probeEpisodes(st, slug, (n) => episodeGet(slug, n), until)) { probed++; if (!done) (st.v2 ||= {})[slug] = 1; }
   }
+  // 26-12: los leídos antes de guardar todos los servidores se releen de a poco, primero los que tienen más capítulos sin nada
+  st.v2 ||= {};
+  const holes = (s) => ['lat', 'sub'].reduce((n, l) => n + (st.pages[s]?.[l] ? (st.eps[s]?.[l] || []).filter((x) => !x).length : 0), 0);
+  const old = order.filter((s) => st.probedAt[s] && !st.v2[s]).map((s) => [holes(s), s]).sort((a, b) => b[0] - a[0]);
+  let refreshed = 0;
+  for (const [, slug] of old) {
+    if (Date.now() > until) break;
+    if (await refreshEpisodes(st, slug, (n) => episodeGet(slug, n), until)) refreshed++;
+  }
+  if (old.length) console.log(`[anime-sitios] ${id}: ${refreshed} de ${old.length} páginas releídas para sumar sus otros servidores`);
   // [temporada, clave, desfase, capítulos, tipo, idioma, [códigos]]; sin ningún código, la entrada no va
   for (const body of Object.values(shards)) for (const [tt, list] of Object.entries(body)) {
     const keep = [];

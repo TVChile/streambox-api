@@ -19,6 +19,7 @@
 // AN_LANGS (lat, sub). 0 Worker/D1 aquí. No se lee el robots.txt (regla 18b).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { codesOf } from './servidores.mjs';
 
 const SITE = 'https://animeneon.net';
 const FRIBB = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-full.json';
@@ -88,36 +89,36 @@ export function episodePath(key, n) {
   return `/ver/${key.slice(0, dot)}-${n}${key.slice(dot)}`;
 }
 
-const FILEMOON_RE = /^https?:\/\/[^/]*(?:filemoon|byse[a-z]*)\.[a-z.]+\/(?:e|d)\/([A-Za-z0-9]{4,64})/i;
-
-/** Código de Filemoon de un enlace (o '') */
-export const filemoonOf = (url) => FILEMOON_RE.exec(url || '')?.[1] || '';
-
-/** De la página de Multiserver: el texto cifrado del botón de Filemoon (o '') */
-export function multiserverFilemoon(html) {
-  for (const m of (html || '').matchAll(/go_to_player\('([^']+)'\)[\s\S]{0,400}?<span>([^<]+)<\/span>/g)) {
-    if (/filemoon|byse/i.test(m[2])) return m[1];
-  }
-  return '';
+/** De la página de Multiserver: { nombre del servidor en minúsculas: texto cifrado de su botón } */
+export function multiserverButtons(html) {
+  const out = {};
+  for (const m of (html || '').matchAll(/go_to_player\('([^']+)'\)[\s\S]{0,400}?<span>([^<]+)<\/span>/g)) out[m[2].trim().toLowerCase()] ||= m[1];
+  return out;
 }
+// Botones de Multiserver que vale la pena pedir (1 pedido cada uno: máx. 3), en orden de preferencia
+const MS_ORDER = [/filemoon|byse/, /hgcloud|wish/, /mp4upload/, /ok\.ru/, /uqload/, /sendvid/, /yourupload/, /mixdrop/];
+const MS_MAX = 3;
 
-/** Código de Filemoon de un capítulo ('' si no tiene). Servidor directo si lo hay; si no, el de Multiserver. */
+/** Los códigos de un capítulo ('' si nada que la app abra). 26-12: todos los servidores, no solo Filemoon. */
 export async function episodeCode(key, n) {
   const j = await get(`${SITE}${episodePath(key, n)}/__data.json`, { json: true });
   if (!j) return '';
   const data = hydrate(j);
   const servers = (data?.groups || []).flatMap((g) => g?.servers || []);
-  for (const s of servers) { const c = filemoonOf(s?.link); if (c) return c; }
+  const urls = servers.map((s) => s?.link || '');
   for (const s of servers) {
     if (!/multiserver/i.test(s?.hostKey || s?.link || '')) continue;
-    const page = await get(s.link, { referer: `${SITE}/` });
-    const enc = multiserverFilemoon(page);
-    if (!enc) continue;
-    const out = await get(new URL('/embed/api/decrypt-stream', s.link).href, { json: true, referer: s.link, body: { encrypted: enc } });
-    const c = filemoonOf(out?.url);
-    if (c) return c;
+    const buttons = multiserverButtons(await get(s.link, { referer: `${SITE}/` }));
+    let asked = 0;
+    for (const re of MS_ORDER) {
+      const name = Object.keys(buttons).find((k) => re.test(k));
+      if (!name || asked >= MS_MAX) continue;
+      asked++;
+      const out = await get(new URL('/embed/api/decrypt-stream', s.link).href, { json: true, referer: s.link, body: { encrypted: buttons[name] } }).catch(() => null);
+      if (out?.url) urls.push(out.url);
+    }
   }
-  return '';
+  return codesOf(urls);
 }
 
 /**
@@ -240,14 +241,19 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
   const want = [];
   for (const body of Object.values(shards)) for (const list of Object.values(body)) for (const e of list) {
     const codes = (state.eps[e[1]] ||= []);
-    for (let n = 1; n <= (e[3] || 0); n++) if (codes[n - 1] == null) want.push([e[1], n, e[5]]);
+    const v2 = (state.v2 ||= {})[e[1]] || [];
+    // 26-12: lo que quedó sin nada se vuelve a leer una vez (antes solo se guardaba Filemoon). AN_ALL=1 relee todo, para sumar
+    // los otros servidores a lo que solo tiene Filemoon
+    for (let n = 1; n <= (e[3] || 0); n++) if (codes[n - 1] == null || (!v2[n - 1] && (!codes[n - 1] || process.env.AN_ALL === '1'))) want.push([e[1], n, e[5]]);
   }
   want.sort((a, b) => (a[2] === 'lat' ? 0 : 1) - (b[2] === 'lat' ? 0 : 1));
   let epRead = 0;
   let epFailed = 0;
   await pool(want, async ([key, n]) => {
     try {
-      state.eps[key][n - 1] = await episodeCode(key, n);
+      const codes = await episodeCode(key, n);
+      if (codes || state.eps[key][n - 1] == null) state.eps[key][n - 1] = codes;
+      (state.v2[key] ||= [])[n - 1] = 1;
       if (++epRead % 300 === 0) { save(); console.log(`[animeneon] capítulos: ${epRead} de ${want.length}`); }
     } catch {
       epFailed++;

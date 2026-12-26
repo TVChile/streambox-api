@@ -432,7 +432,7 @@ object Prep {
         // Vidara, Savefiles, Dropload, StreamWish) también quedan listos al abrir la ficha. Antes una película pasaba casi
         // siempre por la API y la carrera al tocar Reproducir (6–21 s) esperando a CineCalidad, y un título que solo
         // tenía AllCalidad no se preparaba nunca. Voe y Vidhide (necesitan la ventana) siguen solo al tocar Reproducir
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=1&va=1&md=1&tg=2&prep=1")
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=2&va=1&md=1&tg=2&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         if (SourceMemory.pinned(ctx, req.optString("path")) != null) q.append("&pin=1")
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -534,7 +534,7 @@ object Prep {
             return try {
                 // 13-12: cada servidor comprobado; si uno no responde, el siguiente (sin la ventana de Filemoon: eso solo al tocar Reproducir)
                 val v = Gnula.resolve(gn, check = { x -> probe(x.url, x.headers, x.ua) })
-                Ready(v.url, true, v.headers, v.ua, source, sourceId, v.latino)
+                Ready(v.url, v.hls, v.headers, v.ua, source, sourceId, v.latino)
             } catch (_: Gnula.NotFound) { SourceMemory.notHave(ctx, item, "gnula"); null }
         }
         e.optJSONObject("nasriplay")?.let { np ->
@@ -591,7 +591,7 @@ object Prep {
                 "streamwish" -> EmbedHosts.streamwish(code, UA)?.let { v ->
                     EmbedHosts.firstWorking(v.alts.ifEmpty { listOf(v.url) }, v.headers, v.ua, 10_000L).first?.let { ok ->
                         Ready(ok, true, v.headers, v.ua, source, sourceId, null) } }
-                "okru" -> EmbedHosts.okru(code, UA)?.let { v ->
+                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic" -> EmbedHosts.page(host, code, UA)?.let { v ->
                     probe(v.url, v.headers, UA)?.let { ok -> Ready(ok, v.hls, v.headers, UA, source, sourceId, null) } }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"

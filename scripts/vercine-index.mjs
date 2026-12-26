@@ -7,6 +7,7 @@
 // ~63 de series (/series/page/N/; /lastnews/ trae solo películas). (/page/N/ NO
 // pagina: siempre muestra la portada.) Cada página trae además 6 tarjetas fijas de la barra lateral: se suman igual.
 // Sale en Pages como vercine/<1.ª letra del nombre>.json: { "<nombre normalizado>": [[año, "/<ruta>", "m"|"s"], …] }
+// 26-12: y por IMDb en vercine/tt/NN.json (ver buildVercineIndex).
 // La API lee solo el archivo de la letra del título que busca (en memoria 6 h). 0 Worker/D1 aquí.
 //
 // Corre en cada publicación de la web (scripts/deploy-web.mjs). Lo ya leído se guarda entre vueltas (.vercine-copias,
@@ -58,6 +59,43 @@ async function getPage(listing, n) {
   throw new Error(`${listing} página ${n} no respondió`);
 }
 
+// 26-12 (pedido del usuario: «que las fuentes den todo de sí»): su catálogo entero en IMDb. El 26-12 se unieron 13.200 de
+// sus 15.300 títulos con los datos públicos de IMDb (datasets.imdbws.com: nombre latino/original + año) y quedaron en
+// scripts/vercine-datos/imdb.json ({ "<número de su página>": "tt…" }). Lo nuevo se pregunta a la API (/v1/resolve, por nombre +
+// año), de a 48 por vuelta; lo no encontrado se vuelve a preguntar a los 7 días
+const RESOLVE_MAX = 48;
+const RESOLVE_RETRY_MS = 7 * 86400000;
+async function resolveNew(state, seed) {
+  state.imdb ||= {}; // número → "tt…" | -<cuándo no se encontró>
+  const todo = Object.keys(state.items)
+    .filter((id) => !seed[id] && !(typeof state.imdb[id] === 'string') && Date.now() + (state.imdb[id] || -Infinity) > RESOLVE_RETRY_MS)
+    .sort((a, b) => Number(b) - Number(a)) // lo más nuevo primero
+    .slice(0, RESOLVE_MAX);
+  if (!todo.length) return;
+  try {
+    const cfg = await (await fetch(`${(process.env.WEB_URL || 'https://tvchile.pages.dev').replace(/\/$/, '')}/config.js`, { signal: AbortSignal.timeout(15000) })).text();
+    const api = /API_BASE\s*=\s*"([^"]+)"/.exec(cfg)?.[1];
+    const key = /API_KEY\s*=\s*"([^"]*)"/.exec(cfg)?.[1] || '';
+    let found = 0;
+    for (let i = 0; i < todo.length; i += 12) {
+      const part = todo.slice(i, i + 12);
+      const r = await fetch(`${api}/v1/resolve`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key }, signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({ items: part.map((id) => ({ name: state.items[id][0], year: state.items[id][1] || undefined, type: state.items[id][3] === 's' ? 'series' : 'movie' })) }),
+      });
+      if (!r.ok) break;
+      const res = (await r.json())?.results || [];
+      part.forEach((id, k) => {
+        const want = state.items[id][3] === 's' ? 'series' : 'movie';
+        if (res[k]?.id && res[k].type === want) { state.imdb[id] = res[k].id; found++; } else if (res[k] !== undefined) state.imdb[id] = -Date.now();
+      });
+    }
+    console.log(`[vercine] ${found} de ${todo.length} títulos nuevos identificados`);
+  } catch (err) {
+    console.warn('[vercine] sin identificar lo nuevo:', err.message);
+  }
+}
+
 export async function buildVercineIndex(dir) {
   mkdirSync(dir, { recursive: true });
   const stateFile = join(dir, 'state.json');
@@ -107,6 +145,8 @@ export async function buildVercineIndex(dir) {
     for (const id of Object.keys(state.items)) if (!seen.has(id)) delete state.items[id];
     state.fullAt = Date.now();
   }
+  const seed = JSON.parse(readFileSync(new URL('./vercine-datos/imdb.json', import.meta.url), 'utf8'));
+  await resolveNew(state, seed);
   writeFileSync(stateFile, JSON.stringify(state));
   // Archivos para Pages
   const out = join(dir, 'vercine');
@@ -123,7 +163,21 @@ export async function buildVercineIndex(dir) {
     if (t === 's') series++; else movies++;
   }
   for (const [k, v] of Object.entries(shards)) writeFileSync(join(out, `${k}.json`), JSON.stringify(v));
-  writeFileSync(join(out, 'info.json'), JSON.stringify({ at: new Date().toISOString(), movies, series, full: Boolean(full && done), pagesRead: n, new: fresh }));
+  // Por IMDb: vercine/tt/<2 últimos números del id>.json = { tt…: [ruta, "m"|"s", nombre, año] }. Con esto la API no depende de
+  // que el nombre calce y suma al catálogo lo que falte (vercineStep)
+  const byTt = {};
+  let withId = 0;
+  for (const [id, [title, year, path, t]] of Object.entries(state.items)) {
+    const tt = seed[id] || (typeof state.imdb[id] === 'string' ? state.imdb[id] : '');
+    if (!tt) continue;
+    const sh = (byTt[tt.slice(-2)] ||= {});
+    if (sh[tt] && Math.abs((sh[tt][3] || 0) - year) > 1) continue; // repetido con otro año: el primero
+    if (!sh[tt]) withId++;
+    sh[tt] = [path, t, title, year];
+  }
+  mkdirSync(join(out, 'tt'), { recursive: true });
+  for (let i = 0; i < 100; i++) writeFileSync(join(out, 'tt', `${String(i).padStart(2, '0')}.json`), JSON.stringify(byTt[String(i).padStart(2, '0')] || {}));
+  writeFileSync(join(out, 'info.json'), JSON.stringify({ at: new Date().toISOString(), movies, series, conImdb: withId, full: Boolean(full && done), pagesRead: n, new: fresh }));
   console.log(`[vercine] ${movies} películas y ${series} series (${fresh} nuevas, ${full ? 'listado completo' : 'solo lo nuevo'}, ${n} páginas)`);
   return out;
 }

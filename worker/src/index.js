@@ -31,7 +31,7 @@ import { animeav1Status, animeav1Step, animeav1Due, animeav1Probe } from './anim
 import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './latanime.js';
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
 import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
-import { vercineStatus } from './vercine.js';
+import { vercineDue, vercineStatus, vercineStep } from './vercine.js';
 import { proflixStatus, proflixStep, proflixDue, proflixProbe } from './proflix.js';
 import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe, allcalidadWarm } from './allcalidad.js';
 import { telegramAdmin } from './telegram.js';
@@ -223,6 +223,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await proflixStep(c));
   }
+  // VerCineCalidad (vercine.js, 26-12): suma al catálogo los títulos de su índice que falten; lo llama el cron
+  if (path === '/v1/internal/vercine') {
+    if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await vercineStep(c).catch((err) => ({ error: err.message })));
+  }
   // AnimeNeon (animeneon.js): lo mismo con su índice
   if (path === '/v1/internal/animeneon') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -330,7 +335,7 @@ async function route(req, c) {
     if (c.cfg.animeav1Enabled) sources.push({ ...(await animeav1Status(c)), savedLinks: 0 });
     if (c.cfg.latanimeEnabled) sources.push({ ...(await latanimeStatus(c)), savedLinks: 0 });
     if (c.cfg.animeneonEnabled) sources.push({ ...(await animeneonStatus(c)), savedLinks: 0 });
-    if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
+    if (c.cfg.vercineEnabled) sources.push({ ...(await vercineStatus(c)), savedLinks: 0 });
     if (c.cfg.proflixEnabled) sources.push({ ...(await proflixStatus(c)), savedLinks: 0 });
     if (c.cfg.allcalidadEnabled) sources.push({ ...(await allcalidadStatus(c)), savedLinks: 0 });
     if (c.cfg.cinecalidadAmEnabled) sources.push({ ...cinecalidadAmStatus(c), savedLinks: 0 });
@@ -930,8 +935,8 @@ async function route(req, c) {
     // sabían abrir, y ese intento fallaba siempre)
     // Preparación de la ficha (prep=1, sin hs=1): AllCalidad se resuelve de fondo para que al tocar Reproducir ya
     // esté guardado y aparezca desde la 1.ª vez (allcalidad.js, 12-12)
-    if (q.get('prep') === '1' && q.get('hs') !== '1') { allcalidadWarm(c, type, id); cinecalidadAmWarm(c, type, id); }
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: q.get('hs') === '1', pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
+    if (q.get('prep') === '1' && !(Number(q.get('hs')) >= 1)) { allcalidadWarm(c, type, id); cinecalidadAmWarm(c, type, id); }
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: Number(q.get('hs')) || 0, pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);
@@ -939,6 +944,7 @@ async function route(req, c) {
         const min = Math.ceil((Math.min(...accounts.map((a) => a.pausedUntil)) - Date.now()) / 60000);
         return fail(503, 'limited', `Las cuentas llegaron a su límite de reproducciones. Vuelve a intentarlo en ${min} min.`);
       }
+      if (c.needsUpdate) return fail(503, 'update', 'Actualiza la app para ver este título');
       return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
     }
     if (q.get('redirect') === '1') return new Response(null, { status: 302, headers: { ...CORS, Location: r.url, 'Cache-Control': 'no-store' } });
@@ -1018,6 +1024,12 @@ export default {
       const av = await c.env.SELF.fetch('https://self/v1/internal/animeav1', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[animeav1]', JSON.stringify(av));
+    }
+    // VerCineCalidad (26-12): su catálogo por IMDb, de a 12 títulos por vuelta (1 lectura si no hay nada pendiente)
+    if (c.env.SELF && env.INTERNAL_KEY && (await vercineDue(c).catch(() => false))) {
+      const vc = await c.env.SELF.fetch('https://self/v1/internal/vercine', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[vercine]', JSON.stringify(vc));
     }
     // LatAnime (06-12): lo mismo con su índice (de a 8 por vuelta; 1 lectura si no hay nada)
     if (c.env.SELF && env.INTERNAL_KEY && (await latanimeDue(c).catch(() => false))) {

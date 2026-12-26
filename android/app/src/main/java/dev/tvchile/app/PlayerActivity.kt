@@ -696,7 +696,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2&hs=1") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2&hs=2") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -856,7 +856,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 unsure = true
                 return null
             }
-            return Link(v.url, true, v.headers, v.ua, latino = v.latino)
+            return Link(v.url, v.hls, v.headers, v.ua, latino = v.latino)
         }
         // CineCalidad (02-12): su Filemoon se abre aquí, en una ventana escondida (CineCalidad.kt)
         r.optJSONObject("cinecalidad")?.let { cc ->
@@ -1024,9 +1024,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     Link(ok, true, v.headers, v.ua)
                 }
                 // 23-12 (RetroTVE): ok.ru por HTTP; su lista HLS trae varias calidades
-                "okru" -> {
-                    val v = EmbedHosts.okru(code, UA) ?: run { playErrors.add("okru: la página no trae el video"); return null }
-                    val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("okru: el video no respondió"); return null }
+                // 26-12: y mp4upload, Uqload, Sendvid, YourUpload, Mixdrop y Vidsonic (hs=2). Que uno no responda no prueba que
+                // el título no exista (unsure): nunca se oculta por eso
+                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic" -> {
+                    val v = EmbedHosts.page(host, code, UA) ?: run { playErrors.add("$host: la página no trae el video"); unsure = true; return null }
+                    val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("$host: el video no respondió"); unsure = true; return null }
                     Link(ok, v.hls, v.headers, UA)
                 }
                 "voe", "vidhide" -> {
@@ -1085,7 +1087,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173); 13-12: si no
                 // responde, el siguiente servidor de GnulaHD y, al final, Filemoon con la ventana escondida
                 val v = gnulaResolve(gn) { run?.found = true }
-                Link(v.url, true, v.headers, v.ua, latino = v.latino)
+                Link(v.url, v.hls, v.headers, v.ua, latino = v.latino)
             } catch (x: Gnula.NotFound) {
                 gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
             } catch (x: Exception) {
@@ -2752,7 +2754,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2&hs=1" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2&hs=2" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))

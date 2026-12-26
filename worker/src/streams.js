@@ -9,7 +9,7 @@ import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { CINECALIDAD_ID, cinecalidadCandidate } from './cinecalidad.js';
-import { hosterCandidates } from './hosters.js';
+import { hosterCandidates, needsNewer } from './hosters.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
@@ -721,7 +721,14 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Peerflix (peerflix.js): torrents latinos que reproduce la app (pf=1). La lista la pide la API (21-11); con lo que
     // haya llegado hasta aquí, sin hacer esperar al play (25-12)
     const pfItems = pfTake ? pfTake() : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    let list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    // 26-12: lo que está en un servidor que esta app todavía no sabe abrir (hs=1) no se le manda; va en `late` para que no
+    // dé el título por caído, y si no queda nada más la respuesta es «actualiza la app» (code: update), nunca /dead
+    if (list.some((s) => needsNewer(s, hs))) {
+      list = list.filter((s) => !needsNewer(s, hs));
+      late.push('version');
+      c.needsUpdate = true;
+    }
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

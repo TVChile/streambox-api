@@ -314,16 +314,51 @@ var Src = (function () {
       if (r.status === 404) throw nf('ok.ru: ya no está');
       if (r.status !== 200) throw new Error('ok.ru HTTP ' + r.status);
       var v = okruIn(r.text);
-      if (!v) throw (/Видео заблокировано|vp_video_stub/i.test(r.text) ? nf('ok.ru: bloqueado') : new Error('ok.ru: sin video'));
+      if (!v) throw (/Видео заблокировано|vp_video_stub|не найден или заблокирован/i.test(r.text) ? nf('ok.ru: bloqueado') : new Error('ok.ru: sin video'));
       var o = { url: v.url, headers: { Referer: 'https://ok.ru/', Origin: 'https://ok.ru', 'User-Agent': CHROME } };
       if (v.hls) o.contentType = 'application/vnd.apple.mpegurl';
       return o;
     });
   }
 
+  // ---------- mp4upload, Uqload, YourUpload, Mixdrop y Vidsonic (EmbedHosts.page, 26-12) ----------
+  // Traen el video en su página (los «empaquetados» se decodifican como texto). Con estos el anime se ve también en la LG
+  // y la Samsung, que no pueden abrir Filemoon
+  // Sin Sendvid: a veces entrega un video de relleno de 36 KB y aquí no se puede mirar el tamaño antes (Android sí)
+  var PAGES = { mp4upload: 'https://www.mp4upload.com/embed-%s.html', uqload: 'https://uqload.vc/embed-%s.html',
+    yourupload: 'https://www.yourupload.com/embed/%s', mixdrop: 'https://mxdrop.st/e/%s', vidsonic: 'https://vidsonic.net/e/%s' };
+  var PAGE_GONE = /video removed|novideo\.mp4|can't find the (?:video|file)|no longer available|expired or has been deleted|file (?:was )?(?:not found|deleted)|video (?:is )?not found/i;
+  function pageVideo(host, html) {
+    var m, un = function (s) { return s.replace(/&amp;/g, '&'); };
+    var js = /src\s*:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/.exec(html), og = /property="og:video(?::secure_url)?"\s+content="(https?:\/\/[^"]+)"/.exec(html);
+    if (host === 'uqload') {
+      m = /file\s*:\s*"(https:\/\/[^"]+\.m3u8[^"]*)"/.exec(unpackPacker(html) || html); if (m) return { url: m[1], hls: true };
+      m = js || /sources\s*:\s*\[["'](https?:\/\/[^"']+\.mp4[^"']*)["']/.exec(html); return m ? { url: m[1] } : null;
+    }
+    if (host === 'mixdrop') { m = /MDCore\.wurl\s*=\s*"([^"]+)"/.exec(unpackPacker(html)); return m ? { url: /^\/\//.test(m[1]) ? 'https:' + m[1] : m[1] } : null; }
+    if (host === 'vidsonic') {
+      m = /_0x\w+\s*=\s*'([0-9a-fA-F|]{60,})'/.exec(html); if (!m) return null;
+      var h = m[1].replace(/\|/g, ''), s = ''; for (var i = 0; i < h.length; i += 2) s = String.fromCharCode(parseInt(h.substr(i, 2), 16)) + s;
+      return /^http/.test(s) ? { url: s, hls: /\.m3u8/.test(s) } : null;
+    }
+    m = host === 'yourupload' ? og : /<(?:video|source)[^>]*?\ssrc="(https?:\/\/[^"]+\.mp4[^"]*)"/.exec(html) || js || og;
+    return m ? { url: un(m[1]) } : null;
+  }
+  function pageHost(host, code) {
+    var page = PAGES[host].replace('%s', code), origin = page.split('/').slice(0, 3).join('/');
+    return get(page, { 'User-Agent': CHROME }, 9000).then(function (r) {
+      if (r.status === 404) throw nf(host + ': ya no está');
+      if (r.status !== 200) throw new Error(host + ' HTTP ' + r.status);
+      var v = pageVideo(host, r.text);
+      if (!v || /novideo/.test(v.url)) throw PAGE_GONE.test(r.text) ? nf(host + ': ya no está') : new Error(host + ': sin video');
+      return { url: v.url, headers: { Referer: origin + '/', 'User-Agent': CHROME }, contentType: v.hls ? 'application/vnd.apple.mpegurl' : 'video/mp4', file: !v.hls };
+    });
+  }
+
   // REGLA 6: el video guardado en su servidor (Filemoon, Vidara, Savefiles, Vimeos), sin pasar por el sitio
   function hoster(h) {
     if (h.host === 'okru') return okru(h.code);
+    if (PAGES[h.host]) return pageHost(h.host, h.code);
     if (h.host === 'streamwish') return streamwish(h.code);
     if (h.host === 'voe') return voe(h.code);
     if (h.host === 'dropload' || h.host === 'supervideo') return dropload(h.host, h.code);
@@ -423,11 +458,16 @@ var Src = (function () {
             if ((m = /\/\/(?:www\.)?vidara+\.[a-z]+\/(?:e\/)?([A-Za-z0-9_-]+)/i.exec(src))) servers.push({ host: 'vidara', code: m[1] });
             else if ((m = /\/\/(?:www\.)?(?:byse[a-z0-9]*|filemoon)\.[a-z]+\/(?:e|d)\/([A-Za-z0-9]+)/i.exec(src))) servers.push({ host: 'filemoon', code: m[1] });
             else if ((m = /\/\/(?:www\.)?savefiles\.[a-z]+\/(?:e\/)?([A-Za-z0-9_-]+)/i.exec(src))) servers.push({ host: 'savefiles', code: m[1] });
+            // 26-12 (como Gnula.kt): también ok.ru (casi todos sus estrenos), Vidsonic, uqload y mp4upload
+            else if ((m = /\/\/(?:www\.|m\.)?ok\.ru\/video(?:embed)?\/(\d{5,20})/i.exec(src))) servers.push({ host: 'okru', code: m[1] });
+            else if ((m = /\/\/(?:www\.)?mp4upload\.com\/(?:embed-)?([A-Za-z0-9]{8,20})/i.exec(src))) servers.push({ host: 'mp4upload', code: m[1] });
+            else if ((m = /\/\/(?:www\.)?uqload\.[a-z]+\/(?:embed-)?([A-Za-z0-9]{8,20})/i.exec(src))) servers.push({ host: 'uqload', code: m[1] });
+            else if ((m = /\/\/(?:www\.)?vidsonic\.[a-z]+\/e\/([A-Za-z0-9]{6,32})/i.exec(src))) servers.push({ host: 'vidsonic', code: m[1] });
           });
         });
         if (!servers.length) throw nf('GnulaHD no lo tiene en latino');
         info.found = true; // la carrera ya sabe que lo tiene: se la espera hasta su tope (Race.hold)
-        var order = { vidara: 0, filemoon: 1, savefiles: 2 };
+        var order = { vidara: 0, filemoon: 1, okru: 2, savefiles: 3, mp4upload: 4, uqload: 5, vidsonic: 6 };
         servers.sort(function (a, c) { return order[a.host] - order[c.host]; });
         // 13-12 (como Gnula.kt): el video de Vidara/Savefiles se comprueba; si no responde, el siguiente servidor
         // (antes, un Vidara caído dejaba fuera a GnulaHD entera aunque su Filemoon sirviera). Filemoon ya viene comprobado
@@ -435,7 +475,7 @@ var Src = (function () {
         // de más arriba mientras sigan, nunca a los de más abajo)
         var tries = servers.map(function (sv) {
           return hoster(sv).then(function (v) {
-            if (sv.host === 'filemoon') return v;
+            if (sv.host === 'filemoon' || v.file) return v;
             return get(v.url, v.headers, 8000).then(function (m) {
               if (m.status === 200 && m.text.indexOf('#EXTM3U') === 0) return v;
               throw new Error(sv.host + ': el video no respondió (HTTP ' + m.status + ')');
@@ -750,7 +790,7 @@ var Src = (function () {
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
     return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
-      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo|streamwish|voe|okru)$/.test(o.hoster.host)) ||
+      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo|streamwish|voe|okru|mp4upload|uqload|yourupload|mixdrop|vidsonic)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
 

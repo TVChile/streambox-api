@@ -261,7 +261,7 @@ var Vod = (function () {
 
   // ---------- pedir el video a la API ----------
   function apiQuery(attempt) {
-    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1&nv=1&tg=2' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=2&nv=1&tg=2' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
   }
   function loadPlay(attempt) {
     var me = my;

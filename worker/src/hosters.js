@@ -38,7 +38,18 @@ export const HOSTS = {
   // 23-12 (RetroTVE): ok.ru. La app lo saca desde la casa (EmbedHosts.okru, app 1.9.502+; LG 1.11.61+): su enlace lleva
   // la IP de quien lo pide. Las versiones anteriores lo saltan solas
   okru: { name: 'ok.ru guardado', origin: 'retrotve', quality: 720, languages: ['es'] },
+  // 26-12 (pedido del usuario: «que las fuentes den todo de sí… da igual el reproductor que tenga»): los demás servidores
+  // que usan LatAnime, JKAnime, MonosChinos, AnimeNeon, GnulaHD y PlayLatinSRC. `v2`: solo la app que los sabe abrir
+  // (hs=2: Android 1.9.508+, LG 1.11.63+). Los saca la app desde la casa (EmbedHosts.kt / sources.js)
+  mp4upload: { name: 'mp4upload guardado', origin: 'latanime', quality: 1080, languages: ['es'], v2: true },
+  uqload: { name: 'Uqload guardado', origin: 'latanime', quality: 720, languages: ['es'], v2: true },
+  sendvid: { name: 'Sendvid guardado', origin: 'latanime', quality: 720, languages: ['es'], v2: true },
+  yourupload: { name: 'YourUpload guardado', origin: 'monoschinos', quality: 720, languages: ['es'], v2: true },
+  mixdrop: { name: 'Mixdrop guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'], v2: true },
+  vidsonic: { name: 'Vidsonic guardado', origin: 'gnula', quality: 1080, languages: ['es'], v2: true },
 };
+/** ¿Esa opción necesita una app más nueva que la que pregunta? (hs: 1 = la de siempre, 2 = sabe abrir los `v2`) */
+export const needsNewer = (s, hs) => Boolean(s?.hsExtract && HOSTS[s.hsExtract.host]?.v2 && Number(hs || 0) < 2);
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;
 

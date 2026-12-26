@@ -19,12 +19,10 @@
 // dirección (token que vence): noSave.
 import { indexAddDue, indexAddStep, readAdd } from './animeav1.js';
 import { indexTarget, resolveByse } from './latanime.js';
-import { lightCheck } from './health.js';
+import { CODE_QUALITY, codesHave, firstCodes, parseCodes } from './codigos.js';
 import { tmdbParts } from './epmap.js';
-import { streamwishHas } from './embed69.js';
 
 const FILEMOON = 'https://filemoon.sx';
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
 // 23-12 (pedido del usuario: «integra RetroTVE y DoramasFlix»): el mismo molde sirve para sitios latinos que no son de
 // anime. `tmdb`: el índice va con la numeración de capítulos de TMDB (la de esos sitios; se traduce con epmap.js).
@@ -58,21 +56,6 @@ async function shardFor(c, s, imdb) {
     if (m) shards.set(k, { at: Date.now() - 5 * 3600000, value: m.value }); // reintenta en 1 h
     return m?.value || {};
   }
-}
-
-// Prefijo del código → servidor (sin prefijo: Filemoon)
-const PREFIX = { fm: 'filemoon', sv: 'savefiles', sw: 'streamwish', vo: 'voe', ok: 'okru' };
-const QUALITY = { savefiles: 720, okru: 720 };
-
-/** «abc,sv:xyz,ok:123» → [{ host, code }] */
-export function parseCodes(s) {
-  const out = [];
-  for (const part of String(s || '').split(',')) {
-    const [a, b] = part.includes(':') ? part.split(':') : ['fm', part];
-    const host = PREFIX[a] || '';
-    if (host && /^[A-Za-z0-9_-]{4,64}$/.test(b || '')) out.push({ host, code: b });
-  }
-  return out;
 }
 
 /** Lo que cada sitio tiene para este título/episodio: [{ site, lang, codes: [{host, code}] }], latino primero. */
@@ -120,7 +103,7 @@ export async function animeSitesCandidates(c, type, id, { priority, hs = false, 
       seen.add(url);
       out.push({
         stream: { url, name: `${pool.name} (en el dispositivo)`, title: subbed ? 'Japonés (subtitulado)' : 'Latino' },
-        info: { quality: QUALITY[host] || 1080, codec: 'H264', hdr: 'SDR', languages: [subbed ? 'ja' : 'es'] },
+        info: { quality: CODE_QUALITY[host] || 1080, codec: 'H264', hdr: 'SDR', languages: [subbed ? 'ja' : 'es'] },
         accountId: t.site.id, src, pool, priority, noSave: true, subbed,
         hsExtract: { host, code, origin: t.site.id },
         // Lo comprueba la verificación del catálogo (animeSitesCheck); aquí no se gasta nada más
@@ -132,80 +115,33 @@ export async function animeSitesCandidates(c, type, id, { priority, hs = false, 
 }
 
 // ---------- Verificación (verify.js): 1 = da video, 0 = no lo tiene, null = no se supo ----------
-// Se prueba un código por servidor que el Worker puede mirar: Filemoon (hasta su lista HLS), StreamWish y ok.ru (su
-// página trae el video; el enlace en sí va atado a quien lo saca). Savefiles y Voe no se pueden mirar desde aquí. Una
-// serie sin capítulo: el 1.er capítulo con algo de la primera entrada (latino primero) de cualquier sitio
-const CHECKABLE = ['filemoon', 'streamwish', 'okru'];
-const pickCheckable = (codes) => {
-  for (const h of CHECKABLE) { const p = codes.find((x) => x.host === h); if (p) return p; }
-  return null;
-};
-
-async function okruHas(code) {
-  try {
-    const r = await fetch(`https://ok.ru/videoembed/${code}`, { headers: { 'User-Agent': UA, Referer: 'https://ok.ru/' }, signal: AbortSignal.timeout(6000) });
-    if (r.status === 404) return 0;
-    if (!r.ok) return null;
-    const html = await r.text();
-    if (/data-options=/.test(html) && /ondemandHls|hlsManifestUrl|okcdn/.test(html)) return 1;
-    if (/Видео заблокировано|vp_video_stub|Видео не найдено/i.test(html)) return 0;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-async function codeHas(c, p) {
-  if (p.host === 'streamwish') return streamwishHas(p.code).catch(() => null);
-  if (p.host === 'okru') return okruHas(p.code);
-  const res = await resolveByse(`${FILEMOON}/e/${p.code}`, c.cfg.sourceTimeoutMs).catch(() => null);
-  if (!res?.url) return null; // Filemoon no respondió: no se sabe (no se oculta por esto)
-  const stream = { url: res.url, headers: { Referer: res.referer, 'User-Agent': UA } };
-  // Su CDN a veces responde 404 a los primeros pedidos de una lista (lo mismo que LatAnime): hasta 3 veces
-  for (let i = 0; i < 3; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 1500));
-    const check = await lightCheck(c, stream, { playlists: true }).catch(() => ({ ok: false }));
-    if (check.ok) return 1;
-  }
-  return null;
-}
-
+// Una serie sin capítulo: el 1.er capítulo con algo (latino primero) de cada sitio. Con Filemoon basta el índice (0
+// subpeticiones); con otro servidor (ok.ru, StreamWish, uqload, mp4upload…) se mira su página (codigos.js).
+// 26-12: antes Filemoon se resolvía desde aquí; desde el 23-12 eso ya no se puede y ~1.800 animes quedaron ocultos
 export async function animeSitesCheck(c, type, id, off = () => false) {
   // off: las suspendidas por fallar en varios títulos (srchealth.js) no cuentan
   const sites = enabled(c).filter((s) => c.cfg.animeSitesCatalog && !off(s.id));
   if (!sites.length) return 0;
-  let pick = null;
-  // 23-12: un sitio latino por índice (RetroTVE, DoramasFlix) tiene el título con video en latino según su índice. Filemoon
-  // ya no deja mirar desde el Worker si un código existe (su página es igual con uno inventado) y Voe tampoco: como
-  // AllCalidad, eso basta (si en la casa no se ve con ninguna fuente, /dead lo oculta: REGLA 2)
-  let trusted = false;
+  const sets = [];
   try {
     if (type === 'series' && !id.includes(':')) {
-      for (const lang of ['lat', 'sub']) {
-        for (const s of sites) {
-          if (s.tmdb && lang !== 'lat') continue;
-          for (const e of ((await shardFor(c, s, id))[id] || []).filter((x) => x[4] === 't' && x[5] === lang)) {
-            if (s.tmdb && (e[6] || []).some(Boolean)) trusted = true;
-            for (const k of e[6] || []) { pick = pickCheckable(parseCodes(k)); if (pick) break; }
-            if (pick) break;
-          }
-          if (pick) break;
-        }
-        if (pick) break;
-      }
-      // Película guardada como 't' o solo con Savefiles/Voe: no se puede verificar desde aquí
-      if (!pick) return trusted ? 1 : 0;
+      for (const s of sites) sets.push(firstCodes((await shardFor(c, s, id))[id], { latOnly: Boolean(s.tmdb) }));
     } else {
-      const targets = (await animeSiteTargets(c, type, id)).filter((t) => sites.includes(t.site));
-      trusted = targets.some((t) => t.site.tmdb && t.codes.length);
-      pick = pickCheckable(targets.flatMap((t) => t.codes));
-      if (!pick) return trusted ? 1 : targets.length ? null : 0;
+      for (const t of await animeSiteTargets(c, type, id)) if (sites.includes(t.site)) sets.push(t.codes);
     }
   } catch {
     return null;
   }
-  const r = await codeHas(c, pick);
-  return r === null && trusted ? 1 : r;
+  const have = sets.filter((x) => x.length);
+  if (!have.length) return 0;
+  // Primero un sitio cuyo video se da por bueno sin preguntar nada; si ninguno, el primero que responda
+  let unsure = false;
+  for (const codes of have.sort((a, b) => Number(b.some((p) => p.host === 'filemoon')) - Number(a.some((p) => p.host === 'filemoon')))) {
+    const r = await codesHave(codes);
+    if (r === 1) return 1;
+    if (r === null) unsure = true;
+  }
+  return unsure ? null : 0;
 }
 
 // ---------- Diagnóstico: GET /v1/animesitios?type=series&id=tt…:1:3 ----------

@@ -71,7 +71,7 @@ jobs:
           # La guía se rearma en la publicación rápida solo si cambió epg/ (si no, va la guardada)
           grep -q '^epg/' <<<"$files" && echo "epg=1" >> "$GITHUB_OUTPUT"
           # Un script de índices cambiado: se rearman después de la publicación rápida (no la hace esperar)
-          grep -qE '^scripts/(anime-index|skip-index|vercine-index|proflix-index|latanime-index|anime-sitios-index|sitios-latinos-index|disney-index)\.mjs$|^scripts/(anime-sitios|sitios-latinos|disney)-datos/' <<<"$files" && echo "indices=1" >> "$GITHUB_OUTPUT"
+          grep -qE '^scripts/(anime-index|skip-index|vercine-index|proflix-index|latanime-index|anime-sitios-index|sitios-latinos-index|disney-index|servidores)\.mjs$|^scripts/(anime-sitios|sitios-latinos|disney|vercine)-datos/' <<<"$files" && echo "indices=1" >> "$GITHUB_OUTPUT"
           true
 
       - name: Secretos

@@ -35,6 +35,7 @@ export const APP_UA = 'Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/13
 const SERVERS = [
   { re: /^https?:\/\/(?:www\.)?(dr0pstream\.com|dropload\.[a-z]+)\/(?:e\/|embed-)?([A-Za-z0-9]{8,20})/i, host: 'dropload' },
   { re: /^https?:\/\/(?:www\.)?(superplayer\.ws|supervideo\.[a-z]+)\/(?:e\/|embed-)?([A-Za-z0-9]{8,20})/i, host: 'supervideo' },
+  { re: /^https?:\/\/(?:www\.)?((?:mixdrop|mxdrop)\.[a-z]+)\/[ef]\/([A-Za-z0-9]{6,32})/i, host: 'mixdrop' }, // 26-12: último
 ];
 const ORIGIN = { dropload: 'https://dr0pstream.com', supervideo: 'https://superplayer.ws' };
 const memo = new Map(); // `${host}:${code}` → { url, at }
@@ -77,7 +78,8 @@ export function serversOf(sources, { needLatino = true } = {}) {
       if (m && !out.some((o) => o.code === m[2])) out.push({ host: sv.host, code: m[2] });
     }
   }
-  return out.sort((x, y) => (x.host === 'dropload' ? 0 : 1) - (y.host === 'dropload' ? 0 : 1)).slice(0, 2);
+  const at = (x) => SERVERS.findIndex((s) => s.host === x.host);
+  return out.sort((x, y) => at(x) - at(y)).slice(0, 3);
 }
 
 async function embedLinks(c, kind, imdb) {
@@ -86,8 +88,14 @@ async function embedLinks(c, kind, imdb) {
   const r = await fetch(base + pagePath, { headers: { 'User-Agent': PAGE_UA, Accept: 'text/html' }, signal: AbortSignal.timeout(7000) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`PlayLatinSRC HTTP ${r.status}`);
-  const token = /token:\s*"([^"]+)"/.exec(await r.text())?.[1];
-  if (!token) throw new Error('PlayLatinSRC: la página no trae token');
+  const html = await r.text();
+  const token = /token:\s*"([^"]+)"/.exec(html)?.[1];
+  if (!token) {
+    // 26-12: lo que no tiene lo muestra con el reproductor de OTRO sitio (un <iframe id="player" src="https://unlimplay…">)
+    // y sin token: es «no lo tiene». Antes se tomaba como «no se sabe» y atascaba la verificación del catálogo entero
+    if (/<iframe[^>]+id="player"[^>]+src="https?:\/\//i.test(html)) return null;
+    throw new Error('PlayLatinSRC: la página no trae token');
+  }
   const p = await fetch(`${base}/api/embed-links`, {
     method: 'POST',
     headers: { 'User-Agent': PAGE_UA, 'Content-Type': 'application/json', Origin: base, Referer: base + pagePath },
@@ -133,6 +141,7 @@ async function serversFor(c, type, id) {
 
 // El m3u8 de un servidor (sacado con el User-Agent de la app). null = archivo borrado o sin video; error = no se supo
 async function videoOf(server) {
+  if (!ORIGIN[server.host]) throw new Error(`${server.host}: no se mira desde el Worker`);
   const mk = `${server.host}:${server.code}`;
   const hit = memo.get(mk);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.url;
@@ -146,7 +155,7 @@ async function videoOf(server) {
   const html = await r.text();
   if (fileGone(html)) return null;
   const url = masterOf(html);
-  if (!url) throw new Error(`${server.host}: la página no trae el video`);
+  if (!url) throw new Error(`${server.host}: la página no trae el video (${html.length} letras: ${html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)})`);
   if (memo.size > 300) memo.clear();
   memo.set(mk, { url, at: Date.now() });
   return url;
@@ -182,7 +191,7 @@ export async function playlatinsrcCheck(c, type, id) {
   try {
     const servers = await serversFor(c, type, type === 'series' ? `${id}:1:1` : id);
     let unsure = false;
-    for (const sv of servers) {
+    for (const sv of servers.filter((x) => ORIGIN[x.host])) { // Mixdrop no se mira desde aquí
       try {
         if (await videoOf(sv)) return 1;
       } catch { unsure = true; }

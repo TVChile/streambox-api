@@ -14,13 +14,15 @@
 //      videos se siguen viendo mientras UFOLoad viva (los pasos 1 y 2 ya no hacen falta).
 //   3. la lista HLS: la página del reproductor de UFOLoad (en memoria 1 h por instancia y, desde el 05-12, guardada
 //      junto al código en kv: el play no espera a UFOLoad en una instancia nueva; se renueva de fondo pasada 1 h).
-// Cumple la REGLA 2: la verificación (verify.js) llega hasta la lista HLS, como FuegoCine. No agrega títulos nuevos al
-// catálogo (solo confirma los que ya están). Nunca se guarda su enlace (vence).
+// Cumple la REGLA 2: la verificación (verify.js) llega hasta la lista HLS, como FuegoCine. Nunca se guarda su enlace
+// (vence). Desde el 26-12 (pedido del usuario: «que las fuentes den todo de sí») SUMA su catálogo: el índice trae también
+// el IMDb de ~13.200 títulos (vercine/tt/NN.json) y el cron agrega los que falten (vercineStep, al final).
 //
 // Consumo: por título, la 1.ª vez 1–2 subpeticiones a Pages (índice, memoria 6 h) + 1 a la página del sitio + 1 a
 // UFOLoad; después 1 a UFOLoad (de fondo) y 1 escritura como mucho cada hora por título visto. 1–2 lecturas de kv por
 // play; 1–2 escrituras la 1.ª vez.
 import { tmdbInfo } from './gnula.js';
+import { addTitles, tmdbGet } from './catalog.js';
 import { lightCheck } from './health.js';
 
 export const VERCINE_ID = 'vercine';
@@ -58,7 +60,7 @@ async function shard(c, letter) {
   if (m && Date.now() - m.at < 6 * 3600000) return m.value;
   try {
     const r = await fetch(`${c.cfg.vercineIndexUrl}/${letter}.json`, { signal: AbortSignal.timeout(4000) });
-    if (r.status === 404) {
+    if (r.status === 404 || (r.ok && !(r.headers.get('content-type') || '').includes('json'))) {
       shards.set(letter, { at: Date.now(), value: {} });
       return {};
     }
@@ -89,7 +91,11 @@ export function pickEntry(list, kind, year) {
 async function pageOf(c, type, titleId) {
   const k = `vcine:t:${type}:${titleId}`;
   const saved = await c.cache.get(k).catch(() => null);
-  if (saved && (saved.value?.path || Date.now() < saved.fresh)) return saved.value?.path || null;
+  if (saved?.value?.path) return saved.value.path;
+  // 26-12: por IMDb (sin depender de que el nombre calce). 1 subpetición a Pages por archivo cada 6 h por instancia
+  const e = (await shard(c, `tt/${titleId.slice(-2)}`))[titleId];
+  if (e && e[1] === (type === 'series' ? 's' : 'm')) return e[0];
+  if (saved && Date.now() < saved.fresh) return null;
   const t = await tmdbInfo(c, type, titleId);
   if (!t?.name) return null;
   const kind = type === 'series' ? 's' : 'm';
@@ -250,14 +256,76 @@ export async function vercineCheck(c, type, id) {
   return 0;
 }
 
+// ---------- Cron: su catálogo a D1 (26-12) ----------
+// Un archivo del índice (tt/NN.json, ~135 títulos) por vez: se mira cuáles faltan en `titles` y se agregan de a ADD_PER_RUN
+// por vuelta, con nombre y póster latinos de TMDB (como los demás índices). Entran ocultos hasta que la verificación
+// (vercineCheck) llegue a su lista HLS (REGLA 2). En el 1.er recorrido, los que ya estaban pero ocultos se vuelven a
+// verificar. Terminados los 100 archivos, otra pasada a las 24 h (lo nuevo del sitio).
+// Consumo: por vuelta, 1 subpetición a Pages + hasta 12 a TMDB, ~140 lecturas y ~6 escrituras por título agregado.
+const ADD_KEY = 'vercine:add';
+const ADD_PER_RUN = 12;
+const readStep = async (c) => (await c.cache.get(ADD_KEY).catch(() => null))?.value || { sh: 0, added: 0, doneAt: 0, first: true, skip: [] };
+export async function vercineDue(c) {
+  if (!c.cfg.vercineEnabled || !c.cfg.vercineCatalog) return false;
+  const s = await readStep(c);
+  return s.sh < 100 ? true : Date.now() - s.doneAt > DAY;
+}
+export async function vercineStep(c) {
+  if (!c.cfg.vercineEnabled || !c.cfg.vercineCatalog) return { skipped: 'sin catálogo' };
+  const st = { skip: [], ...(await readStep(c)) };
+  if (st.sh >= 100) Object.assign(st, { sh: 0, skip: [] });
+  const name = String(st.sh).padStart(2, '0');
+  const r = await fetch(`${c.cfg.vercineIndexUrl}/tt/${name}.json`, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return { error: `índice tt/${name}: HTTP ${r.status}` };
+  const all = Object.entries(await r.json()).map(([id, [, k, title, year]]) => ({ id, type: k === 's' ? 'series' : 'movie', title, year }));
+  const have = new Set();
+  const stmts = [];
+  for (const type of ['movie', 'series']) {
+    const ids = all.filter((x) => x.type === type).map((x) => x.id);
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      const q = part.map(() => '?').join(',');
+      stmts.push(c.db.prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${q})`).bind(type, ...part));
+      // Ya estaba pero oculto (ninguna fuente lo tenía al revisarlo): VerCineCalidad lo tiene, se vuelve a verificar
+      if (st.first && !st.seen) stmts.push(c.db.prepare(`UPDATE titles SET checked = 0 WHERE ok = 0 AND checked > 0 AND type = ? AND id IN (${q})`).bind(type, ...part));
+    }
+  }
+  if (stmts.length) for (const res of await c.db.batch(stmts)) for (const row of res.results || []) have.add(row.id);
+  st.seen = true;
+  const skip = new Set(st.skip);
+  const missing = all.filter((x) => !have.has(x.id) && !skip.has(x.id));
+  const todo = missing.slice(0, ADD_PER_RUN);
+  const found = await Promise.all(todo.map(async (x) => {
+    try {
+      const d = await tmdbGet(c, `/find/${x.id}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
+      if (!d) return null; // TMDB no respondió: la próxima vuelta
+      const t = (x.type === 'series' ? d.tv_results : d.movie_results)?.[0];
+      const year = Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || x.year || null;
+      return { x, item: { type: x.type, id: x.id, title: t?.title || t?.name || x.title, year, poster: t?.poster_path ? `https://image.tmdb.org/t/p/w342${t.poster_path}` : null } };
+    } catch {
+      return null;
+    }
+  }));
+  const items = found.filter(Boolean).map((f) => f.item).filter((i) => i.title);
+  const added = items.length ? await addTitles(c, items) : 0;
+  st.added += added;
+  // Lo que no quedó en la base (sin nombre…) no se repite en este recorrido
+  st.skip.push(...found.filter((f) => f && !f.item.title).map((f) => f.x.id));
+  if (missing.length <= todo.length && found.every(Boolean)) Object.assign(st, { sh: st.sh + 1, seen: false, skip: [] });
+  if (st.sh >= 100) Object.assign(st, { doneAt: Date.now(), first: false });
+  await c.cache.set(ADD_KEY, st, KEEP, KEEP).catch(() => {});
+  return { archivo: name, faltaban: missing.length, agregados: added, total: st.added };
+}
+
 // ---------- /v1/status ----------
-export function vercineStatus(c) {
+export async function vercineStatus(c) {
   const on = Boolean(c.cfg.vercineEnabled);
   return {
     id: VERCINE_ID,
     name: 'VerCineCalidad (UFOLoad: latino + inglés 1080p, películas y series; la API lo comprueba sola)',
     available: on,
     index: c.cfg.vercineIndexUrl,
+    catalog: on && c.cfg.vercineCatalog ? await readStep(c).then((s) => ({ archivo: `${Math.min(s.sh, 100)} de 100`, added: s.added, doneAt: s.doneAt ? new Date(s.doneAt).toISOString() : null })).catch(() => null) : null,
     accounts: [{
       account: 'VerCineCalidad (sin cuenta)',
       loaded: on,

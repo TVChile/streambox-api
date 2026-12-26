@@ -194,7 +194,7 @@ object EmbedHosts {
     // página de video (ok.ru/videoembed/<número>) trae en `data-options` un JSON con la lista HLS (`ondemandHls`, varias
     // calidades) y los MP4 por calidad. El enlace va atado a quien lo saca (lleva su IP): siempre desde la casa. 1 pedido.
     private val OK_OPTIONS = Regex("""data-options="([^"]+)"""")
-    private val OK_BLOCKED = Regex("""Видео заблокировано|video (?:has been|was) (?:blocked|deleted)|Видео не найдено|vp_video_stub""", RegexOption.IGNORE_CASE)
+    private val OK_BLOCKED = Regex("""Видео заблокировано|video (?:has been|was) (?:blocked|deleted)|Видео не найдено|vp_video_stub|не найден или заблокирован""", RegexOption.IGNORE_CASE)
     private val OK_ORDER = listOf("full", "quad", "hd", "sd", "low", "lowest", "mobile")
 
     /** La lista (o el MP4 de más calidad) de una página de ok.ru ya bajada; null si no trae video. */
@@ -222,6 +222,91 @@ object EmbedHosts {
         val (url, hls) = okruIn(html) ?: run { if (OK_BLOCKED.containsMatchIn(html)) throw Gnula.NotFound("ok.ru: bloqueado"); return null }
         return OkVideo(url, hls, mapOf("Referer" to "https://ok.ru/", "Origin" to "https://ok.ru"))
     }
+
+    // ---------- mp4upload, Uqload, Sendvid, YourUpload, Mixdrop y Vidsonic ----------
+    // 26-12 (pedido del usuario: «que las fuentes den todo de sí, idealmente todo su catálogo, da igual el reproductor que
+    // tenga»): los servidores que más usan LatAnime, JKAnime, MonosChinos, AnimeNeon, GnulaHD y PlayLatinSRC y que la app no
+    // sabía abrir (1 de cada 4 capítulos de LatAnime solo estaba ahí). Todos traen el video en su página (como texto; los
+    // «empaquetados» se decodifican sin ejecutar nada); el enlace va atado a quien lo saca: 1 pedido desde la casa. Los que
+    // piden comprobar que es una persona (Doodstream, Voe, Vidhide) no se saltan: no van.
+    private val PAGE_HOSTS = mapOf(
+        "mp4upload" to "https://www.mp4upload.com/embed-%s.html", "uqload" to "https://uqload.vc/embed-%s.html",
+        "sendvid" to "https://sendvid.com/embed/%s", "yourupload" to "https://www.yourupload.com/embed/%s",
+        "mixdrop" to "https://mxdrop.to/e/%s", "vidsonic" to "https://vidsonic.net/e/%s")
+    fun handles(host: String) = host == "okru" || host in PAGE_HOSTS
+    // Se cambia solo en las pruebas (servidor local)
+    internal var pageOverride: ((host: String, code: String) -> String)? = null
+    private val PAGE_GONE = Regex("""video removed|novideo\.mp4|can't find the (?:video|file)|no longer available|expired or has been deleted|file (?:was )?(?:not found|deleted)|video (?:is )?not found""", RegexOption.IGNORE_CASE)
+    private val VIDEO_SRC = Regex("""<(?:video|source)[^>]*?\ssrc="(https?://[^"]+\.mp4[^"]*)"""")
+    private val SRC_JS = Regex("""src\s*:\s*["'](https?://[^"']+\.mp4[^"']*)["']""")
+    private val OG_VIDEO = Regex("""property="og:video(?::secure_url)?"\s+content="(https?://[^"]+)"""")
+    private val WURL = Regex("""MDCore\.wurl\s*=\s*"([^"]+)"""")
+    private val SONIC = Regex("""_0x\w+\s*=\s*'([0-9a-fA-F|]{60,})'""")
+
+    /** El video de la página (ya bajada) de uno de esos servidores: dirección y si es una lista HLS. null si no lo trae. */
+    internal fun pageVideo(host: String, html: String): Pair<String, Boolean>? = when (host) {
+        "uqload" -> Dropload.masterOf(html)?.let { it to true }
+            ?: (SRC_JS.find(html) ?: Regex("""sources\s*:\s*\[["'](https?://[^"']+\.mp4[^"']*)["']""").find(html))?.let { it.groupValues[1] to false }
+        "mixdrop" -> WURL.find(Dropload.unpack(html))?.groupValues?.get(1)?.let { (if (it.startsWith("//")) "https:$it" else it) to false }
+        "vidsonic" -> SONIC.find(html)?.groupValues?.get(1)?.replace("|", "")?.let { hex ->
+            val s = runCatching { hex.chunked(2).map { it.toInt(16).toChar() }.joinToString("").reversed() }.getOrDefault("")
+            if (s.startsWith("http")) s to s.contains(".m3u8") else null
+        }
+        "yourupload" -> OG_VIDEO.find(html)?.let { unescape(it.groupValues[1]) to false }
+        else -> (VIDEO_SRC.find(html) ?: SRC_JS.find(html) ?: OG_VIDEO.find(html))?.let { unescape(it.groupValues[1]) to false }
+    }
+
+    /** ok.ru y los de [PAGE_HOSTS]: el video de un código (1 pedido). NotFound si el archivo ya no existe. */
+    fun page(host: String, code: String, ua: String): OkVideo? {
+        if (host == "okru") return okru(code, ua)
+        val url = pageOverride?.invoke(host, code) ?: PAGE_HOSTS[host]?.format(code) ?: return null
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000; c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", ua) // las mismas cabeceras que el reproductor (ver Dropload.kt)
+        try {
+            val status = c.responseCode
+            if (status == 404) throw Gnula.NotFound("$host: ya no está")
+            if (status != 200) throw IOException("$host: HTTP $status")
+            val html = c.inputStream.bufferedReader().use { it.readText() }
+            // El sitio puede haber cambiado de dominio (mxdrop.to → mxdrop.st): el Referer es el de la página final
+            val fin = c.url
+            val origin = "${fin.protocol}://${fin.authority}"
+            val v = pageVideo(host, html)
+            if (v == null || v.first.contains("novideo")) { if (PAGE_GONE.containsMatchIn(html)) throw Gnula.NotFound("$host: ya no está"); return null }
+            val headers = mapOf("Referer" to "$origin/")
+            // Sendvid entrega un video de relleno de 36 KB cuando no quiere dar el de verdad (visto el 26-12 en 3 de 3): nunca
+            // se reproduce algo falso
+            if (host == "sendvid" && (size(v.first, headers, ua) ?: Long.MAX_VALUE) < 2_000_000) throw IOException("sendvid: entregó un video de relleno")
+            return OkVideo(v.first, v.second, headers)
+        } finally { c.disconnect() }
+    }
+
+    /** El tamaño del archivo (pidiendo 1 byte), o null si no lo dice. */
+    internal fun size(url: String, headers: Map<String, String>, ua: String): Long? = runCatching {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 6000; c.readTimeout = 6000
+        c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Range", "bytes=0-0")
+        headers.forEach { (k, x) -> c.setRequestProperty(k, x) }
+        try { c.responseCode; c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: c.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 1 } } finally { c.disconnect() }
+    }.getOrNull()
+
+    // Dirección de un reproductor → (servidor, código), para los que la app sabe abrir (GnulaHD entrega direcciones)
+    private val BY_URL = listOf(
+        "vidara" to Regex("""//(?:www\.)?vidara+\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE),
+        "filemoon" to Regex("""//(?:www\.)?(?:byse[a-z0-9]*|filemoon)\.[a-z]+/(?:e|d)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE),
+        "okru" to Regex("""//(?:www\.|m\.)?ok\.ru/video(?:embed)?/(\d{5,20})""", RegexOption.IGNORE_CASE),
+        "savefiles" to Regex("""//(?:www\.)?savefiles\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE),
+        "mp4upload" to Regex("""//(?:www\.)?mp4upload\.com/(?:embed-)?([A-Za-z0-9]{8,20})""", RegexOption.IGNORE_CASE),
+        "uqload" to Regex("""//(?:www\.)?uqload\.[a-z]+/(?:embed-)?([A-Za-z0-9]{8,20})""", RegexOption.IGNORE_CASE),
+        "mixdrop" to Regex("""//(?:www\.)?(?:mixdrop|mxdrop)\.[a-z]+/[ef]/([A-Za-z0-9]{6,32})""", RegexOption.IGNORE_CASE),
+        "vidsonic" to Regex("""//(?:www\.)?vidsonic\.[a-z]+/e/([A-Za-z0-9]{6,32})""", RegexOption.IGNORE_CASE),
+    )
+    fun codeIn(url: String): Pair<String, String>? {
+        for ((h, re) in BY_URL) re.find(url)?.let { return h to it.groupValues[1] }
+        return null
+    }
+    /** Orden de preferencia de los servidores de un mismo título (el lugar en [BY_URL]). */
+    fun order(host: String) = BY_URL.indexOfFirst { it.first == host }.let { if (it < 0) 99 else it }
 
     fun vidhide(a: Activity, code: String): Video? {
         val (url, headers) = CineCalidad.captureVideo(a, "https://morencius.com/embed/$code", "https://embed69.org/") { u ->
