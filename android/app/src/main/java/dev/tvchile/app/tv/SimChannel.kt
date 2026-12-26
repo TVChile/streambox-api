@@ -123,6 +123,7 @@ object SimChannel {
             if (k > 0 && s.items[(i + k) % s.items.size].nm != null) break
             val u = urlOf(ctx, s.items[(i + k) % s.items.size])
             if (u == null) { if (k == 0) return null else break }
+            SimMaster.file(u)
             urls += u
         }
         val its = urls.indices.map { s.items[(i + it) % s.items.size] }

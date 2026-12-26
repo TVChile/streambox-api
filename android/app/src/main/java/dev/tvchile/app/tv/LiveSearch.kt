@@ -338,7 +338,8 @@ object LiveSearch {
         val page = pages.first()
         val all = pages.flatMap { cards(it, types) }.distinctBy { norm(it.name) + "|" + (it.year ?: 0) }
         // Diagnóstico: el buscador JSON trajo resultados pero de la página no salió ninguna tarjeta (¿otra página en la TV?)
-        if (all.isEmpty() && types.isNotEmpty()) diag(app, "gnula", "«$q»: ${types.size} en JSON, 0 tarjetas en la página (${page.length} letras: ${page.take(120).replace(Regex("\\s+"), " ")})")
+        // 26-12: tarjetas sin marca de idioma = títulos sin servidores en su sitio (comprobado): no es una falla, no se avisa
+        if (all.isEmpty() && types.isNotEmpty() && pages.none { it.contains("gnrd-card") }) diag(app, "gnula", "«$q»: ${types.size} en JSON, 0 tarjetas en la página (${page.length} letras: ${page.take(120).replace(Regex("\\s+"), " ")})")
         all.filter { relevant(it.name, q) }.take(12)
     }
 

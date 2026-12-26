@@ -790,7 +790,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
             // Retroceder lo ya visto en cualquier canal HLS (1.9.305): los HLS van por LiveRewind (lista con lo ya visto delante y
             // trozos guardados en el disco); lo demás como siempre
-            .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(http)).let { up ->
+            .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(http), SimMaster.files(UA, http, tl)).let { up ->
                 LiveRewind.SourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(up), LiveRewind.hlsFactory(this, up) { policy.startup })
                     .setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http))
             })

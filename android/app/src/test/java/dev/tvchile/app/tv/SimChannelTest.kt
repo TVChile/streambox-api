@@ -61,5 +61,23 @@ class SimChannelTest {
         assert(best.contains("https://v/1080.m3u8") && !best.contains("480.m3u8") && !best.contains("720.m3u8")) { best }
     }
 
+    // 26-12 (Candy Candy se cortaba): el capítulo en archivo va por la fuente de varias conexiones; lo demás, por la normal
+    @Test fun capituloEnArchivoVaPorPartes() {
+        val used = ArrayList<String>()
+        fun src(name: String) = androidx.media3.datasource.DataSource.Factory { object : androidx.media3.datasource.BaseDataSource(true) {
+            private var u: android.net.Uri? = null
+            override fun open(d: androidx.media3.datasource.DataSpec): Long { used.add(name + " " + d.uri.lastPathSegment); u = d.uri; return 0 }
+            override fun read(b: ByteArray, o: Int, l: Int) = -1
+            override fun getUri() = u
+            override fun close() {}
+        } }
+        SimMaster.file("https://archive.test/CDY-010.mp4"); SimMaster.file("https://video.test/main.m3u8")
+        val ds = SimMaster.wrap(src("normal"), src("partes")).createDataSource()
+        for (u in listOf("https://archive.test/CDY-010.mp4", "https://video.test/main.m3u8", "https://otro.test/x.mp4")) {
+            ds.open(androidx.media3.datasource.DataSpec(android.net.Uri.parse(u))); ds.close()
+        }
+        assertEquals(listOf("partes CDY-010.mp4", "normal main.m3u8", "normal x.mp4"), used)
+    }
+
     private fun <T> assertNotNullAndGet(v: T?): T { assertNotNull(v); return v!! }
 }

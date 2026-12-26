@@ -39,7 +39,7 @@ import org.json.JSONObject
 // (player-5.0.1.min.js, `PlayerMega._getAccessToken`), SIN abrir ninguna ventana de video:
 //   1) se baja la página de la señal y se saca su `serverKey` (viene escrito en el HTML, con marca de tiempo; es de
 //      un solo uso, por eso se saca fresco cada vez);
-//   2) un GET a https://api.mega.cl/api/v1/mdstrm?id&ua&type=live&process=access_token&key=<serverKey> devuelve el
+//   2) un GET a https://api-sitios.megamedia.cl/api/v1/mdstrm?id&ua&type=live&process=access_token&key=<serverKey> devuelve el
 //      `access_token` (este servicio lo da aunque se pida desde fuera de Chile);
 //   3) se arma el m3u8 https://mdstrm.com/live-stream-playlist/<id>.m3u8?...&access_token=<token>.
 // ExoPlayer lo reproduce con Referer https://mdstrm.com/ y agente de escritorio. El bloqueo de país lo aplica el CDN
@@ -289,11 +289,16 @@ object Mega {
 
     // access_token de la API de mega.cl con esa serverKey, o null si la rechaza
     private fun tokenFor(id: String, key: String): String? {
-        val api = "https://api.mega.cl/api/v1/mdstrm?id=${enc(id)}&ua=${enc(UA)}&type=live" +
-            "&process=access_token&key=${enc(key)}"
-        val res = httpGet(api, mapOf("Referer" to "https://www.mega.cl/", "Origin" to "https://www.mega.cl")) ?: return null
-        return runCatching { JSONObject(res).optString("access_token") }.getOrNull()?.takeIf { it.isNotBlank() }
+        for (base in TOKEN_APIS) {
+            val res = httpGet("$base?id=${enc(id)}&ua=${enc(UA)}&type=live&process=access_token&key=${enc(key)}",
+                mapOf("Referer" to "https://www.mega.cl/", "Origin" to "https://www.mega.cl")) ?: continue
+            runCatching { JSONObject(res).optString("access_token") }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
     }
+    // 26-12: Mega se cambió a api-sitios.megamedia.cl (lo dice su reproductor, player-5.0.4); la de antes (api.mega.cl)
+    // responde 404 y los canales de Mega caían siempre a la ventana web escondida, lenta y pesada. Queda de respaldo
+    private val TOKEN_APIS = listOf("https://api-sitios.megamedia.cl/api/v1/mdstrm", "https://api.mega.cl/api/v1/mdstrm")
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 

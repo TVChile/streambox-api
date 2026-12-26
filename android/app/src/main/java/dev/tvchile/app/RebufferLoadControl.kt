@@ -28,6 +28,10 @@ class RebufferLoadControl(
     @Volatile var startGoalUs = 0L
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        // 26-12 (reporte de «Cars», 13 Mb/s: 120 trabadas de 15 ms seguidas con 22 ms cargados): con el tope de memoria lleno
+        // de UNA pista y la otra casi vacía se partía igual y se volvía a parar en el acto, una y otra vez. Mientras se
+        // pueda seguir bajando la que falta (hungryBytes), se espera a tener al menos 1 s de las dos
+        if (parameters.bufferedDurationUs < MIN_START_US && allocator.totalBytesAllocated in targetBytes until hungryBytes) return false
         if (!parameters.rebuffering && startGoalUs > 0 && parameters.bufferedDurationUs < startGoalUs && allocator.totalBytesAllocated < targetBytes) return false
         if (parameters.rebuffering && rebufferGoalUs > baseRebufferMs * 1000L) {
             // Lo que hay en memoria también tiene tope (targetBytes): si ya no cabe más, se sigue igual
@@ -47,5 +51,5 @@ class RebufferLoadControl(
         return parameters.bufferedDurationUs < HUNGRY_US && allocator.totalBytesAllocated < hungryBytes
     }
 
-    private companion object { const val HUNGRY_US = 3_000_000L }
+    private companion object { const val HUNGRY_US = 3_000_000L; const val MIN_START_US = 1_000_000L }
 }

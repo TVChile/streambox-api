@@ -78,16 +78,32 @@ object SimMaster {
     private fun get(url: String) = map[url]?.takeIf { System.currentTimeMillis() - it.at <= TTL_MS }?.bytes
 
     @OptIn(UnstableApi::class)
-    fun wrap(up: DataSource.Factory): DataSource.Factory = DataSource.Factory { Src(up.createDataSource()) }
+    fun wrap(up: DataSource.Factory, file: DataSource.Factory? = null): DataSource.Factory = DataSource.Factory { Src(up.createDataSource(), file?.createDataSource()) }
+
+    // 26-12 (reportes «vivo-trabado» de Candy Candy: 5 cortes de ~4 s en 40 s): los capítulos que son un archivo (MP4 de
+    // archive.org) iban por UNA conexión y archive.org entrega poco por cada una; ahora van por varias partes a la vez, como
+    // las películas (ParallelFileDataSource). Solo las direcciones que puso el canal simulado (SimChannel.plan)
+    private val files: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    fun file(url: String) { if (FILE.containsMatchIn(url)) { if (files.size > 60) files.clear(); files.add(url) } }
+    private val FILE = Regex("""^https?://[^?]+\.(mp4|m4v|mkv)(\?|$)""", RegexOption.IGNORE_CASE)
+
+    /** Fuente para esos archivos: partes a la vez, avisando a [tl] lo que llega (el vigilante del arranque lo mira). */
+    @OptIn(UnstableApi::class)
+    fun files(ua: String, up: DataSource.Factory, tl: TransferListener?): DataSource.Factory = DataSource.Factory {
+        dev.tvchile.app.ParallelFileDataSource(ua, emptyMap(), pool, up.createDataSource()).also { d -> tl?.let { d.addTransferListener(it) } }
+    }
+    private val pool by lazy { java.util.concurrent.Executors.newCachedThreadPool(dev.tvchile.app.Bg.factory("sim-partes")) }
 
     @OptIn(UnstableApi::class)
-    private class Src(val up: DataSource) : DataSource {
+    private class Src(val normal: DataSource, val parts: DataSource?) : DataSource {
+        private var up: DataSource = normal
         private var mem: ByteArray? = null
         private var pos = 0
         private var uri: Uri? = null
-        override fun addTransferListener(l: TransferListener) = up.addTransferListener(l)
+        override fun addTransferListener(l: TransferListener) { normal.addTransferListener(l); parts?.addTransferListener(l) }
         override fun open(spec: DataSpec): Long {
             uri = spec.uri
+            up = if (parts != null && files.isNotEmpty() && spec.uri.toString() in files) parts else normal
             val hit = if (map.isNotEmpty() && spec.position == 0L) get(spec.uri.toString()) else null
             if (hit != null) { mem = hit; pos = 0; return hit.size.toLong() }
             mem = null

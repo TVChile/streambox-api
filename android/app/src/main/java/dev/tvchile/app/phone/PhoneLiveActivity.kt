@@ -164,7 +164,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dev.tvchile.app.tv.SimMaster.wrap(http)).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dev.tvchile.app.tv.SimMaster.wrap(http, dev.tvchile.app.tv.SimMaster.files(UA, http, null))).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()

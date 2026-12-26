@@ -21,6 +21,8 @@ object LogoMirror {
     // 1.9.287: la lista de logos que vienen dentro de la APK se lee de fondo al abrir (antes en el hilo de la pantalla);
     // si se pide antes de que esté (raro), se lee ahí mismo
     @Volatile private var bundled: Set<String>? = null
+    private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
+    @androidx.annotation.VisibleForTesting internal var readOnMain = false
     @Volatile private var assets: android.content.res.AssetManager? = null
     private fun bundledSet(): Set<String> = bundled ?: synchronized(this) {
         bundled ?: (runCatching { assets?.list("logos/l")?.toHashSet() }.getOrNull() ?: emptySet<String>()).also { if (assets != null) bundled = it }
@@ -29,8 +31,14 @@ object LogoMirror {
     /** El logo de adentro de la APK para esta dirección (para Glide), o null si no viene. */
     fun asset(url: String): String? {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        // 26-12 (reporte «traba» de un Xiaomi TV: 20 s con la pantalla quieta al abrir, leyendo esta lista con el disco
+        // ocupado): el hilo de la pantalla nunca la espera; si aún no está, ese logo sale de la copia como cualquier otro
+        val set = bundled ?: if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && !readOnMain) {
+            if (warming.compareAndSet(false, true)) dev.tvchile.app.BgThread { bundledSet() }.start()
+            return null
+        } else bundledSet()
         val h = hash(url)
-        return if (h in bundledSet()) "file:///android_asset/logos/l/$h" else null
+        return if (h in set) "file:///android_asset/logos/l/$h" else null
     }
 
     /** Lo que se usa para este logo (para las marcas de «ya guardado»): el de adentro, la copia o la original. */

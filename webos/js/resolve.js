@@ -1,7 +1,7 @@
 // Enlaces que se sacan en la TV al reproducir (como Mega.kt, LiveResolve.kt, SimChannel.kt y NetMirror.byId de
 // Android). Los pedidos con cabeceras van por el servicio de la app (js/local.js).
 
-// ---------- Mega (mega:<id>): llave de la página → token de api.mega.cl → m3u8 de mdstrm.com ----------
+// ---------- Mega (mega:<id>): llave de la página → token de api-sitios.megamedia.cl → m3u8 de mdstrm.com ----------
 // Consumo: 1 pedido a la API de Mega (la llave se guarda 20 min) y, si hace falta, 1 a la página. El enlace sirve 1 h.
 var Mega = (function () {
   var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -16,7 +16,11 @@ var Mega = (function () {
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
   function tokenFor(id, key) {
-    var api = 'https://api.mega.cl/api/v1/mdstrm?id=' + encodeURIComponent(id) + '&ua=' + encodeURIComponent(UA) +
+    // 26-12: Mega se cambió a api-sitios.megamedia.cl; la de antes (api.mega.cl) responde 404 y queda de respaldo
+    return askToken('https://api-sitios.megamedia.cl', id, key).then(function (t) { return t || askToken('https://api.mega.cl', id, key); });
+  }
+  function askToken(base, id, key) {
+    var api = base + '/api/v1/mdstrm?id=' + encodeURIComponent(id) + '&ua=' + encodeURIComponent(UA) +
       '&type=live&process=access_token&key=' + encodeURIComponent(key);
     return Local.text(api, { Referer: 'https://www.mega.cl/', Origin: 'https://www.mega.cl', 'User-Agent': UA }, { timeout: 9000 }).then(function (r) {
       try { return r.status === 200 ? (JSON.parse(r.text).access_token || null) : null; } catch (e) { return null; }

@@ -611,16 +611,17 @@ object Prep {
      * existe o rechazó la conexión, o entregó una página en vez de video. Una demora o un corte de internet = false
      * (02-12: así se suspenden solas las fuentes que no funcionan, nunca por la red de la casa).
      */
-    fun probeEx(url: String, h: Map<String, String>, ua: String): Pair<String?, Boolean> {
+    /** [patient] (26-12, Mi fuente): archive.org a ratos tarda más de 9 s en contestar; se le espera en vez de darlo por malo. */
+    fun probeEx(url: String, h: Map<String, String>, ua: String, patient: Boolean = false): Pair<String?, Boolean> {
         var real = false
-        val r = probeInner(url, h, ua) { real = it }
+        val r = probeInner(url, h, ua, patient) { real = it }
         return r to (r == null && real)
     }
 
-    private fun probeInner(url: String, h: Map<String, String>, ua: String, real: (Boolean) -> Unit): String? {
+    private fun probeInner(url: String, h: Map<String, String>, ua: String, patient: Boolean, real: (Boolean) -> Unit): String? {
         if (!url.startsWith("http")) return url
         val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return null }
-        c.connectTimeout = 4000; c.readTimeout = 5000
+        c.connectTimeout = if (patient) 8000 else 4000; c.readTimeout = if (patient) 15000 else 5000
         c.setRequestProperty("User-Agent", ua)
         h.forEach { (k, v) -> c.setRequestProperty(k, v) }
         // 1.9.252: a una lista m3u8 no se le pide por partes (se leen 4 KB y se corta): hay servidores cuya caché guarda la

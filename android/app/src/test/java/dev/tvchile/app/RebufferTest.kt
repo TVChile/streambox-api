@@ -36,4 +36,19 @@ class RebufferTest {
         assertTrue(lc.shouldStartPlayback(params(8_500, false)))
         assertTrue(lc.shouldStartPlayback(params(7_000, true))) // tras una trabada, la regla de siempre
     }
+
+    // 26-12 (reporte de «Cars»: 120 trabadas de 15 ms seguidas): con la memoria llena de una sola pista y la otra casi vacía
+    // no se parte para volver a parar en el acto, salvo que ya no se pueda seguir bajando
+    @Test fun topeLlenoConUnaPistaVaciaNoParte() {
+        val mb = 1024 * 1024
+        val lc = RebufferLoadControl(50_000, 120_000, 1_500, 6_000, 4 * mb, 20_000, 8 * mb)
+        lc.onPrepared(PlayerId.UNSET)
+        lc.rebufferGoalUs = 30_000_000
+        val used = ArrayList<androidx.media3.exoplayer.upstream.Allocation>()
+        while (lc.allocator.totalBytesAllocated < 5 * mb) used.add(lc.allocator.allocate())
+        assertFalse(lc.shouldStartPlayback(params(22, true)))
+        assertTrue(lc.shouldStartPlayback(params(3_000, true))) // las dos pistas con algo: sigue aunque no llegue a 30 s
+        while (lc.allocator.totalBytesAllocated < 8 * mb) used.add(lc.allocator.allocate())
+        assertTrue("sin más espacio hay que seguir igual", lc.shouldStartPlayback(params(22, true)))
+    }
 }

@@ -33,9 +33,25 @@ class LogosApkTest {
         LogoMirror.init(ctx)
         val any = ctx.assets.list("logos/l")!!
         assertTrue("la APK no trae logos", any.isNotEmpty())
+        LogoMirror.warmBundled()
         // Una dirección que no viene: null (se baja como siempre)
         assertNull(LogoMirror.asset("https://no-viene.test/logo.png"))
         // Misma huella que el script (SHA-1 de la dirección, 16 letras en minúsculas)
         assertEquals("da39a3ee5e6b4b0d", LogoMirror.hash(""))
+    }
+
+    // 26-12 (un Xiaomi TV: 20 s con la pantalla quieta al abrir): el hilo de la pantalla no lee la lista de logos de la APK
+    @Test fun laPantallaNoEsperaLaListaDeLogos() {
+        val f = LogoMirror::class.java.getDeclaredField("bundled").apply { isAccessible = true }
+        f.set(null, null)
+        LogoMirror.attach(ctx)
+        val monitor = Thread { synchronized(LogoMirror) { Thread.sleep(3000) } }.apply { start() } // el disco ocupado
+        Thread.sleep(200)
+        val t0 = System.nanoTime()
+        assertNull(LogoMirror.asset("https://algo.test/logo.png"))
+        assertTrue("la pantalla se quedó esperando", (System.nanoTime() - t0) / 1_000_000 < 1000)
+        monitor.join()
+        LogoMirror.warmBundled()
+        assertNotNull(f.get(null))
     }
 }

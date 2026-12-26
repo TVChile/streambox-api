@@ -1054,6 +1054,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
     }
 
+    // Tope para sacar el enlace de una opción (Nuve+ y los torrents tienen el suyo). 26-12: Mi fuente, 25 s como en la LG
+    // («Mr. Bean» 1x7, en archive.org: tardó más de 8 s en contestar y la app la dio por mala; nadie más lo tenía)
+    private fun raceLimit(e: JSONObject): Long = when {
+        e.optJSONObject("cinecalidad") != null -> 30_000L
+        e.optString("sourceId") == "mifuente" -> 25_000L
+        e.optJSONObject("gnula") != null || e.optJSONObject("hoster")?.optString("host").let { it == "streamwish" || it == "filemoon" } -> GNULA_TIMEOUT_MS
+        else -> RACE_TIMEOUT_MS
+    }
+
     private fun startRun(e: JSONObject): RaceRun {
         val run = RaceRun(e)
         BgThread {
@@ -1136,7 +1145,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // Enlace directo de una fuente: puede no estar revisado por la API; se prueba con un pedido chico (1.9.173)
         // 02-12: si no responde desde la casa se anota (antes era una falla muda y no se sabía qué fuente no servía) y, si
         // la falla es de la fuente (404, caída; no la red), se avisa a la API para suspenderla si se repite (srchealth.js)
-        val (ok, real) = Prep.probeEx(url, h, UA)
+        val (ok, real) = Prep.probeEx(url, h, UA, patient = e.optString("sourceId") == "mifuente")
         if (ok == null) {
             playErrors.add("${e.optString("source").ifEmpty { "enlace" }} (${runCatching { URL(url).host }.getOrNull()}): ${if (real) "no funciona" else "no respondió"}")
             if (real) noteBroken(e.optString("sourceId"))
@@ -1274,7 +1283,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
-        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null || e.optJSONObject("hoster")?.optString("host").let { it == "streamwish" || it == "filemoon" }) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else raceLimit(e) }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) no cuenta como «lista»
@@ -2679,7 +2688,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // volver a la API a pedir lo mismo
             if (run != null && !run.done) {
                 lifecycleScope.launch {
-                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else if (run.entry.optJSONObject("gnula") != null || run.entry.optJSONObject("hoster")?.optString("host").let { it == "streamwish" || it == "filemoon" }) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
+                    val lim = raceLimit(run.entry) // CineCalidad: no abrir otra ventana
                     withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < lim && !isFinishing) Thread.sleep(40) }
                     if (isFinishing || attempt != n) return@launch
                     val got = run.link
