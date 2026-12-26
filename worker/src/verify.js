@@ -39,7 +39,11 @@ import { animeSitesCheck } from './animesitios.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
-const STEP_CALLS = 6; // en el cron, pocas a la vez (26-12: 6, antes 4; Addon Latam, la que se saturaba, ya no existe)
+// 26-12 (registro del cron: 14–16 de 24 «sin respuesta» en cada vuelta; los mismos títulos, de a uno, se confirmaban 15 de
+// 18): con todas las fuentes de hoy, 4 títulos pasaban las 50 consultas (subpeticiones y D1) que permite una llamada y las
+// últimas fallaban. En el cron van de a 2 por llamada: mismos 24 títulos por vuelta en 12 llamadas (antes 6 de a 4)
+const STEP_BATCH = 2;
+const STEP_CALLS = 12;
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 const NULL_DEGRADE_MS = 3 * 24 * 3600 * 1000; // 3 días de reintentos nulos → se oculta el título
@@ -407,7 +411,7 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs 
 const CURSOR = 'verify_at';
 export async function verifyStep(c) {
   const due = Date.now() - RECHECK_MS;
-  const cap = BATCH * STEP_CALLS;
+  const cap = STEP_BATCH * STEP_CALLS;
   const saved = await c.db.prepare('SELECT value FROM state WHERE key = ?').bind(CURSOR).first().catch(() => null);
   let from = null;
   try { from = JSON.parse(saved?.value || 'null'); } catch { /* desde el principio */ }
@@ -448,7 +452,7 @@ export async function verifyStep(c) {
     results.push(...t.map((r) => ({ ...r, trusted: true })));
   }
   if (!results.length) return { skipped: 'todo verificado' };
-  const done = await verifyMany(c, results);
+  const done = await verifyMany(c, results, { batch: STEP_BATCH });
   const n = (v) => [...done.values()].filter((x) => x === v).length;
   return { revisados: results.length, funcionan: n(1), sinEnlaces: n(0), sinRespuesta: n(null) };
 }
