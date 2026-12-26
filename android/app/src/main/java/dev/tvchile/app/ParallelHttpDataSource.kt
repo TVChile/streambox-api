@@ -149,7 +149,7 @@ class ParallelHttpDataSource(
             var partial: Pair<ByteArray, Long>? = null
             for (enc in listOf("identity", "identity, x-tv${(1000..999_999).random()}")) {
                 val conn = try {
-                    (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
+                    Net.openVideo(URL(s.uri.toString()), headers).also(onConn).apply {
                         connectTimeout = CONNECT_MS
                         readTimeout = READ_MS
                         instanceFollowRedirects = true
@@ -263,7 +263,7 @@ class ParallelHttpDataSource(
         // avisa (RangeIgnored), así un MP4 de 2 GB nunca entra a la memoria
         private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, onConn: (HttpURLConnection) -> Unit = {}, rangeOnly: Boolean = false): Pair<Part, Long> {
             val conn = try {
-                (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
+                Net.openVideo(URL(s.uri.toString()), headers).also(onConn).apply {
                     connectTimeout = CONNECT_MS
                     readTimeout = READ_MS
                     instanceFollowRedirects = true

@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 @UnstableApi
 class OkDataSource private constructor(
     private val client: OkHttpClient,
+    private val split: (() -> OkHttpClient)?, // 26-12: conexiones separadas para un servidor de video lento (Net.splits)
     private val userAgent: String?,
     private val defaults: HttpDataSource.RequestProperties,
 ) : BaseDataSource(true), HttpDataSource {
@@ -76,8 +77,12 @@ class OkDataSource private constructor(
                 .build().also { built = it }
         }
 
+        private var builtSplit: OkHttpClient? = null
+        private fun splitClient() = builtSplit ?: Net.splitClient.newBuilder().connectTimeout(connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readMs, TimeUnit.MILLISECONDS).build().also { builtSplit = it }
+
         override fun createDataSource(): OkDataSource =
-            OkDataSource(client(), ua, defaults).also { ds -> listener?.let { ds.addTransferListener(it) } }
+            OkDataSource(client(), if (live) null else ({ splitClient() }), ua, defaults).also { ds -> listener?.let { ds.addTransferListener(it) } }
     }
 
     private val props = HttpDataSource.RequestProperties()
@@ -104,7 +109,8 @@ class OkDataSource private constructor(
         val req = buildRequest(dataSpec)
         val resp: Response
         try {
-            call = client.newCall(req)
+            val c = if (split != null && Net.splits(dataSpec.uri.host, defaults.snapshot + props.snapshot)) split.invoke() else client
+            call = c.newCall(req)
             resp = call!!.execute()
         } catch (e: IOException) {
             throw openError(e, dataSpec)

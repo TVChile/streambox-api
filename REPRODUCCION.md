@@ -84,15 +84,15 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
   - Responde 200 aunque entregue solo la parte pedida (ok.ru: RetroTVE, DoramasFlix): manda el `Content-Range`, no el
     código (`isWhole`, 25-12). Antes se perdía el resto de cada trozo y el video «se adelantaba solo».
-  - Nuve+ y Vimeos: **modo tranquilo** (una conexión, como un navegador; REGLA 4 para Nuve+).
-- **Dejar un trozo que no llega a tiempo** (`FastAbr`, 16-12, como YouTube/hls.js/Shaka): Media3 elige la calidad de
-  cada trozo ANTES de bajarlo y después lo baja entero aunque vaya lentísimo. Ahora, mientras baja un trozo de video que
-  no es el de menor calidad, se mide lo que le llega; si lo que falta va a tardar más que el video que queda por delante
-  (+2 s) y una calidad menor alcanza, se deja (Media3 pega lo ya bajado con el trozo nuevo) y por 45 s no se eligen
-  calidades por encima de lo que llega. Nunca con más de 6 s por delante; como mucho 1 cada 6 s y 3 en 2 min. Reporte de
-  trabadas: `abandonos` y `parteCon`.
-- **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min); con 2 seguidas, calidad más
-  baja. **Sin llegar nada a mitad del video** (17-12, 1.9.489 / LG 1.11.54; «Your Honor»: el servidor de Vimeos dejó de
+  - Nuve+: **modo tranquilo** (una conexión, como un navegador; REGLA 4).
+  - Vimeos (26-12, 1.9.510): hasta 3 conexiones por trozo con pedido de respaldo, sin trozos por adelantado en memoria.
+  - **Ojo con HTTP/2** (26-12): varias «conexiones» a un servidor HTTP/2 van por UNA sola. Vidara siempre, y cualquier
+    servidor que en la casa entregue < 4 Mb/s o se acabe de trabar, va en HTTP/1.1 (`Net.splits`).
+- **La calidad sube, nunca baja mientras se ve** (`FastAbr`, 26-12, pedido del usuario: «que no cambie de fuente ni de
+  calidad; haz que la fuente no se pegue»): parte con la que el servidor viene entregando (`HostSpeed`), sube cuando
+  alcanza y se queda. Una trabada se arregla con la velocidad de esa fuente (conexiones, adelanto, colchón con el peso
+  real de los trozos: `realBps`), no con una imagen peor ni con otra fuente. Reporte de trabadas: `separadas`, `parteCon`.
+- **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min). **Sin llegar nada a mitad del video** (17-12, 1.9.489 / LG 1.11.54; «Your Honor»: el servidor de Vimeos dejó de
   mandar video SIN error y la app quedó cargando para siempre, porque solo actuaba a los 30 s y únicamente si la carrera
   había dejado otra fuente lista): `stallWatch` mira cada segundo si llega algún byte de video (de internet o del disco,
   `stallBytes`). Sin llegar NADA en 6 s (o a gotas: menos de 1/4 de lo que pide el video, desde los 12 s) se **reabre el
@@ -103,8 +103,8 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   entregan el MISMO video de Vimeos); si nada más sirve, se vuelve a él. Vale también tras adelantar o atrasar. Las
   reaperturas se olvidan tras 30 s de video bien. Con Mi fuente o la fuente elegida a mano solo se reabre. El reporte de
   trabadas trae `arreglos`. Prueba `SinDatosAMitadTest` (con el código anterior se queda en el segundo 12 para siempre).
-- **Tope de espera** (25-12): tras una trabada se junta como mucho lo que llega en ~25 s; 40 s seguidos parado aunque siga
-  llegando algo = ese servidor no alcanza: último recurso, otra fuente en el mismo punto (una vez por enlace). Una trabada
+- **Tope de espera** (25-12): tras una trabada se junta como mucho lo que llega en ~25 s (el cambio de fuente
+  a los 40 s se quitó el 26-12). Una trabada
   de 10 s o más anota el servidor como lento 3 h y olvida su enlace. Con menos de 8 s por delante, una parte colgada se
   pide otra vez antes (`urgent`).
 - **Nunca un error si reintentar funciona** (17-12, 1.9.487 / LG 1.11.52; el usuario: «no debe marcar error si
@@ -166,7 +166,7 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   los ~8,5 s y sigue.
 - **Reporte de saltos** (`saltos`, `ui: lg` o `samsung`), como Android.
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
-  calidad de partida y dejar un trozo que llega tarde (`HostSpeed`/`FastAbr` de Android) no se pueden: la calidad la
+  calidad de partida (`HostSpeed` de Android) no se puede: la calidad la
   elige el reproductor de la TV.
 - Lo que no se puede: el salto al comienzo de trozo (lo decide el reproductor de la TV) y archivos directos por varias
   conexiones (el servicio los pasa tal cual: se necesita para sacar los subtítulos internos). Pendiente si se ve lento.
@@ -176,7 +176,7 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   pide mientras se prepara, parte suponiendo 4 Mb/s.
 - **Saltos** (`player-ui.js`): toques seguidos juntados (0,4 s) y, con hls.js, al comienzo de trozo más cercano (como
   Android); dentro de lo cargado, exacto.
-- Dejar un trozo que llega tarde: hls.js ya lo hace solo (sus «abandon rules»), como `FastAbr` en Android.
+- Dejar un trozo que llega tarde: hls.js ya lo hace solo (sus «abandon rules»).
 
 ---
 

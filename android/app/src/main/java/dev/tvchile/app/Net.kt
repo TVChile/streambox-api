@@ -195,6 +195,30 @@ object Net {
             .addInterceptor(dev.tvchile.app.tv.LiveCushion.interceptor)
             .addInterceptor(dev.tvchile.app.tv.LiveEdges.interceptor).build()
     }
+    // ---------- Video lento: conexiones separadas DE VERDAD (26-12) ----------
+    // El usuario: «El lobo de Wall Street se pegaba harto… haz que la fuente no se pegue, así de simple» (GnulaHD, servidor
+    // de Vidara: 2–5 Mb/s con la casa a 35). La app abría «2 conexiones» a ese servidor, pero Vidara habla HTTP/2 y ahí
+    // OkHttp manda todo por UNA sola: con la distancia a Chile, lo que rinde una conexión es el tope, y si esa se atrasa se
+    // atrasa todo junto (lo mismo que en En vivo, liveClient). Con estos servidores el video va en HTTP/1.1: cada pedido
+    // tiene su propia conexión. Vidara siempre; los demás, solo si en esta casa vienen entregando poco (HostSpeed) o si el
+    // video se acaba de quedar sin datos por lento. Los servidores que alcanzan no cambian. Nunca Nuve+ (no se mide ni se marca)
+    private val splitClient0 = lazy {
+        client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES)).build()
+    }
+    val splitClient: OkHttpClient by splitClient0
+    @Suppress("DEPRECATION") private val splitFactory by lazy { OkUrlFactory(splitClient) }
+    private val splitHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private const val SPLIT_BELOW_BPS = 4_000_000L // menos que esto no alcanza holgado para un 1080p
+    /** Este servidor no alcanza: desde ahora, conexiones separadas (mientras la app siga abierta; después lo dice HostSpeed). */
+    fun split(host: String?) { host?.lowercase()?.takeIf { it.isNotEmpty() }?.let { splitHosts.add(it) } }
+    fun splits(host: String?, headers: Map<String, String>): Boolean {
+        val h = host?.lowercase() ?: return false
+        return ParallelHttpDataSource.isCrowdShy(headers) || h in splitHosts || (HostSpeed.known("https://$h/") ?: Long.MAX_VALUE) < SPLIT_BELOW_BPS
+    }
+    /** Una conexión para un trozo de video (la separada si a ese servidor le toca). */
+    fun openVideo(url: URL, headers: Map<String, String>): java.net.HttpURLConnection =
+        (if (installed && splits(url.host, headers)) splitFactory.open(url) else url.openConnection()) as java.net.HttpURLConnection
+
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
     /**
@@ -202,7 +226,7 @@ object Net {
      * se cierran; las que están en uso no se tocan). Con HTTP/2 OkHttp 3.12 seguía usando una conexión muerta (ver
      * liveClient) y cada reintento esperaba ahí. De fondo (cerrar un socket toca la red).
      */
-    fun videoFresh() { dev.tvchile.app.Bg.thread("conexiones", android.os.Process.THREAD_PRIORITY_BACKGROUND) { runCatching { client.connectionPool().evictAll() } } }
+    fun videoFresh() { dev.tvchile.app.Bg.thread("conexiones", android.os.Process.THREAD_PRIORITY_BACKGROUND) { runCatching { client.connectionPool().evictAll() }; if (splitClient0.isInitialized()) runCatching { splitClient.connectionPool().evictAll() } } }
 
     /**
      * 16-12 (el usuario: «al abrir después de una suspensión anda extremadamente pegada… y demora demasiado en cargar
@@ -213,7 +237,7 @@ object Net {
      */
     fun wakeFresh() {
         dev.tvchile.app.Bg.thread("conexiones", android.os.Process.THREAD_PRIORITY_BACKGROUND) {
-            for (c in listOf(client, imageClient, apiClient, liveClient)) runCatching { c.connectionPool().evictAll() }
+            for (c in listOf(client, imageClient, apiClient, liveClient, splitClient)) runCatching { c.connectionPool().evictAll() }
         }
     }
 

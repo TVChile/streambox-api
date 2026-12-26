@@ -142,7 +142,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val STALL_SLOW_MS = 12_000L
         const val STALL_REOPENS = 2
         const val STALL_MAX_WAIT_MS = 25_000L // 25-12: lo que se está dispuesto a esperar juntando video tras una trabada
-        const val STALL_HOPELESS_MS = 40_000L // 25-12: 40 s seguidos parado aunque siga llegando algo: este servidor no alcanza
         // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
         // 19-12 (el usuario: «se demora demasiado en pasar a la otra»; reporte: un Vidara guardado que entregó la lista y
         // ningún trozo se abandonó recién a los 20 s): sin imagen a los 9 s y sin llegar NADA en los últimos 7 s → muda
@@ -383,6 +382,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private val ui = Handler(Looper.getMainLooper())
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
+    private val vimeosPool = Executors.newFixedThreadPool(3) // 26-12: Vimeos, hasta 3 (los hilos se crean solo si se usan)
     private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
     private var readAhead: ReadAhead? = null // minutos siguientes al disco (1.9.195)
     private var nuveList: Any? = null // Nuve+ en HLS: la última lista pasada al adelanto (1.9.208)
@@ -1446,12 +1446,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // paralelo ni pedidos de respaldo, y el adelanto al disco de a uno solo cuando el reproductor no baja. Su
         // servidor (con la credencial por video) se ponía lentísimo con varias conexiones a la vez: trozos de 130 KB en
         // 20–36 s con 2–4 bajando; en la web (hls.js, de a un trozo) andaba mejor en la misma casa
-        val quiet = l.nuve != null || isVimeos(l.url)
+        // 26-12 («Dulce Destino se pega mucho»: 1–3 Mb/s con la casa a 27): eso era lo que daba UNA conexión de Chile a
+        // Europa, no un castigo. Medido desde la sesión con ese mismo servidor (p4.vimeos.zip, 1080p, trozos de 4 MB): 4
+        // conexiones a la vez entregan igual o más que una y acepta pedir por partes. Ahora cada trozo que pide el
+        // reproductor va por hasta 3 conexiones, con pedido de respaldo si una se cuelga; sin trozos por adelantado en
+        // memoria, y el adelanto al disco sigue tranquilo (solo con 30 s guardados). Nuve+ no cambia (REGLA 4)
+        val vimeos = l.nuve == null && isVimeos(l.url)
+        val quiet = l.nuve != null || vimeos
         readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = quiet, busy = { pf.has(it) }).also { ra ->
             if (l.nuve == null) {
                 prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
                 // 1.9.248: lo que ya está entero en el disco no se vuelve a bajar en memoria
-                prefetcher.skip = { VideoStart.fullyCached(this, it) }
+                prefetcher.skip = { vimeos || VideoStart.fullyCached(this, it) }
             }
             ra.start()
         } else null
@@ -1518,6 +1524,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    l.hls && vimeos -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, vimeosPool, prefetcher, http.createDataSource()) }
                     // 15-12 (REGLA 8): archivos directos (MP4/MKV) por varias conexiones en una ventana que avanza
                     // (ParallelFileDataSource); vuelve sola a una conexión si el servidor no lo acepta. Nunca Nuve+ ni En vivo
                     !l.hls && !quiet && l.drm == null && !req.optBoolean("live") && l.url.startsWith("http") ->
@@ -1565,7 +1572,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // 16-12 (como YouTube): si este servidor ya se midió, se parte con lo que de verdad entregó (HostSpeed; nunca
             // más de 4 Mb/s): la calidad con que parte es una que alcanza (antes 1080p y se pegaba a los 2 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) HostSpeed.startBps(l.url, START_BPS).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
-            // 16-12: películas y series con FastAbr (deja un trozo que no llega a tiempo y sigue en una calidad menor)
+            // 26-12: películas y series con FastAbr: la calidad sube, nunca baja mientras se ve
             .setTrackSelector(DefaultTrackSelector(this, if (vod) FastAbr.Factory(abrState)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
             .build()
@@ -1711,6 +1718,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 nuveDeniedN = 0 // solo cuentan los 403 seguidos (13-12)
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
+                // 26-12: lo que pesa de verdad el video (sin el sonido, que va en trozos aparte), por calidad
+                if (data.trackType != C.TRACK_TYPE_AUDIO && data.trackType != C.TRACK_TYPE_TEXT) noteWeight(data.trackFormat?.bitrate ?: 0, info.bytesLoaded, data.mediaEndTimeMs - data.mediaStartTimeMs)
             }
             override fun onPlaybackStateChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) {
                 if (state == Player.STATE_READY && tReadyAt < 0 && !tDone) { tReadyAt = TimingReport.since(tOpen); tDiskKb = VideoStart.diskRead.get() / 1024 }
@@ -2027,6 +2036,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         stallFixes.clear()
         recentStalls.addLast(now)
         applyRebufferGoal()
+        // 26-12: el servidor no alcanza (o aún no se sabe): desde el próximo trozo, conexiones separadas (Net.splits)
+        link?.takeIf { it.nuve == null && it.torrent == null && it.telegram == null }?.let { if (paceRatio() < 1.5) Net.split(HostSpeed.hostOf(it.url)) }
         probeHome()
     }
 
@@ -2089,6 +2100,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun noteHostSpeed() {
         speedUrl?.let { u -> if (paceMs >= 8_000) HostSpeed.record(u, (paceBytes / paceMs * 8_000).toLong()) }
         speedUrl = null
+        synchronized(weights) { weights.clear() }
         paceBytes = 0.0; paceMs = 0.0; paceLastAt = 0L
     }
     private var paceBytes = 0.0 // bytes recibidos mientras el reproductor bajaba (con olvido: ~últimos 40 s de bajada)
@@ -2106,9 +2118,24 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         paceLastAt = now; paceLastBytes = got
     }
 
+    // 26-12: la lista dice el promedio de la película (3 Mb/s) y las escenas de ese momento pesaban 4,8 (o la lista no dice
+    // nada y se suponía por el tamaño de la imagen): la cuenta decía «alcanza» con el video detenido y juntaba poco. Se usa
+    // el peso real de los últimos ~8 trozos: tras una trabada se junta lo que de verdad hace falta
+    private val weights = ArrayDeque<LongArray>() // [bytes, ms de video] de los últimos trozos de video de esta calidad
+    private var weightFmt = 0
+    private fun noteWeight(fmt: Int, bytes: Long, ms: Long) = synchronized(weights) {
+        if (fmt != weightFmt) { weights.clear(); weightFmt = fmt }
+        if (ms > 0 && bytes > 0) weights.addLast(longArrayOf(bytes, ms))
+        while (weights.size > 8) weights.removeFirst()
+    }
+    private fun realBps(): Long = synchronized(weights) {
+        val ms = weights.sumOf { it[1] }
+        if (weights.size < 3 || ms < 6_000) 0 else weights.sumOf { it[0] } * 8_000 / ms
+    }
+
     /** Lo que entrega el servidor dividido por lo que pide el video (1 = justo). -1 = aún no se sabe. */
     private fun paceRatio(): Double {
-        val bps = videoBps()
+        val bps = maxOf(videoBps(), realBps())
         if (bps <= 0 || paceMs < 8_000) return -1.0
         val need = (bps + 128_000) / 8.0 / 1000 // bytes por ms de video (+ el sonido)
         return paceBytes / paceMs / need
@@ -2147,7 +2174,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var reopenPos = 0L // dónde se reabrió por última vez (las reaperturas se olvidan tras 30 s de video bien)
     private var stallNetSeen = 0L
     private var stallNetAt = 0L // última vez que llegó algo (o que se reabrió el enlace)
-    private val hopelessUrls = HashSet<String>() // 25-12: ya se dejaron una vez por no alcanzar (si se vuelve a ellos, se espera)
     private var stallReopens = 0 // reaperturas del enlace actual en esta trabada
     private var stallUrl: String? = null
     private var stallOpenedAt = 0L // cuándo se (re)abrió el enlace que suena, dentro de esta trabada (0 = el de antes)
@@ -2213,12 +2239,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val bps = if (span >= 6_000) (got - first[1]).coerceAtLeast(0) * 8_000 / span else -1L
             val since = now - (if (stallOpenedAt > 0) stallOpenedAt else watchFrom)
             val trickle = since >= STALL_SLOW_MS && bps >= 0 && bps < (neededBps(p) + 128_000L) / 4
-            // 25-12 (reportes: 57 y 107 s parado con el servidor mandando la mitad de lo que pide el video): 40 s seguidos sin
-            // volver a verse ya es una fuente que no sirve aunque «llegue algo»: último recurso, otra en el mismo punto (si
-            // nada más sirve, se vuelve a esta). Con Mi fuente o la elegida a mano se sigue esperando
-            val hopeless = now - watchFrom >= STALL_HOPELESS_MS && since >= STALL_HOPELESS_MS && forcedSource == null && sourceId != "mifuente" && l.url !in hopelessUrls
-            if (silent < limit && !trickle && !hopeless) { ui.postDelayed(this, 1000); return }
-            if (hopeless && silent < limit) { hopelessUrls.add(l.url); stallSwitch(p, l, "no alcanza: ${since / 1000} s parado (${bps / 1000} kb/s)"); return }
+            // 26-12 (pedido del usuario: «que no cambie de fuente ni de calidad»): se quitó el cambio de fuente a los 40 s
+            // parado con un servidor lento (25-12). Lento pero llegando, se queda en la misma fuente, que ahora va por
+            // conexiones separadas (Net.splits). Solo se cambia si dejó de mandar video (después de reabrirla 2 veces)
+            if (silent < limit && !trickle) { ui.postDelayed(this, 1000); return }
             val why = if (silent >= limit) "no llegó nada en ${silent / 1000} s" else "llega a gotas (${bps / 1000} kb/s)"
             if (stallReopens < STALL_REOPENS || forcedSource != null || sourceId == "mifuente") stallReopen(p, l, why) else stallSwitch(p, l, why)
         }
@@ -2304,7 +2328,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("juntar", (loadCtl?.rebufferGoalUs ?: 0L) / 1000) // 1.9.249: cuánto se junta tras esta trabada (ms; 0 = lo normal)
             .put("ritmo", paceRatio().let { if (it < 0) -1.0 else Math.round(it * 100) / 100.0 }) // 15-12: lo que entrega el servidor / lo que pide el video
             .put("parteCon", startEstimate / 1000) // 16-12: con qué velocidad supuesta partió (kb/s; 4000 = sin recordar)
-            .put("abandonos", abrState.abandoned) // 16-12: trozos dejados por llegar tarde (FastAbr)
+            .put("separadas", l != null && Net.splits(runCatching { URL(l.url).host }.getOrNull(), l.headers)) // 26-12: conexiones separadas (Net.splits)
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
             .put("erroresBajada", loadErrors)
@@ -2340,29 +2364,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         stallFix(l)
     }
 
-    // Trabadas seguidas en cualquier fuente: con 2 trabadas en 90 s se baja la calidad (si el video trae varias), así el
-    // internet alcanza. 1.9.250: ya NO se pasa a otra fuente por esto (pedido del usuario); solo si la fuente está muerta
-    // (stallWatch). 0 peticiones a la API
-    private var stallStep = 0
+    // Solo se cuentan (reporte de trabadas). 26-12 (pedido del usuario: «la idea es que no cambie de fuente ni de calidad;
+    // haz que la fuente no se pegue»): una trabada ya no baja la calidad (antes, a las 2 en 90 s) ni cambia de fuente
     private fun stallFix(l: Link) {
-        val p = player ?: return
         if (!loaded || l.torrent != null || req.optBoolean("live")) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastSeekAt < 3000) return
         stalls.addLast(now)
         while (stalls.isNotEmpty() && now - stalls.first() > 90_000) stalls.removeFirst()
-        if (stalls.size < 2) return
-        stalls.clear()
-        val fmt = p.videoFormat
-        val qualities = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length }
-        // Cada 2 trabadas seguidas, una calidad más baja (si el video trae varias)
-        if (fmt != null && fmt.bitrate > 0 && qualities > 1) {
-            stallStep = 1
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMaxVideoBitrate((fmt.bitrate * 0.6).toInt()).build()
-            toast("Internet lento: calidad más baja")
-            return
-        }
-        // 1.9.250: ya no se cambia de fuente por trabarse (solo si está muerta: deadCheck)
     }
 
     // 13-12 (el usuario: «Futurama, Nuve+ se pega constantemente»; reporte: Nuve+ andando bien y en el minuto 8 su servidor
@@ -2408,7 +2417,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         pendingSource = alt.value.source
         pendingSourceId = alt.value.sourceId
         latinoHint = alt.value.link?.latino
-        stallStep = 0
         showStatus(dbg("Cambiando de fuente…"))
         play(alt.value.link!!)
         return true
@@ -5010,6 +5018,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         prefetcher.shutdown()
         readAhead?.stop(); readAhead = null
         downloads.shutdownNow()
+        vimeosPool.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
         if (isFinishing) BgThread { Torrent.release() }.start()
         if (isFinishing) Telegram.release()

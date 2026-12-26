@@ -30,6 +30,9 @@ object HostSpeed {
         synchronized(this) {
             if (prefs != null) return
             val p = ctx.applicationContext.getSharedPreferences("hostspeed", Context.MODE_PRIVATE)
+            // 26-12: lo medido de Vimeos era con UNA conexión y ahora van 3: se olvida una vez (si no, partiría en una calidad
+            // más baja de la que alcanza)
+            if (!p.contains("_vimeos3")) p.edit().apply { p.all.keys.filter { it.contains("vimeos") }.forEach { remove(it) }; putBoolean("_vimeos3", true) }.commit()
             for ((k, v) in p.all) {
                 val parts = (v as? String)?.split(',') ?: continue
                 val bps = parts.getOrNull(0)?.toLongOrNull() ?: continue

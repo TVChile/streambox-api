@@ -25,8 +25,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
-// 16-12 (como YouTube): un trozo de calidad alta que no llega a tiempo se deja y se sigue con una calidad que alcanza
-// (FastAbr); y la velocidad de cada servidor queda recordada para partir con la calidad que alcanza (HostSpeed)
+// 26-12: la calidad sube y nunca baja (FastAbr); y la velocidad de cada servidor queda recordada para partir con la calidad que alcanza (HostSpeed)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class FastAbrTest {
@@ -39,83 +38,44 @@ class FastAbrTest {
     private val f480 = fmt("480", 600_000, 480)
     private val group = TrackGroup(f1080, f720, f480)
 
-    // Un trozo de 10 s que «baja» lo que se le da con feed()
-    private class Trozo(fmt: Format, start: Long, end: Long) : MediaChunk(ByteArrayDataSource(ByteArray(8 * 1024 * 1024)),
-        DataSpec(Uri.parse("http://cdn.ejemplo/s.ts")), fmt, C.SELECTION_REASON_UNKNOWN, null, start, end, 0) {
-        private var open = false
-        private val buf = ByteArray(64 * 1024)
-        fun feed(n: Int) {
-            if (!open) { dataSource.open(dataSpec); open = true }
-            var left = n
-            while (left > 0) { val r = dataSource.read(buf, 0, minOf(left, buf.size)); if (r <= 0) break; left -= r }
-        }
-        override fun isLoadCompleted() = false
-        override fun cancelLoad() {}
-        override fun load() {}
-    }
-
-    private fun selection(state: FastAbr.State): ExoTrackSelection {
-        val meter = DefaultBandwidthMeter.Builder(ApplicationProvider.getApplicationContext()).setInitialBitrateEstimate(4_000_000).build()
+    private fun selection(state: FastAbr.State, meter: androidx.media3.exoplayer.upstream.BandwidthMeter): ExoTrackSelection {
         return FastAbr.Factory(state).createTrackSelections(arrayOf(ExoTrackSelection.Definition(group, 0, 1, 2)),
             meter, MediaPeriodId(Any()), Timeline.EMPTY)[0]!!
     }
 
-    private fun pasa(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
-
     @Before fun limpio() { HostSpeed.init(ApplicationProvider.getApplicationContext()); HostSpeed.clear() }
 
-    @Test fun trozoLentoAlPartirSeDejaYBajaLaCalidad() {
+    // 26-12 (el usuario: «que no cambie de fuente ni de calidad»): sube cuando alcanza y nunca baja, aunque llegue lento
+    @Test fun subePeroNuncaBaja() {
         val state = FastAbr.State()
-        val sel = selection(state)
-        sel.updateSelectedTrack(0, 0, C.TIME_UNSET, emptyList(), Array(3) { MediaChunkIterator.EMPTY })
-        assertEquals("parte en 1080p (supone 4 Mb/s)", 2_400_000, sel.selectedFormat.bitrate)
-        val t = Trozo(f1080, 0, 10_000_000)
-        assertFalse(sel.shouldCancelChunkLoad(0, t, listOf(t))) // primera vez: empieza a medir
-        // 1,7 Mb/s durante 2 s (≈ 425 KB): de los ~2,4 MB del trozo falta mucho y por delante hay < 1 s
-        pasa(2_000); t.feed(425_000)
-        assertTrue("debe dejar el trozo", sel.shouldCancelChunkLoad(500_000, t, listOf(t)))
-        assertEquals(1, state.abandoned)
-        // El trozo siguiente ya no puede ser 1080p (por 45 s), aunque el medidor siga creyendo 4 Mb/s
-        sel.updateSelectedTrack(500_000, 0, C.TIME_UNSET, listOf(t), Array(3) { MediaChunkIterator.EMPTY })
-        assertTrue("calidad menor", sel.selectedFormat.bitrate <= 1_200_000)
+        val meter = Medidor(1_800_000) // × 0,7 = 1,26 Mb/s: alcanza para 720p
+        val sel = selection(state, meter)
+        fun elige(bufMs: Long) = sel.updateSelectedTrack(0, bufMs * 1000, C.TIME_UNSET, emptyList(), Array(3) { MediaChunkIterator.EMPTY })
+        elige(0); assertEquals("parte con lo que alcanza", 1_200_000, sel.selectedFormat.bitrate)
+        meter.bps = 9_000_000
+        elige(20_000); assertEquals("sube a la mejor", 2_400_000, sel.selectedFormat.bitrate)
+        meter.bps = 700_000
+        elige(0); assertEquals("lento y sin colchón: no baja", 2_400_000, sel.selectedFormat.bitrate)
+        // Media3 rehace la selección (cambio de audio, salto): sigue en la misma calidad
+        val otra = selection(state, meter)
+        otra.updateSelectedTrack(0, 0, C.TIME_UNSET, emptyList(), Array(3) { MediaChunkIterator.EMPTY })
+        assertEquals(2_400_000, otra.selectedFormat.bitrate)
     }
 
-    @Test fun trozoQueLlegaATiempoNoSeToca() {
-        val state = FastAbr.State()
-        val sel = selection(state)
-        val t = Trozo(f1080, 0, 10_000_000)
-        sel.shouldCancelChunkLoad(0, t, listOf(t))
-        pasa(2_000); t.feed(2_000_000) // 8 Mb/s
-        assertFalse(sel.shouldCancelChunkLoad(500_000, t, listOf(t)))
-        assertEquals(0, state.abandoned)
+    private class Medidor(var bps: Long) : androidx.media3.exoplayer.upstream.BandwidthMeter {
+        override fun getBitrateEstimate() = bps
+        override fun getTransferListener(): androidx.media3.datasource.TransferListener? = null
+        override fun addEventListener(h: android.os.Handler, l: androidx.media3.exoplayer.upstream.BandwidthMeter.EventListener) {}
+        override fun removeEventListener(l: androidx.media3.exoplayer.upstream.BandwidthMeter.EventListener) {}
     }
 
-    @Test fun conColchonNoSeDeja() {
-        val state = FastAbr.State()
-        val sel = selection(state)
-        // El trozo de los segundos 10–20 con el video en el 2: hay 8 s por delante
-        val t = Trozo(f1080, 10_000_000, 20_000_000)
-        sel.shouldCancelChunkLoad(2_000_000, t, listOf(t))
-        pasa(2_000); t.feed(425_000)
-        assertFalse(sel.shouldCancelChunkLoad(2_000_000, t, listOf(t)))
-    }
-
-    @Test fun laMenorCalidadNuncaSeDejaYNoQuedaSaltando() {
-        val state = FastAbr.State()
-        val sel = selection(state)
-        val low = Trozo(f480, 0, 10_000_000)
-        sel.shouldCancelChunkLoad(0, low, listOf(low))
-        pasa(2_000); low.feed(10_000)
-        assertFalse(sel.shouldCancelChunkLoad(0, low, listOf(low)))
-        // Dos abandonos seguidos: el 2.º tiene que esperar 6 s
-        val a = Trozo(f1080, 0, 10_000_000)
-        sel.shouldCancelChunkLoad(0, a, listOf(a)); pasa(2_000); a.feed(100_000)
-        assertTrue(sel.shouldCancelChunkLoad(0, a, listOf(a)))
-        val b = Trozo(f720, 0, 10_000_000)
-        sel.shouldCancelChunkLoad(0, b, listOf(b)); pasa(2_000); b.feed(50_000)
-        assertFalse("muy seguido", sel.shouldCancelChunkLoad(0, b, listOf(b)))
-        pasa(5_000)
-        assertTrue(sel.shouldCancelChunkLoad(0, b, listOf(b)))
+    // 26-12: Vidara siempre por conexiones separadas; los demás, solo si en esta casa vienen lentos
+    @Test fun conexionesSeparadasParaServidoresLentos() {
+        assertTrue(Net.splits("m1-s251300.s1q2105.com", mapOf("Referer" to "https://vidara.to/e/x")))
+        assertFalse("uno que no se conoce", Net.splits("cdn.nuevo.ejemplo", emptyMap()))
+        HostSpeed.record("https://cdn.rapido.ejemplo/a", 20_000_000); assertFalse(Net.splits("cdn.rapido.ejemplo", emptyMap()))
+        HostSpeed.record("https://cdn.lento.ejemplo/a", 2_000_000); assertTrue(Net.splits("cdn.lento.ejemplo", emptyMap()))
+        Net.split("cdn.trabado.ejemplo"); assertTrue("se acaba de trabar", Net.splits("cdn.trabado.ejemplo", emptyMap()))
     }
 
     @Test fun velocidadRecordadaPorServidor() {
