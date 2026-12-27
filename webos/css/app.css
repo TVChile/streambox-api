@@ -221,9 +221,9 @@ img { border: 0; }
 #liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; /* con la guía abierta: sin fondo ni contorno (08-12) */
   /* 27-12 (pedido del usuario): en la línea de «EN VIVO» (34 de alto desde los 16) y terminando donde las filas de canales */
   top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; text-shadow: none !important;
-  /* más sutil, como un dato más de la línea: la letra de la descripción y el gris de «EN VIVO» («Tamaño» la agranda: settings.js) */
-  font-family: Inter; font-weight: 400; letter-spacing: 0; color: #D6D6DA; }
-#liveClock.plain .clkT { font-weight: 400; font-size: .667em; }
+  /* más sutil, como un dato más de la línea: la letra de la guía sin negrita, blanca y de 26 (en 19 y gris no se leía bien; «Tamaño» la agranda: settings.js) */
+  font-family: Inter; font-weight: 400; letter-spacing: 0; color: #fff; }
+#liveClock.plain .clkT { font-weight: 400; font-size: .912em; }
 #liveClock.plain .clkIco { display: none; }
 
 /* «Sin internet · Reconectando» (OfflineBadge.kt 1.9.355): píldora negra abajo al centro (28 dp del borde), entra
