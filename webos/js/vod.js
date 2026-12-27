@@ -29,7 +29,8 @@ var Vod = (function () {
   // y, si sigue sin llegar nada, otra fuente en el mismo punto (antes: 30 s y directo a otra fuente). 0 peticiones
   var STALL_SILENT = 8000, STALL_SILENT_AFTER = 12000, STALL_REOPENS = 2;
   var reo = { n: 0, url: null, at: 0, pos: 0 };
-  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
+  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var SPEED_NAMES = ['Muy lenta', 'Lenta', 'Normal', 'Un poco más', 'Rápida', 'El doble'];
   var ICON = {
     play: '<path d="M8,5v14l11,-7z"/>',
     pause: '<path d="M6,19h4V5H6v14zM14,5v14h4V5h-4z"/>',
@@ -1043,14 +1044,16 @@ var Vod = (function () {
   }
   function openSpeed() {
     clearTimeout(hideTimer);
-    var p = $('vPanel'); p.className = 'vDialog';
-    p.innerHTML = '<div class="vdCard"><div class="vdTitle">Velocidad</div><div id="vdList"></div><div class="vdClose" id="vdClose">Cerrar</div></div>';
-    var list = SPEEDS.map(function (s) {
-      return { label: s === 1 ? '1x (normal)' : String(s).replace('.', ',') + 'x', sel: s === speed, fn: function () { speed = s; video.playbackRate = s; } };
+    // 1.11.66 (Android 1.9.513, demo «G» elegida por el usuario): seis tarjetas; izquierda/derecha y OK. Atrás cierra
+    var p = $('vPanel'); p.className = 'vSpeed';
+    p.innerHTML = '<div class="vsTitle">Velocidad</div><div class="vsRow" id="vsRow"></div>';
+    var list = SPEEDS.map(function (s, i) {
+      var el = document.createElement('div'); el.className = 'vsCard' + (s === speed ? ' sel' : '');
+      el.innerHTML = '<div class="vsNum">' + String(s).replace('.', ',') + 'x</div><div class="vsName">' + SPEED_NAMES[i] + '</div>';
+      $('vsRow').appendChild(el);
+      return { el: el, fn: function () { speed = s; video.playbackRate = s; } };
     });
-    list.forEach(function (r) { var el = document.createElement('div'); el.className = 'vdOpt' + (r.sel ? ' sel' : ''); el.textContent = r.label; $('vdList').appendChild(el); r.el = el; });
-    list.push({ el: $('vdClose'), fn: function () {}, close: true });
-    panel = { kind: 'speed', cols: [list], c: 0, i: SPEEDS.indexOf(speed) };
+    panel = { kind: 'rate', cols: [list], c: 0, i: Math.max(0, SPEEDS.indexOf(speed)) };
     showPanel();
   }
   // «Fuente» (modo prueba, como el botón de PlayerActivity 1.9.233): las fuentes que trajo el play de este título,
@@ -1157,6 +1160,12 @@ var Vod = (function () {
         else if (k === 'ok' && col[panel.i]) { col[panel.i].fn(); return; }
       }
       return paintPanel();
+    }
+    if (panel.kind === 'rate') {
+      if (k === 'left') panel.i = Math.max(0, panel.i - 1);
+      else if (k === 'right') panel.i = Math.min(col.length - 1, panel.i + 1);
+      else if (k === 'ok') { col[panel.i].fn(); hidePanel(); setControls(true); return; }
+      paintPanel(); return;
     }
     if (panel.kind === 'speed') {
       if (k === 'up') panel.i = Math.max(0, panel.i - 1);

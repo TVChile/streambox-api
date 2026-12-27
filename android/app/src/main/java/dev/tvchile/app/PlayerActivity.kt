@@ -540,6 +540,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 when {
                     locked -> showLockOverlay() // bloqueada: Atrás no saca del video (como Netflix)
                     findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE -> closeEpisodes()
+                    SpeedPanel.of(findViewById(R.id.root)) != null -> closeSpeed()
                     panel.visibility == View.VISIBLE -> closePanel()
                     // Atrás con el aviso del siguiente: se queda viendo los créditos (si ya terminó, sale)
                     nextCard.shown -> {
@@ -1852,7 +1853,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         p.playWhenReady = started
         video.player = p
         player = p
-        if (speed != 1f) p.setPlaybackSpeed(speed) // la velocidad elegida sigue al reconectar o pasar de episodio
+        if (speed != 1f) applySpeed() // la velocidad elegida sigue al reconectar o pasar de episodio
     }
 
     // ---------- Vigilante de arranque (05-12) ----------
@@ -2134,7 +2135,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun paceRatio(): Double {
         val bps = maxOf(videoBps(), realBps())
         if (bps <= 0 || paceMs < 8_000) return -1.0
-        val need = (bps + 128_000) / 8.0 / 1000 // bytes por ms de video (+ el sonido)
+        val need = (bps + 128_000) / 8.0 / 1000 * maxOf(1f, speed) // (a 2x se gasta el doble) bytes por ms de video (+ el sonido)
         return paceBytes / paceMs / need
     }
 
@@ -3372,14 +3373,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         fun speedLabel() { (speedButton as? TextView)?.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")" }
         speedLabel()
         speedButton.setOnClickListener {
-            ui.removeCallbacks(hideControls)
-            val list = PlayerOptions.SPEEDS
-            NvDialog.build(this, "Velocidad").options(list.map { PlayerOptions.speedName(it) }, list.indexOf(speed)) { i ->
-                speed = list[i]
-                player?.setPlaybackSpeed(speed)
-                speedLabel()
-                scheduleHide()
-            }.button("Cerrar") { scheduleHide() }.show()
+            openSpeed { speedLabel() }
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
         seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()
@@ -3845,6 +3839,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             return super.dispatchKeyEvent(event)
         autoEpisodes = 0 // hay alguien mirando
         if (findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE) return super.dispatchKeyEvent(event)
+        SpeedPanel.of(findViewById(R.id.root))?.let { if (it.key(event)) return true; if (code == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event) }
         // Pantalla de pausa (1.9.211): cualquier tecla la quita. Play/pausa, Play u OK siguen el video; Atrás y las
         // demás muestran los controles (y si sigue en pausa, a los 5 s vuelve a aparecer)
         if (event.action == KeyEvent.ACTION_DOWN && hidePauseScreen()) {
@@ -4255,6 +4250,32 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         panelV.visibility = View.VISIBLE
     }
 
+    // ---------- Velocidad (1.9.513): SpeedPanel encima del video, celular y TV ----------
+    private fun openSpeed(label: () -> Unit) {
+        val root = findViewById<android.view.ViewGroup>(R.id.root)
+        if (SpeedPanel.of(root) != null) return
+        ui.removeCallbacks(hideControls)
+        skipIntro?.suspended = true
+        setControls(false)
+        val v = SpeedPanel(this, tvUi, root.width, root.height, speed, onSpeed = { s -> speed = s; applySpeed(); label() }, onClose = { closeSpeed() })
+        root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        v.elevation = 40f * resources.displayMetrics.density // sobre la tarjeta del siguiente capítulo y los avisos
+        v.alpha = 0f; v.animate().alpha(1f).setDuration(150).start()
+    }
+    private fun closeSpeed(controls: Boolean = true) {
+        val root = findViewById<android.view.ViewGroup>(R.id.root)
+        root.removeView(SpeedPanel.of(root) ?: return)
+        skipIntro?.suspended = false
+        if (controls) setControls(true)
+        if (player?.playWhenReady == false) armPauseScreen()
+    }
+    // Con el modo túnel el equipo ignora la velocidad (el sonido va directo al chip): con otra que no sea 1x se apaga
+    private fun applySpeed() {
+        val p = player ?: return
+        if (speed != 1f && dev.tvchile.app.tv.Tunnel.active(p)) dev.tvchile.app.tv.Tunnel.setFor(p, false)
+        p.setPlaybackSpeed(speed)
+    }
+
     private fun closeEpisodes() {
         findViewById<View>(R.id.epsPanel).visibility = View.GONE
         skipIntro?.suspended = false
@@ -4320,11 +4341,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (req.optBoolean("live") || failed || !loaded || p.playWhenReady || p.playbackState != Player.STATE_READY ||
             panel.visibility == View.VISIBLE || isFinishing) return@Runnable
         val root = findViewById<android.view.ViewGroup>(R.id.root)
-        if (root.findViewWithTag<View>("pauseScreen") != null) return@Runnable
+        if (root.findViewWithTag<View>("pauseScreen") != null || SpeedPanel.of(root) != null) return@Runnable
         lifecycleScope.launch {
             val logo = withContext(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 800) }?.let(::toneLogo) }
             val pp = player ?: return@launch
-            if (pp.playWhenReady || failed || isFinishing || root.findViewWithTag<View>("pauseScreen") != null) return@launch
+            if (pp.playWhenReady || failed || isFinishing || root.findViewWithTag<View>("pauseScreen") != null || SpeedPanel.of(root) != null) return@launch
             val t = req.optString("title")
             val name = req.optString("show").ifEmpty { req.optString("name") }.ifEmpty { t.substringBefore(" · ") }
             val season = req.optInt("season", 0)
@@ -4866,6 +4887,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (inPip) {
             // En la ventanita solo el video: sin controles, paneles ni avisos encima
             if (panel.visibility == View.VISIBLE) closePanel()
+            closeSpeed(controls = false)
             ui.removeCallbacks(hideControls)
             controls.animate().cancel(); controls.visibility = View.GONE
             nextCard.hide()

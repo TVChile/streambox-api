@@ -567,6 +567,13 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .vdOpt.focus { background: #fff; color: #000; }
 .vdClose { display: inline-block; margin-top: 8px; padding: 10px 16px; border-radius: 10px; color: #1E88E5; font-size: 17px; font-weight: bold; }
 .vdClose.focus { background: rgba(30,136,229,.18); }
+#vPanel.vSpeed { background: linear-gradient(to top, rgba(0,0,0,.96), rgba(0,0,0,.8) 50%, rgba(0,0,0,.6)); }
+.vsTitle { position: absolute; left: 67px; top: 65px; font-size: 36px; font-weight: bold; }
+.vsRow { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; }
+.vsCard { width: 160px; height: 151px; margin: 0 9px; border-radius: 14px; box-sizing: border-box; border: 3px solid transparent; background: rgba(255,255,255,.14); text-align: center; padding-top: 34px; }
+.vsNum { font-size: 44px; line-height: 48px; font-weight: bold; } .vsName { margin-top: 8px; font-size: 21px; color: #C8C8CC; }
+.vsCard.sel { border-color: #1E88E5; }
+.vsCard.focus { background: #fff; border-color: #fff; color: #000; } .vsCard.focus .vsName { color: #3A3A3E; }
 #vPanel.vEps { background: rgba(0,0,0,.94); }
 /* 15-12: Episodios como Netflix (igual que la app de Android): pantalla completa, temporadas arriba y tarjetas a los lados */
 .veFull { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: 40px 56px 28px; box-sizing: border-box; }

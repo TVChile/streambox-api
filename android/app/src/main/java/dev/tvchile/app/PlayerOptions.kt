@@ -34,7 +34,7 @@ object PlayerOptions {
     fun setPip(c: Context, on: Boolean) = prefs(c).edit().putBoolean("pip", on).apply()
 
     // Velocidad: se elige en el reproductor y vale para lo que se está viendo (como Netflix: al abrir otro título vuelve a 1x)
-    val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f)
+    val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     fun speedName(s: Float) = (if (s == 1f) "1x (normal)" else (if (s % 1f == 0f) s.toInt().toString() else s.toString().replace('.', ',')) + "x")
     fun speedShort(s: Float) = if (s % 1f == 0f) "${s.toInt()}x" else s.toString().replace('.', ',') + "x"
 }

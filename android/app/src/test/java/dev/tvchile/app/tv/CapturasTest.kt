@@ -286,6 +286,13 @@ class CapturasTest {
         it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
     }
 
+    // Velocidad (27-12): número grande en el celular, tarjetas en la TV
+    private fun velocidad(a: Activity) { a.findViewById<android.view.View>(dev.tvchile.app.R.id.speedButton).performClick() }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorVelocidad() = capturaControles("cel-reproductor-velocidad", false) { velocidad(it) }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorVelocidad() = capturaControles("tv-reproductor-velocidad", true) { velocidad(it) }
+
     // Capa al costado al adelantar/atrasar en el celular (15-12, como Netflix)
     private fun capa(a: Activity, fwd: Boolean, n: Int) {
         val k = dev.tvchile.app.PlayerActivity::class.java
