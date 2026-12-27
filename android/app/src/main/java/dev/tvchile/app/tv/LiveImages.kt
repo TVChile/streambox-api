@@ -91,8 +91,15 @@ object LiveImages {
     fun loadUrls(ch: Api.Channel): List<String> = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image.takeIf { ch.loadBg == "img" })
     fun loadBack(ch: Api.Channel): Drawable {
         val c = runCatching { ch.loadBg?.split(",")?.map { android.graphics.Color.parseColor(it.trim()) } }.getOrNull()
-        return if (c?.size == 2) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, c.toIntArray())
+        return if (c?.size == 2) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, c.map { shade(it) }.toIntArray())
         else android.graphics.drawable.ColorDrawable(LOAD_GRAY)
+    }
+    // 27-12 (el usuario eligió la demo «A»): negro suave encima del degradado, así resaltan el logo y el texto. Ya mezclado
+    // en los colores: ninguna capa más que dibujar. El gris no cambia
+    private const val LOAD_SHADE = 0.25f
+    private fun shade(c: Int): Int {
+        fun k(v: Int) = Math.round(v * (1 - LOAD_SHADE))
+        return android.graphics.Color.rgb(k(android.graphics.Color.red(c)), k(android.graphics.Color.green(c)), k(android.graphics.Color.blue(c)))
     }
     const val LOAD_GRAY = 0xFF2B2B2F.toInt()
     // Celular: la imagen va oscura (transparente sobre `box` negro); sin imagen, el color a pleno en `box`

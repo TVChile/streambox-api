@@ -118,6 +118,7 @@ class LiveActivityTest {
         paint.invoke(a, grad)
         org.junit.Assert.assertNull(art.drawable)
         org.junit.Assert.assertTrue(art.background is android.graphics.drawable.GradientDrawable)
+        org.junit.Assert.assertArrayEquals("negro suave del 25 %", intArrayOf(0xFFBF0000.toInt(), 0xFF0000BF.toInt()), (art.background as android.graphics.drawable.GradientDrawable).colors)
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
         Api.webOverride = null
     }

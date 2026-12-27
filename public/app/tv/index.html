@@ -430,7 +430,7 @@ function wireLoadBg(root, initial, getImg, getLogo) {
   const paint = () => {
     const box = $q('[data-lbprev]'), im = $q('[data-lbimg]'), lg = $q('[data-lblogo]'), src = getImg(), logo = getLogo();
     $q('[data-lbcolors]').hidden = mode.value !== 'grad';
-    box.style.background = mode.value === 'grad' ? `linear-gradient(135deg, ${a.value}, ${b.value})` : '#2b2b2f';
+    box.style.background = mode.value === 'grad' ? `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.25)), linear-gradient(135deg, ${a.value}, ${b.value})` : '#2b2b2f';
     im.style.backgroundImage = mode.value === 'img' && src ? `url('${src}')` : ''; im.hidden = !(mode.value === 'img' && src);
     lg.hidden = !logo; if (logo && lg.src !== logo) lg.src = logo;
   };

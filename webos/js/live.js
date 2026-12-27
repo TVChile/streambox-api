@@ -149,7 +149,7 @@
   }
   function setLoadArt(ch, art) {
     var la = $('loadArt'), g = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/i.exec(ch.loadBg || '');
-    la.style.backgroundImage = art ? 'url("' + art + '")' : g ? 'linear-gradient(135deg, ' + g[1] + ', ' + g[2] + ')' : 'none';
+    la.style.backgroundImage = art ? 'url("' + art + '")' : g ? 'linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.25)), linear-gradient(135deg, ' + g[1] + ', ' + g[2] + ')' : 'none';
     la.style.backgroundColor = art ? '#000' : '#2B2B2F';
     la.classList.toggle('blur', !!art);
     la.classList.toggle('flat', !art);
