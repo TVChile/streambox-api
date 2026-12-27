@@ -156,6 +156,10 @@ class ParallelHttpDataSource(
         internal fun isCool(host: String?) = coolHosts[domain(host)]?.let { nowMs() < it } == true
         internal fun isWide(host: String?, headers: Map<String, String>): Boolean =
             !isCrowdShy(headers) && domain(host) !in wholeOnly && !isCool(host) && (isVimeosHost(host) || domain(host) in wideHosts)
+        /** De dónde vino el último trozo del video (la lista puede estar en otro servidor: NetMirror). */
+        @Volatile internal var lastHost: String? = null; private set
+        /** 27-12: este servidor manda a gotas: desde el próximo trozo, muchas conexiones a la vez (no se cambia de fuente). */
+        internal fun forceWide(host: String?) { if (host != null && wideHosts.add(domain(host))) Net.split(host) }
         internal fun forgetWide() { wideHosts.clear(); coolHosts.clear(); connRates.clear(); sizes.clear(); waits.clear(); wideParts.clear() } // pruebas
         private fun cool(host: String?) { coolHosts[domain(host)] = nowMs() + COOL_MS }
         private val waits = ConcurrentHashMap<String, DoubleArray>() // dominio → [ms hasta que empieza a mandar, medidas]
@@ -460,6 +464,7 @@ class ParallelHttpDataSource(
         // Las partes de [start, start+length) (length C.LENGTH_UNSET: hasta el final): la 1.ª ya bajada (dice el
         // tamaño) y las demás en camino por el pool. Devuelve las partes y cuántos bytes son en total
         private fun plan(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService, prio: Int = 0): Pair<List<Future<ByteArray>>, Long> {
+            lastHost = s.uri.host
             val start = s.position
             val wanted = s.length
             val unset = wanted == C.LENGTH_UNSET.toLong()

@@ -574,7 +574,8 @@ var Vod = (function () {
     if (!cur || failed || document.hidden || App.section() !== 'vod') return;
     if (!mid) {
       if (now - startAt > RESCUE_MS && !cur.slowBack && !cur.good && readyAlt()) return rescue();
-      if ((now - startAt > START_QUIET && now - lastNet > START_QUIET_GAP) || now - startAt > START_MAX) linkDead();
+      var mine = cur.sourceId === 'mifuente'; // 27-12 (Android 1.9.519): al video propio se le espera más
+      if ((now - startAt > START_QUIET && now - lastNet > (mine ? 25000 : START_QUIET_GAP)) || now - startAt > (mine ? 90000 : START_MAX)) linkDead();
       return;
     }
     if (loaded && video.paused) return; // en pausa no cuenta

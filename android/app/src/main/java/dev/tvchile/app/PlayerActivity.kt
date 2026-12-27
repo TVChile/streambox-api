@@ -1180,7 +1180,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     @Volatile private var nuveLimited = false // la principal avisó límite o rechazo: entra la de respaldo
     private fun resolveNuve(nv: JSONObject): Link? {
         val base = nv.getString("base")
-        if (Nuve.paused(prefs, base)) { nuveLimited = true; return null }
+        if (Nuve.paused(prefs, base)) { playErrors.add("Nuve+: la cuenta descansa"); nuveLimited = true; return null }
         val maxq = maxQuality()
         return try {
             nuveCached = Nuve.cached(nv)
@@ -1993,7 +1993,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // 11-12: otra opción ya lista y esta no termina de partir → se cambia ya (rescate rápido)
             if (!loaded && rescueTo(p, l, now, waited)) return
             // Ya se veía (se reconecta a mitad): solo si está muda (lenta ≠ muerta, 1.9.250); al abrir, además el tope
-            if (!startFramed && ((waited >= START_QUIET_MS && quiet >= START_QUIET_GAP_MS) || (!loaded && waited >= START_MAX_MS))) { startDead(p, l, waited, quiet); return }
+            // 27-12 («Pulentos», Mi fuente en archive.org a gotas): el video propio casi nunca está en otra fuente: se le
+            // espera más (25 s sin llegar nada, 90 s en total) antes de dejarlo
+            val mine = sourceId == "mifuente"
+            if (!startFramed && ((waited >= START_QUIET_MS && quiet >= (if (mine) 25_000L else START_QUIET_GAP_MS)) || (!loaded && waited >= (if (mine) 90_000L else START_MAX_MS)))) { startDead(p, l, waited, quiet); return }
             ui.postDelayed(this, START_CHECK_MS)
         }
     }
@@ -2242,6 +2245,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // conexiones separadas (Net.splits). Solo se cambia si dejó de mandar video (después de reabrirla 2 veces)
             if (silent < limit && !trickle) { ui.postDelayed(this, 1000); return }
             val why = if (silent >= limit) "no llegó nada en ${silent / 1000} s" else "llega a gotas (${bps / 1000} kb/s)"
+            // 27-12 («Como si fuera la primera vez», NetMirror a gotas al saltar al minuto 15): a gotas NO se cambia de fuente
+            // (regla del usuario; se cambiaba tras 2 reaperturas): se reabre con muchas conexiones a la vez y se espera ahí
+            // (migajas, menos de 1/20 de lo que pide el video = dejó de mandar: sigue la regla de abajo)
+            if (silent < limit && bps >= neededBps(p) / 20) {
+                if (l.nuve == null) ParallelHttpDataSource.forceWide(ParallelHttpDataSource.lastHost)
+                if (stallReopens < STALL_REOPENS) stallReopen(p, l, why) else ui.postDelayed(this, 1000)
+                return
+            }
             if (stallReopens < STALL_REOPENS || forcedSource != null || sourceId == "mifuente") stallReopen(p, l, why) else stallSwitch(p, l, why)
         }
     }
@@ -2749,7 +2760,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
         if (definitive) {
-            val nvNo = nuveSaidNo
+            // 27-12 («Thomas y sus amigos»: solo figuraba por el catálogo de Nuve+ y sus cuentas descansaban): si Nuve+ no
+            // puede darlo y las demás dijeron que no lo tienen, tampoco se muestra (REGLA 2); vuelve solo a los 7 días
+            val nvNo = nuveSaidNo || nuveLimited
             lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam().let { k -> if (nvNo) (if (k.isEmpty()) "?nv=miss" else "$k&nv=miss") else k }) } }
         }
     }

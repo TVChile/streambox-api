@@ -32,12 +32,17 @@ object SlowHosts {
     fun hostOf(url: String?): String? = url?.takeIf { it.startsWith("http") }?.let { runCatching { URL(it).host }.getOrNull() }?.lowercase()
 
     fun isSlow(host: String?): Boolean {
-        if (host.isNullOrEmpty()) return false
+        if (host.isNullOrEmpty() || shared(host)) return false
         val until = mem[host] ?: return false
         if (until > System.currentTimeMillis()) return true
         mem.remove(host)
         return false
     }
+
+    // 27-12 (el usuario: «probé otros títulos que reproducían con NetMirror y todos cargan con otras fuentes»): de este
+    // servidor salen las LISTAS de todo NetMirror (el video viene de otro, distinto por título). Una película a gotas lo
+    // anotaba y NetMirror quedaba para el final en todos los títulos por 3 h: nunca se anota
+    private fun shared(h: String) = h == "imgcdn.kim" || h.endsWith(".imgcdn.kim")
 
     fun isSlowUrl(url: String?) = isSlow(hostOf(url))
 
@@ -48,7 +53,7 @@ object SlowHosts {
 
     /** No arrancó o arrancó lentísimo: queda para después durante 3 h. Nunca la propia casa (127.x: pruebas, proxys locales). */
     fun mark(host: String?) {
-        if (host.isNullOrEmpty() || (local(host) && !allowLocal)) return
+        if (host.isNullOrEmpty() || shared(host) || (local(host) && !allowLocal)) return
         val now = System.currentTimeMillis()
         mem[host] = now + KEEP_MS
         // Tope: se olvidan los más viejos (y los vencidos)
