@@ -40,4 +40,20 @@ object SoftScrim {
             }
         }
     }
+
+    /**
+     * Un solo degradado largo de negro a nada, sin que se note dónde empieza ni dónde termina (1.9.515, el usuario: «se ve
+     * mal el degradado, muy poco sutil»): curva coseno elevada a [p]. De izquierda a derecha o, con [up], de abajo arriba.
+     */
+    fun soft(p: Double, up: Boolean = false, steps: Int = 40): ShapeDrawable {
+        val colors = IntArray(steps + 1) { i -> ((0.5 * (1 + cos(PI * i / steps))).pow(p) * 255).roundToInt().coerceIn(0, 255) shl 24 }
+        return ShapeDrawable(RectShape()).apply {
+            paint.isDither = true
+            shaderFactory = object : ShapeDrawable.ShaderFactory() {
+                override fun resize(width: Int, height: Int): Shader =
+                    if (up) LinearGradient(0f, height.toFloat(), 0f, 0f, colors, null, Shader.TileMode.CLAMP)
+                    else LinearGradient(0f, 0f, width.toFloat(), 0f, colors, null, Shader.TileMode.CLAMP)
+            }
+        }
+    }
 }

@@ -400,6 +400,6 @@ var Cat = (function () {
     profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home3_etag' + Fam.suffix()) || null; homePersonal = false; },
     cwLoad: cwLoad, cwVisible: cwVisible, cwHidden: cwHidden, cwTrim: cwTrim, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
-    cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson
+    cutSentence: cutSentence, sentenceEnds: sentenceEnds, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson
   };
 })();

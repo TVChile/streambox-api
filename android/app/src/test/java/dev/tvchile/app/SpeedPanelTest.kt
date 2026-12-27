@@ -9,7 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Velocidad (1.9.513): en el celular − y + cambian al momento; en la TV se marca con las flechas y OK la pone. */
+/** Velocidad (1.9.513): − y + (celular) o las flechas (TV) cambian al momento. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SpeedPanelTest {
@@ -28,12 +28,14 @@ class SpeedPanelTest {
         p.find("Cerrar").performClick(); assertEquals(1, closed)
     }
 
-    @Test fun tvPoneLaMarcadaConOk() {
+    @Test fun tvCambiaConLasFlechasYOkCierra() {
         val p = panel(true, 1f)
-        repeat(3) { p.press(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        assertEquals(emptyList<Float>(), got)
-        p.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertEquals(listOf(2f), got); assertEquals(1, closed)
+        repeat(4) { p.press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        assertEquals(listOf(1.25f, 1.5f, 2f), got) // no pasa de 2x
+        assertEquals("1,5x", (p.find("Más lento") as android.widget.TextView).text.toString())
+        assertEquals("", (p.find("Más rápido") as android.widget.TextView).text.toString())
+        assertEquals(0, closed)
+        p.press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(1, closed)
         assertEquals(false, p.press(KeyEvent.KEYCODE_BACK))
     }
 }

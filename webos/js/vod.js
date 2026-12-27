@@ -30,7 +30,6 @@ var Vod = (function () {
   var STALL_SILENT = 8000, STALL_SILENT_AFTER = 12000, STALL_REOPENS = 2;
   var reo = { n: 0, url: null, at: 0, pos: 0 };
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  var SPEED_NAMES = ['Muy lenta', 'Lenta', 'Normal', 'Un poco más', 'Rápida', 'El doble'];
   var ICON = {
     play: '<path d="M8,5v14l11,-7z"/>',
     pause: '<path d="M6,19h4V5H6v14zM14,5v14h4V5h-4z"/>',
@@ -1044,17 +1043,17 @@ var Vod = (function () {
   }
   function openSpeed() {
     clearTimeout(hideTimer);
-    // 1.11.66 (Android 1.9.513, demo «G» elegida por el usuario): seis tarjetas; izquierda/derecha y OK. Atrás cierra
+    // 1.11.68 (Android 1.9.515, demo «5A»; las tarjetas de la 1.11.66 no le gustaron): el número grande; izquierda/derecha
+    // cambian al momento; OK o Atrás cierran
     var p = $('vPanel'); p.className = 'vSpeed';
-    p.innerHTML = '<div class="vsTitle">Velocidad</div><div class="vsRow" id="vsRow"></div>';
-    var list = SPEEDS.map(function (s, i) {
-      var el = document.createElement('div'); el.className = 'vsCard' + (s === speed ? ' sel' : '');
-      el.innerHTML = '<div class="vsNum">' + String(s).replace('.', ',') + 'x</div><div class="vsName">' + SPEED_NAMES[i] + '</div>';
-      $('vsRow').appendChild(el);
-      return { el: el, fn: function () { speed = s; video.playbackRate = s; } };
-    });
-    panel = { kind: 'rate', cols: [list], c: 0, i: Math.max(0, SPEEDS.indexOf(speed)) };
-    showPanel();
+    panel = { kind: 'rate', cols: [[]], c: 0, i: Math.max(0, SPEEDS.indexOf(speed)) };
+    paintSpeed(); showPanel();
+  }
+  function paintSpeed() {
+    var i = panel.i, t = function (s) { return s == null ? '&nbsp;' : String(s).replace('.', ','); };
+    $('vPanel').innerHTML = '<div class="vsBox"><div class="vsTitle">Velocidad</div><div><span class="vsPrev">' + (i > 0 ? t(SPEEDS[i - 1]) + 'x' : '&nbsp;') + '</span><span class="vsNow">' + t(SPEEDS[i]) +
+      '<small>x</small></span><span class="vsNext">' + (i < SPEEDS.length - 1 ? t(SPEEDS[i + 1]) + 'x' : '&nbsp;') + '</span></div><div class="vsMarks">' +
+      SPEEDS.map(function (s, n) { return '<i' + (n <= i ? ' class="on"' : '') + '></i>'; }).join('') + '</div></div>';
   }
   // «Fuente» (modo prueba, como el botón de PlayerActivity 1.9.233): las fuentes que trajo el play de este título,
   // marcada la que suena; elegir otra la abre en el mismo minuto (la LG ya las está sacando todas a la vez: 0 pedidos
@@ -1162,10 +1161,10 @@ var Vod = (function () {
       return paintPanel();
     }
     if (panel.kind === 'rate') {
-      if (k === 'left') panel.i = Math.max(0, panel.i - 1);
-      else if (k === 'right') panel.i = Math.min(col.length - 1, panel.i + 1);
-      else if (k === 'ok') { col[panel.i].fn(); hidePanel(); setControls(true); return; }
-      paintPanel(); return;
+      if (k === 'ok') { hidePanel(); setControls(true); return; }
+      var to = panel.i + (k === 'left' ? -1 : k === 'right' ? 1 : 0);
+      if (to !== panel.i && to >= 0 && to < SPEEDS.length) { panel.i = to; speed = SPEEDS[to]; video.playbackRate = speed; paintSpeed(); }
+      return;
     }
     if (panel.kind === 'speed') {
       if (k === 'up') panel.i = Math.max(0, panel.i - 1);

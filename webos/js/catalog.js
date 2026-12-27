@@ -21,11 +21,11 @@
 // - Izquierda en la 1.ª tarjeta abre el menú (FocusWall.toSidebar); Atrás: a la 1.ª fila y después a En vivo.
 var Catalog = (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 394; // 13-12: banner de 390 de alto: la 1.ª fila se asoma abajo, a ~28 del banner
+  var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 399; // 13-12: banner de 390 de alto: la 1.ª fila se asoma abajo, a ~28 del banner
   var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
   var sideFrom = 'rows', lastHeroAt = 0, lastStep = 0, heroTimer = null, prefetchTimer = null;
-  var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0;
+  var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0, bSel = 0; // bSel: 0 Reproducir, 1 Más información (1.11.68)
   var bLeftAt = 0, bLeftFrom = -1; // 13-12: último toque de izquierda en el banner y dónde estaba
   var bCards = [], bMovedAt = 0, bMs = 420; // 12-12: las 4 tarjetas de la tira (bBuild) y cuándo empezó el último paso
 
@@ -164,7 +164,7 @@ var Catalog = (function () {
     if (liveTrack !== r.track) { if (liveTrack) liveTrack.classList.remove('live'); liveTrack = r.track; liveTrack.classList.add('live'); }
     if (!c) return;
     if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
-    banner.classList.toggle('focus', zone === 'banner');
+    bSelect(0);
     placeRow(r, rapid || instant);
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
@@ -215,10 +215,10 @@ var Catalog = (function () {
     for (var i = 0; i < 4; i++) {
       var el = document.createElement('div');
       el.innerHTML = '<img class="bBack" alt=""><div class="bScrimL"></div><div class="bScrimB"></div>' +
-        '<div class="bInfo"><div class="bChip"></div><img class="bLogo hidden" alt=""><div class="bTitle"></div><div class="bMeta"></div>' +
-        '<div class="bPlay"><svg viewBox="0 0 24 24"><path fill="#000" d="M8,5v14l11,-7z"/></svg>Reproducir</div></div><div class="bDim"></div>';
+        '<div class="bInfo"><img class="bLogo hidden" alt=""><div class="bTitle"></div><div class="bMeta"></div><div class="bOv"></div>' +
+        '<div class="bBtns"><div class="bPlay"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg>Reproducir</div><div class="bMore">Más información</div></div></div><div class="bDim"></div>';
       track.appendChild(el);
-      bCards.push({ el: el, back: el.querySelector('.bBack'), info: el.querySelector('.bInfo'), chip: el.querySelector('.bChip'),
+      bCards.push({ el: el, back: el.querySelector('.bBack'), info: el.querySelector('.bInfo'), ov: el.querySelector('.bOv'),
         logo: el.querySelector('.bLogo'), title: el.querySelector('.bTitle'), meta: el.querySelector('.bMeta'), k: i - 1, id: '', filled: false, backUrl: null, t: null });
     }
   }
@@ -272,9 +272,8 @@ var Catalog = (function () {
     if (!c) return;
     var same = bc.id === c.id;
     bc.id = c.id;
-    bc.chip.textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
     var d = Cat.detailsCached(c.type, c.id);
-    if (!same) { bc.info.classList.remove('ready'); bc.filled = false; bc.title.textContent = c.title; bc.meta.innerHTML = Cat.metaHtml(c.type, c.year, null); bc.logo.classList.add('hidden'); bc.title.classList.add('hidden'); }
+    if (!same) { bc.info.classList.remove('ready'); bc.filled = false; bc.title.textContent = c.title; bc.meta.innerHTML = Cat.metaHtml(c.type, c.year, null); bc.ov.textContent = ''; bc.logo.classList.add('hidden'); bc.title.classList.add('hidden'); }
     if (!d) {
       clearTimeout(bc.t); bc.t = setTimeout(function () { if (bc.id === c.id && !bc.filled) bc.info.classList.add('ready'); /* 15-12: sin el nombre escrito mientras carga */ }, 1500);
       Cat.getDetail(c.type, c.id).then(function (dd) { if (bc.id === c.id && !bc.filled) bBind(bc, c); }, function () {});
@@ -282,8 +281,8 @@ var Catalog = (function () {
     }
     if (same && bc.filled) return;
     bc.filled = true;
-    var g = (d.genres || []).slice(0, 2).join(', ');
-    bc.meta.innerHTML = Cat.badgesHtml(d) + (g ? '<span class="gen">&emsp;·&ensp;' + Cat.esc(g) + '</span>' : '');
+    bc.meta.innerHTML = Cat.badgesHtml(d);
+    bOverview(bc.ov, d.overview);
     bc.title.textContent = d.title || c.title;
     bBack(bc, Cat.backOf(d), d.backdrop);
     var urls = [d.logo, Cat.logoOf(c.id)].filter(Boolean), logo = bc.logo, title = bc.title;
@@ -300,6 +299,20 @@ var Catalog = (function () {
       logo.src = urls[i];
     })(0);
   }
+  // La sinopsis hasta un fin de frase (o un corte natural) que quepa en 4 líneas; nunca con «…». Sin corte bueno, no va
+  // (tampoco si la frase empieza con «Tras…», «Cuando…»: cortada queda sin sentido)
+  function bOverview(el, text) {
+    var full = String(text || '').trim().replace(/\s+/g, ' ');
+    function fits(t) { el.textContent = t; return el.scrollHeight <= 99; }
+    if (!full) { el.textContent = ''; return; }
+    var ends = Cat.sentenceEnds(full).filter(function (e) { return e >= 12; });
+    if (ends.length && fits(full.slice(0, ends[0] + 1))) return;
+    if (!ends.length && fits(full)) return;
+    if (!/^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\s/i.test(full)) for (var n = 230; n > 60; n -= 6) { var c = Cat.shorten(full, n); if (c && fits(c)) return; }
+    el.textContent = '';
+  }
+  // Reproducir / Más información: el marcado en blanco
+  function bSelect(i) { bSel = i; hero.classList.toggle('more', i === 1); }
   // Fondo de la tarjeta (aparece suave al llegar); si falla, el de la ficha
   function bBack(bc, url, fallback) {
     if (!url || url === bc.backUrl) return;
@@ -452,18 +465,20 @@ var Catalog = (function () {
       var held = !!(e && e.repeat), busy = Date.now() - bMovedAt < bMs;
       // 13-12 (Android 1.9.439): izquierda desliza al anterior también en el primero (da la vuelta); dos toques seguidos
       // o la tecla mantenida abren el menú (y el banner vuelve a donde estaba antes del primer toque)
-      if (k === 'left') {
+      if (k === 'left' && bSel === 1) bSelect(0); // de «Más información» a «Reproducir»
+      else if (k === 'right' && bSel === 0 && !held) bSelect(1); // y de ahí, al siguiente título
+      else if (k === 'left') {
         var now = Date.now();
         if (bItems.length < 2 || held || now - bLeftAt < 400) {
           if (bLeftFrom >= 0 && bLeftFrom !== bIdx && bItems.length > 1) bMove(bLeftFrom === (bIdx + 1) % bItems.length ? 1 : -1, 240);
           bLeftAt = 0; bLeftFrom = -1;
-          zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter();
+          zone = 'side'; sideFrom = 'banner'; Sidebar.enter();
         } else { bLeftAt = now; bLeftFrom = bIdx; bMove(-1, 420); }
       }
-      else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 240 : 420); }
+      else if (k === 'right') { bSelect(0); if (!(held && busy)) bMove(1, held ? 240 : 420); }
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
-      else if (k === 'ok') bPlay();
+      else if (k === 'ok') { if (bSel === 1 && bItems[bIdx]) openDetail(bItems[bIdx]); else bPlay(); }
       else if (k === 'back') App.backHome();
       else return false;
       return true;

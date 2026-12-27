@@ -1,6 +1,5 @@
 package dev.tvchile.app.tv
 
-import android.graphics.Outline
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -8,7 +7,6 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,6 +30,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * 1.9.515 (27-12, demo «E» elegida por el usuario entre 5, con el negro de atrás del texto transparente, el menú negro y
+ * un degradado «sutil»; el banner en tarjeta redondeada no le gustaba): la imagen llega a los bordes de la pantalla y se
+ * funde con el negro del menú y de las filas (SoftScrim.soft); a la izquierda el logo, los datos, una frase de la
+ * sinopsis y dos botones: Reproducir y Más información (derecha pasa de uno a otro y de ahí al siguiente título; con la
+ * tecla mantenida, directo de título en título). Sigue siendo la tira que se desliza de abajo.
+ *
  * Banner de recomendados del Catálogo de la TV (11-12, pedidos del usuario: «más tipo banner con bordes redondeados»,
  * «quizá más como DGO», «el banner del hero solo recomienda contenido»). Los destacados del día (la fila «Destacados» de
  * la API, que ya llegó con el inicio) en tarjetas redondeadas: fondo del título, PELÍCULA/SERIE, logo, una línea de datos
@@ -57,7 +61,6 @@ class TvBanner(
 ) {
     val view: FrameLayout = act.findViewById(R.id.tvBanner)
     private val list: RecyclerView = act.findViewById(R.id.tvBannerList)
-    private val ring: View = act.findViewById(R.id.tvBannerRing)
     private val dots: LinearLayout = act.findViewById(R.id.tvDots)
     // 16-12: la capa compuesta va en el marco del banner (su tamaño) y no en la portada entera (toda la pantalla, casi toda
     // transparente): en cada cuadro la tarjeta gráfica pegaba una imagen de pantalla completa; ahora solo la del banner
@@ -73,14 +76,15 @@ class TvBanner(
     private var lastTouch = 0L
     private var cardW = 0
     private var cardH = 0
-    private var gap = 0
-    private var logoH = 72f
-    private var low = false
+    private var textH = 0  // hasta dónde llega el texto (debajo, la imagen se funde con la 1.ª fila)
+    private var logoH = 106f
+    private var ovLines = 4
+    /** Botón marcado: 0 Reproducir, 1 Más información */
+    private var sel = 0
     private var dragged = false
     /** Último toque de izquierda y dónde estaba el banner antes (para «dos toques = menú») */
     private var leftPending = false
     private val leftRun = Runnable { leftPending = false; move(-1, STEP_MS) }
-    private val radius = act.dp(RADIUS).toFloat()
     private val relayer = Runnable {
         if (list.scrollState == RecyclerView.SCROLL_STATE_IDLE && !gone()) { artLayers(false); TvSidebar.composeLayer(hero) }
     }
@@ -116,10 +120,14 @@ class TvBanner(
     }
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val back: ImageView = v.findViewById(R.id.bnBack)
+        val back: BiasImageView = v.findViewById(R.id.bnBack)
+        val scrimL: View = v.findViewById(R.id.bnScrimL)
+        val scrimB: View = v.findViewById(R.id.bnScrimB)
+        val overview: TextView = v.findViewById(R.id.bnOverview)
+        val play: TextView = v.findViewById(R.id.bnPlay)
+        val more: TextView = v.findViewById(R.id.bnMore)
         val art: View = v.findViewById(R.id.bnArt)
         val info: View = v.findViewById(R.id.bnInfo)
-        val chip: TextView = v.findViewById(R.id.bnChip)
         val logo: ImageView = v.findViewById(R.id.bnLogo)
         val title: TextView = v.findViewById(R.id.bnTitle)
         val meta: TextView = v.findViewById(R.id.tvMeta)
@@ -142,12 +150,9 @@ class TvBanner(
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_banner, parent, false)
             v.layoutParams = RecyclerView.LayoutParams(cardW.coerceAtLeast(1), cardH.coerceAtLeast(1))
-            v.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(x: View, o: Outline) { o.setRoundRect(0, 0, x.width, x.height, radius) }
-            }
-            v.pivotX = 0f // se achica hacia la izquierda: fijo una vez, no en cada cuadro
-            v.clipToOutline = true // en código: android:clipToOutline del XML solo vale desde Android 12
             val h = VH(v)
+            h.scrimL.background = SoftScrim.soft(1.7)
+            h.scrimB.background = SoftScrim.soft(1.25, up = true)
             // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
             if (android.os.Build.VERSION.SDK_INT >= 24) h.dim.forceHasOverlappingRendering(false)
             // 15-12: los datos (logo, textos con sombra, botón) en su propia capa de la tarjeta gráfica: la tarjeta que entra
@@ -160,11 +165,12 @@ class TvBanner(
                 lastTouch = SystemClock.uptimeMillis()
                 if (p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) playCurrent() else goTo(p, STEP_MS)
             }
+            h.more.setOnClickListener { lastTouch = SystemClock.uptimeMillis(); if (h.bindingAdapterPosition == pos) items.getOrNull(logical())?.let { openDetail(it) } } // con el dedo
             return h
         }
         override fun onBindViewHolder(h: VH, position: Int) {
             if (items.isEmpty()) return
-            sizeOf(h)
+            sizeOf(h); paintButtons(h)
             bind(h, items[Math.floorMod(position, items.size)])
         }
         override fun onViewAttachedToWindow(h: VH) { artLayer(h) }
@@ -182,9 +188,6 @@ class TvBanner(
         list.adapter = adapter
         list.itemAnimator = null
         list.setItemViewCacheSize(1)
-        list.addItemDecoration(object : RecyclerView.ItemDecoration() {
-            override fun getItemOffsets(out: android.graphics.Rect, v: View, p: RecyclerView, s: RecyclerView.State) { out.right = gap }
-        })
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { effects() }
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
@@ -214,34 +217,27 @@ class TvBanner(
         // rectángulo gris muy oscuro desde el borde del menú hasta la derecha (con corte recto a la izquierda); el foco ya
         // lo marca el anillo blanco
         if (android.os.Build.VERSION.SDK_INT >= 26) view.defaultFocusHighlightEnabled = false
-        view.setOnFocusChangeListener { _, f -> ring.visibility = if (f) View.VISIBLE else View.INVISIBLE }
-        view.setOnClickListener { playCurrent() }
+        view.setOnFocusChangeListener { _, _ -> select(0) }
+        view.setOnClickListener { if (sel == 1) items.getOrNull(logical())?.let { openDetail(it) } else playCurrent() }
         view.setOnKeyListener { _, code, e -> key(code, e) }
     }
 
-    /** Ubica el banner: [left]/[top] y el alto en px de la tarjeta del lugar fijo; a la derecha queda lugar para asomarse. */
-    fun place(screenW: Int, left: Int, top: Int, height: Int) {
-        val pad = act.dp(6)
-        val w = screenW - left - act.dp(RIGHT) // 14-12 (el usuario con foto de Disney+): ancho completo, hasta el borde derecho
-        // La tira empieza en el borde del menú lateral: la tarjeta que se va (o vuelve) por la izquierda no pasa por debajo
-        val side = act.dp(SIDE).coerceAtMost(left - pad)
+    /** Ubica el banner: ocupa desde el menú hasta el borde derecho y desde arriba [height] px; el texto llega hasta [text] px. */
+    fun place(screenW: Int, text: Int, height: Int) {
+        val side = act.dp(SIDE)
+        val w = screenW - side
         view.layoutParams = (view.layoutParams as FrameLayout.LayoutParams).apply {
-            width = ViewGroup.LayoutParams.MATCH_PARENT; this.height = height + 2 * pad; leftMargin = side; topMargin = top - pad
-        }
-        list.setPadding(left - side, pad, 0, pad)
-        ring.layoutParams = (ring.layoutParams as FrameLayout.LayoutParams).apply {
-            width = w + 2 * pad; this.height = height + 2 * pad; leftMargin = left - pad - side; topMargin = 0
+            width = ViewGroup.LayoutParams.MATCH_PARENT; this.height = height; leftMargin = side; topMargin = 0
         }
         val d = act.resources.displayMetrics.density
-        // En pantallas bajas (celular acostado en modo TV) el logo se achica para que quepan los datos y el botón, y el
-        // banner bajo va sin la etiqueta PELÍCULA/SERIE y con menos margen abajo (el botón nunca queda cortado)
-        logoH = ((height / d) - 190f).coerceIn(36f, 90f) // 13-12: banner 16:9, el logo hasta 90 dp (antes 72)
-        low = height / d < 240f
-        dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply {
-            rightMargin = act.dp(RIGHT + 30); bottomMargin = pad + act.dp(if (low) 24 else 40)
-        }
-        val changed = w != cardW || height != cardH
-        cardW = w; cardH = height; gap = act.dp(PEEK_GAP)
+        // En pantallas bajas (celular acostado en modo TV) el logo se achica y la sinopsis se acorta o no va: los botones
+        // nunca quedan cortados
+        val t = text / d
+        ovLines = when { t >= 390 -> 4; t >= 360 -> 3; t >= 320 -> 2; else -> 0 }
+        logoH = (t - 165f - ovLines * 24f - 40f).coerceIn(36f, 106f)
+        dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply { leftMargin = act.dp(TEXT_LEFT); topMargin = text - act.dp(10) }
+        val changed = w != cardW || height != cardH || text != textH
+        cardW = w; cardH = height; textH = text
         if (changed && items.isNotEmpty()) { adapter.notifyDataSetChanged(); lm.scrollToPositionWithOffset(pos, 0) }
     }
 
@@ -249,13 +245,42 @@ class TvBanner(
         val lp = h.itemView.layoutParams
         if (lp.width != cardW || lp.height != cardH) { lp.width = cardW; lp.height = cardH; h.itemView.layoutParams = lp }
         val dd = act.resources.displayMetrics.density
-        h.logo.maxHeight = (logoH * dd).toInt(); h.logo.maxWidth = (logoH * 300f / 72f * dd).toInt()
+        h.logo.maxHeight = (logoH * dd).toInt(); h.logo.maxWidth = act.dp(375)
         h.title.textSize = if (logoH >= 60) 32f else 24f
-        h.chip.visibility = if (low) View.GONE else View.VISIBLE
-        (h.info.layoutParams as FrameLayout.LayoutParams).bottomMargin = act.dp(if (low) 16 else 28)
-        (h.title.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 12)
-        (h.logo.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 14)
+        h.info.layoutParams = (h.info.layoutParams as FrameLayout.LayoutParams).apply { height = textH - act.dp(12) }
+        h.scrimL.layoutParams = h.scrimL.layoutParams.apply { width = cardW * 87 / 100 }
+        h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 65 / 100 }
     }
+
+    // Reproducir / Más información: el marcado en blanco con letra negra; el otro, gris translúcido
+    private fun select(i: Int) {
+        if (sel == i) return
+        sel = i
+        for (k in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(k)) as? VH)?.let { paintButtons(it) }
+    }
+    private fun paintButtons(h: VH) {
+        fun paint(t: TextView, on: Boolean) {
+            t.setBackgroundResource(if (on) R.drawable.pm_banner_btn else R.drawable.pm_banner_btn_ghost)
+            t.setTextColor(if (on) 0xFF000000.toInt() else -1)
+            if (t === h.play) t.compoundDrawablesRelative[0]?.setTint(if (on) 0xFF000000.toInt() else -1)
+        }
+        paint(h.play, sel == 0); paint(h.more, sel == 1)
+    }
+
+    // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…». Si no hay
+    // corte bueno, no va. Se mide aquí mismo: el texto no salta después
+    private fun overviewOf(h: VH, d: Api.Details): String {
+        if (ovLines == 0) return ""
+        val full = d.overview?.trim()?.replace(SPACES, " ").orEmpty()
+        if (full.isEmpty()) return ""
+        dev.tvchile.app.PauseScreen.firstSentence(full)?.let { if (lines(h, it) <= ovLines) return it }
+        val l = layout(h, full)
+        if (l.lineCount <= ovLines) return full
+        val end = l.getLineEnd(ovLines - 1)
+        return SentenceFit.cut(full, end) ?: full.takeUnless { SUBORD.containsMatchIn(it) }?.let { dev.tvchile.app.PauseScreen.shorten(it, end - 1) } ?: ""
+    }
+    private fun layout(h: VH, t: String) = android.text.StaticLayout.Builder.obtain(t, 0, t.length, h.overview.paint, act.dp(OV_W)).build()
+    private fun lines(h: VH, t: String) = layout(h, t).lineCount
 
     fun setItems(list0: List<Card>) {
         val clean = list0.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX)
@@ -320,7 +345,7 @@ class TvBanner(
         val held = e.repeatCount > 0
         if (code != KeyEvent.KEYCODE_DPAD_LEFT && leftPending) { ui.removeCallbacks(leftRun); leftRun.run() }
         return when (code) {
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (!held && sel == 0) { select(1); true } else { select(0); if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
             // 13-12 (pedido del usuario): izquierda desliza al anterior también en el primero (da la vuelta al último);
             // dos toques seguidos o la tecla mantenida abren el menú lateral (y el banner vuelve a donde estaba antes del
             // primer toque). El banner ocupa todo el ancho y Android no ve el menú «a su izquierda»: se enfoca a mano
@@ -328,7 +353,8 @@ class TvBanner(
             // regresa»): el primer toque espera un instante antes de deslizar; si llega el segundo (o la tecla queda
             // mantenida) va directo al menú sin mover nada
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (items.size < 2 || held || leftPending) {
+                if (sel == 1) { select(0); true } // de «Más información» a «Reproducir»
+                else if (items.size < 2 || held || leftPending) {
                     ui.removeCallbacks(leftRun); leftPending = false
                     FocusWall.focusSidebar(act.window)
                 } else {
@@ -364,7 +390,7 @@ class TvBanner(
     }
 
     private fun slotX() = list.paddingLeft
-    private fun step() = cardW + gap
+    private fun step() = cardW
 
     private fun firstChild(): Pair<View, Int>? {
         for (i in 0 until list.childCount) {
@@ -391,8 +417,8 @@ class TvBanner(
         schedule()
     }
 
-    /** Lo que cambia en cada cuadro: la que se va por la izquierda se apaga hasta el negro; la de la derecha se asoma
-     *  apagada a la mitad y un poco más chica, y sus datos aparecen recién al llegar. Solo propiedades de las vistas. */
+    /** Lo que cambia en cada cuadro: la que se va por la izquierda se apaga hasta el negro; la que entra por la derecha
+     *  se aclara, y sus datos aparecen recién al llegar. Solo propiedades de las vistas. */
     private fun effects() {
         val s = step().toFloat().takeIf { it > 0 } ?: return
         val x0 = slotX()
@@ -400,9 +426,6 @@ class TvBanner(
             val c = list.getChildAt(i)
             val h = list.getChildViewHolder(c) as? VH ?: continue
             val d = (c.left - x0) / s
-            val k = if (d > 0) 1f - PEEK_SHRINK * min(d, 1f) else 1f
-            if (c.pivotY != cardH / 2f) c.pivotY = cardH / 2f
-            c.scaleX = k; c.scaleY = k
             // 13-12: la que ya salió por la izquierda (apagada hasta el negro) no se dibuja: asomaba una orilla junto al menú
             c.alpha = if (d <= -0.7f) 0f else 1f
             h.dim.alpha = if (d < 0) min(1f, -d * 1.5f) else PEEK_DIM * min(d, 1f)
@@ -450,14 +473,13 @@ class TvBanner(
         if (gone()) return
         val same = h.id == c.id
         h.id = c.id
-        h.chip.text = kindOf(c.type)
         val d = detailsOf(c)
         if (d == null) {
             // Mientras llega la ficha (ya pedida para todos los destacados): la tarjeta sin datos (nunca un nombre suelto
             // que después cambia por el logo) y el fondo si ya se sabe cuál es
             h.filled = false
             if (!same) {
-                h.ready = false; h.title.text = c.title; h.meta.text = CatalogUi.meta(c.type, c.year, null)
+                h.ready = false; h.title.text = c.title; h.meta.text = CatalogUi.meta(c.type, c.year, null); h.overview.visibility = View.GONE
                 Glide.with(h.logo).clear(h.logo); h.logo.visibility = View.GONE; h.title.visibility = View.GONE
             }
             BackPick.chosen(act, c.id)?.let { loadBack(h, it) }
@@ -468,7 +490,8 @@ class TvBanner(
         }
         if (same && h.filled) return
         h.filled = true
-        h.meta.text = line(d)
+        h.meta.text = CatalogUi.badges(d)
+        overviewOf(h, d).let { h.overview.text = it; h.overview.visibility = if (it.isEmpty()) View.GONE else View.VISIBLE }
         h.title.text = d.title.ifEmpty { c.title }
         val known = BackPick.known(act, d)
         if (known != null) loadBack(h, known) else BackPick.pick(act, d) { u -> if (h.id == c.id) loadBack(h, u) }
@@ -515,20 +538,6 @@ class TvBanner(
             (r as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw(); return false
         }
     }
-
-    /** «2026  [+13]  2 h 37 min  [IMDb] 8.4  · Ciencia ficción, Aventura» */
-    private fun line(d: Api.Details): CharSequence {
-        val out = android.text.SpannableStringBuilder(CatalogUi.badges(d))
-        val g = d.genres.take(2)
-        if (g.isNotEmpty()) {
-            val a = out.length
-            out.append(" · ").append(g.joinToString(", "))
-            out.setSpan(android.text.style.ForegroundColorSpan(0xFFD2D5DC.toInt()), a, out.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        return out
-    }
-
-    private fun kindOf(type: String) = if (type == "series") "SERIE" else "PELÍCULA"
 
     private fun playCurrent() {
         val c = items.getOrNull(logical()) ?: return
@@ -585,13 +594,12 @@ class TvBanner(
             }
         }
 
-        const val RADIUS = 16
-        // 14-12 (pedido del usuario con foto de Disney+: «el banner debe ser ancho completo»): la tarjeta llega hasta 28 dp del
-        // borde derecho y la siguiente queda justo fuera de la pantalla (antes dejaba 186 dp para que se asomara)
-        const val RIGHT = 28
-        const val PEEK_GAP = RIGHT
+        const val TEXT_LEFT = 30 // dp desde el borde del menú: alineado con los títulos y las tarjetas de las filas
+        const val OV_W = 440 // dp: ancho de la sinopsis
+        private val SPACES = Regex("\\s+")
+        // Una frase que empieza así, cortada en una coma, queda sin sentido («Tras romper el sauce… que le gusta.»): no va
+        private val SUBORD = Regex("^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\\s", RegexOption.IGNORE_CASE)
         const val SIDE = 84 // dp: el borde del menú lateral (donde empiezan también las filas)
-        const val PEEK_SHRINK = 0.14f // la que se asoma: 86 % del alto
         const val PEEK_DIM = 0.5f // y apagada a la mitad
         const val MAX = 8
         const val LOOP = 2000 // vueltas de la tira «sin fin» (se parte a la mitad)

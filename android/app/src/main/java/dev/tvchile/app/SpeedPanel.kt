@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -19,8 +22,9 @@ import android.widget.TextView
  * el cuadro gris con la lista no le gustó). Va encima del video, sin ventana:
  *  - Celular: la velocidad en grande al centro con − y + a los lados (cambia al momento, el video sigue); X o tocar
  *    fuera cierra.
- *  - TV: seis tarjetas; izquierda/derecha marcan (blanca), OK la pone y cierra, Atrás cierra. La que está puesta, si no
- *    es la marcada, lleva el borde azul.
+ *  - TV (1.9.515, demo «5A»; las seis tarjetas de la 1.9.513 no le gustaron): el número grande al centro con la velocidad
+ *    anterior y la siguiente en gris a los lados y rayitas azules debajo; izquierda/derecha cambian al momento; OK o Atrás
+ *    cierran.
  * Las medidas son las de las demos, llevadas al tamaño real de la pantalla (igual en cualquier celular o TV).
  */
 @SuppressLint("ViewConstructor")
@@ -28,11 +32,11 @@ class SpeedPanel(ctx: Context, private val tv: Boolean, w: Int, h: Int, start: F
                  private val onSpeed: (Float) -> Unit, private val onClose: () -> Unit) : FrameLayout(ctx) {
     private val list = PlayerOptions.SPEEDS
     private val s = if (tv) minOf(w / 1000f, h / 563f) else minOf(w / 520f, h / 450f)
-    private var chosen = list.indexOf(start).let { if (it < 0) list.indexOf(1f) else it }
-    internal var at = chosen; private set
+    internal var at = list.indexOf(start).let { if (it < 0) list.indexOf(1f) else it }; private set
     private fun u(v: Number) = Math.round(v.toFloat() * s)
 
-    private val cards = ArrayList<LinearLayout>()
+    private var prev: TextView? = null
+    private var next: TextView? = null
     private var number: TextView? = null
     private var minus: View? = null
     private var plus: View? = null
@@ -48,9 +52,7 @@ class SpeedPanel(ctx: Context, private val tv: Boolean, w: Int, h: Int, start: F
         text = t; setTextSize(TypedValue.COMPLEX_UNIT_PX, size.toFloat() * s); setTextColor(color); includeFontPadding = false
         gravity = Gravity.CENTER; maxLines = 1; if (bold) typeface = Typeface.DEFAULT_BOLD
     }
-    private fun shape(color: Int, radius: Number, stroke: Int = 0) = GradientDrawable().apply {
-        setColor(color); cornerRadius = radius.toFloat() * s; if (stroke != 0) setStroke(u(3), stroke)
-    }
+    private fun shape(color: Int, radius: Number) = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() * s }
 
     // ---------- Celular: número grande con − y + ----------
     private fun buildPhone() {
@@ -88,49 +90,47 @@ class SpeedPanel(ctx: Context, private val tv: Boolean, w: Int, h: Int, start: F
         }, LayoutParams((52 * d).toInt(), (52 * d).toInt(), Gravity.TOP or Gravity.END).apply { topMargin = (14 * d).toInt(); marginEnd = (24 * d).toInt() })
     }
 
-    // ---------- TV: tarjetas ----------
+    // ---------- TV: el número grande, con la velocidad anterior y la siguiente en gris a los lados ----------
     private fun buildTv() {
-        background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF5000000.toInt(), 0xCC000000.toInt(), 0x99000000.toInt()))
-        addView(label("Velocidad", 30, true), LayoutParams(-2, -2).apply { leftMargin = u(56); topMargin = u(54) })
-        val row = LinearLayout(context)
-        list.forEachIndexed { i, v ->
-            val c = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true
-                contentDescription = PlayerOptions.speedName(v)
-                addView(label(PlayerOptions.speedShort(v), 37, true))
-                addView(label(NAMES[i], 18, false), LinearLayout.LayoutParams(-2, -2).apply { topMargin = u(8) })
-                setOnClickListener { at = i; ok() } // con el dedo (celular en modo TV)
-            }
-            cards.add(c)
-            row.addView(c, LinearLayout.LayoutParams(u(134), u(126)).apply { if (i > 0) marginStart = u(16) })
-        }
-        addView(row, LayoutParams(-2, -2, Gravity.CENTER))
+        setBackgroundColor(0x99000000.toInt())
+        setOnClickListener { onClose() } // con el dedo (celular en modo TV): tocar fuera
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isClickable = true }
+        box.addView(label("Velocidad", 20, true, 0xFFD6D6DA.toInt()))
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val grey = 0xFF9A9AA1.toInt()
+        prev = label("", 46, true, grey).apply { gravity = Gravity.END; contentDescription = "Más lento"; setOnClickListener { step(-1) } }
+        next = label("", 46, true, grey).apply { gravity = Gravity.START; contentDescription = "Más rápido"; setOnClickListener { step(1) } }
+        number = label("", 116, true).apply { letterSpacing = -0.03f }
+        row.addView(prev, LinearLayout.LayoutParams(u(160), -2))
+        row.addView(number, LinearLayout.LayoutParams(u(380), -2))
+        row.addView(next, LinearLayout.LayoutParams(u(160), -2))
+        box.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = u(22); bottomMargin = u(24) })
+        val line = LinearLayout(context)
+        for (i in list.indices) line.addView(View(context).also { marks.add(it) }, LinearLayout.LayoutParams(u(44), u(5)).apply { if (i > 0) marginStart = u(8) })
+        box.addView(line, LinearLayout.LayoutParams(-2, -2))
+        addView(box, LayoutParams(-2, -2, Gravity.CENTER))
     }
 
     private fun paint() {
-        cards.forEachIndexed { i, c ->
-            val on = i == at
-            c.background = shape(if (on) -1 else 0x24FFFFFF, 12, if (i == chosen && !on) 0xFF1E88E5.toInt() else 0)
-            (c.getChildAt(0) as TextView).setTextColor(if (on) 0xFF000000.toInt() else -1)
-            (c.getChildAt(1) as TextView).setTextColor(if (on) 0xFF3A3A3E.toInt() else 0xFFC8C8CC.toInt())
+        val now = PlayerOptions.speedShort(list[at])
+        // En la TV la «x» va más chica y gris (el número es lo que se lee de lejos)
+        number?.text = if (!tv) now else SpannableString(now).apply {
+            setSpan(RelativeSizeSpan(0.55f), now.length - 1, now.length, 0); setSpan(ForegroundColorSpan(0xFFD0D0D5.toInt()), now.length - 1, now.length, 0)
         }
-        number?.text = PlayerOptions.speedShort(list[at])
+        prev?.text = list.getOrNull(at - 1)?.let { PlayerOptions.speedShort(it) } ?: ""
+        next?.text = list.getOrNull(at + 1)?.let { PlayerOptions.speedShort(it) } ?: ""
         marks.forEachIndexed { i, m -> m.background = shape(if (i <= at) 0xFF1E88E5.toInt() else 0xFF77777C.toInt(), 2) }
         minus?.alpha = if (at == 0) 0.35f else 1f
         plus?.alpha = if (at == list.lastIndex) 0.35f else 1f
     }
 
-    /** Un paso a los lados. En el celular la velocidad cambia al momento; en la TV, al apretar OK. */
+    /** Un paso a los lados: la velocidad cambia al momento (el video sigue detrás). */
     private fun step(d: Int) {
         val to = (at + d).coerceIn(0, list.lastIndex)
         if (to == at) return
         at = to
-        if (!tv) { chosen = at; onSpeed(list[at]) }
+        onSpeed(list[at])
         paint()
-    }
-    private fun ok() {
-        if (chosen != at) { chosen = at; onSpeed(list[at]) }
-        onClose()
     }
 
     /** Teclas del control (o de un teclado): las maneja todas menos Atrás, volumen y play/pausa. */
@@ -140,7 +140,7 @@ class SpeedPanel(ctx: Context, private val tv: Boolean, w: Int, h: Int, start: F
             KeyEvent.KEYCODE_DPAD_LEFT -> if (down) step(-1)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) step(1)
             // Solo un OK apretado aquí: el que abrió el panel (o mantenido) no cuenta
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (down && e.repeatCount == 0) ok()
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (down && e.repeatCount == 0) onClose()
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {}
             else -> return false
         }
@@ -149,7 +149,6 @@ class SpeedPanel(ctx: Context, private val tv: Boolean, w: Int, h: Int, start: F
 
     companion object {
         const val TAG = "speedPanel"
-        private val NAMES = listOf("Muy lenta", "Lenta", "Normal", "Un poco más", "Rápida", "El doble")
         fun of(root: ViewGroup) = root.findViewWithTag<SpeedPanel>(TAG)
     }
 }

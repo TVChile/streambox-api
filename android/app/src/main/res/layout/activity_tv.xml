@@ -6,8 +6,7 @@
     android:id="@+id/tvRoot" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
 
     <!-- Portada: el banner de destacados. Es una tira de tarjetas que se desliza (12-12, el usuario: «el banner no se
-         desplaza como tal»): la del lugar fijo lleva el anillo blanco al enfocar y la siguiente se asoma apagada a la
-         derecha. Al bajar a la 2.ª fila se va hacia arriba (TvActivity.heroAway). Medidas puestas en código (TvBanner.place) -->
+         desplaza como tal»). 1.9.515: de borde a borde, fundido con el negro del menú y de las filas. Al bajar a la 2.ª fila se va hacia arriba (TvActivity.heroAway). Medidas puestas en código (TvBanner.place) -->
     <FrameLayout android:id="@+id/tvHero" android:layout_width="match_parent" android:layout_height="match_parent">
         <!-- El marco toma el foco (OK reproduce, izquierda/derecha deslizan); las tarjetas no se enfocan -->
         <FrameLayout android:id="@+id/tvBanner" android:layout_width="match_parent" android:layout_height="0dp" android:layout_gravity="top|start"
@@ -15,11 +14,8 @@
             android:descendantFocusability="blocksDescendants" android:clipChildren="false">
             <androidx.recyclerview.widget.RecyclerView android:id="@+id/tvBannerList" android:layout_width="match_parent" android:layout_height="match_parent"
                 android:clipToPadding="false" android:overScrollMode="never" android:focusable="false" android:scrollbars="none"/>
-            <!-- Anillo blanco fijo (por fuera de la tarjeta del lugar fijo, con un poco de aire): las tarjetas pasan por debajo -->
-            <View android:id="@+id/tvBannerRing" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
-                android:background="@drawable/pm_banner_ring" android:visibility="invisible"/>
             <LinearLayout android:id="@+id/tvDots" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end" android:orientation="horizontal" android:gravity="center_vertical"/>
+                android:layout_gravity="top|start" android:orientation="horizontal" android:gravity="center_vertical"/>
         </FrameLayout>
     </FrameLayout>
 

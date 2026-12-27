@@ -243,6 +243,12 @@ class CatalogoTest {
         izq(); loop.idleFor(java.time.Duration.ofMillis(900))
         assertTrue("izquierda en el primero abrió el menú", banner.hasFocus())
         assertTrue("no deslizó al anterior", bannerMeta(a) != antes)
+        // 1.9.515: derecha pasa a «Más información» sin deslizar, izquierda vuelve; dos derechas = el siguiente
+        fun der() { a.dispatchKeyEvent(android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT, 0)); loop.idleFor(java.time.Duration.ofMillis(900)) }
+        val aqui = bannerMeta(a)
+        der(); assertEquals(aqui, bannerMeta(a))
+        izq(); loop.idleFor(java.time.Duration.ofMillis(900)); assertEquals(aqui, bannerMeta(a))
+        der(); der(); assertTrue("derecha dos veces no deslizó", bannerMeta(a) != aqui)
         // Dos toques seguidos: al menú, sin mover el banner (14-12: antes deslizaba y volvía)
         val quieto = bannerMeta(a)
         izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600))
