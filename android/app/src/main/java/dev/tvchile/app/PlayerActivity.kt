@@ -1258,7 +1258,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         for (i in 0 until race.length()) race.optJSONObject(i)?.let { if (it.optInt("attempt", -1) >= 0) entries.add(it) }
         // Nuve+ (sus datos ya vinieron en `standby`): la principal y la de respaldo
         standby.values.forEach { sb -> if (entries.none { it.optInt("attempt") == sb.optInt("attempt") }) entries.add(sb) }
-        val list = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }.sortedBy { it.optInt("attempt") }
+        val open = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }.sortedBy { it.optInt("attempt") }
+        // 27-12 (el usuario: «si selecciono manualmente NetMirror tampoco abre con ella»): con una fuente elegida a mano corre
+        // SOLO ella (antes corrían también las que la app aún no conocía y podían ganarle)
+        val list = forcedSource?.let { f -> open.filter { it.optString("sourceId") == f }.ifEmpty { null } } ?: open
         // 1.9.343: el enlace ya preparado al abrir la ficha entra como opción YA RESUELTA de su fuente. Así la carrera
         // respeta la prioridad (CineCalidad por encima de GnulaHD): si CineCalidad tiene la película, la deja ganar; si
         // no, este enlace gana al instante, sin volver a sacarlo. Si su fuente ya no está en la carrera, no se usa.
@@ -2815,6 +2818,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         prepTried = true; fromPrep = false
         tried.clear(); runs.clear(); total = 0; standby.clear()
         failed = false; extractFailed = false; unsure = false; apiRetries = 0; serverSwitches = 0
+        // 27-12: elegida a mano se prueba de nuevo de verdad, aunque su servidor haya fallado antes en este título (antes
+        // quedaba vetado y se saltaba sin abrirla)
+        goneHosts = null; deadHosts = null; stallReopens = 0
         controls.visibility = View.GONE
         showStatus(if (showSources) "Cambiando a ${knownSources[id] ?: id}…" else "")
         load()

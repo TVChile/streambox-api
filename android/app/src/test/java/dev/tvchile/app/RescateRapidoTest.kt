@@ -118,6 +118,47 @@ class RescateRapidoTest {
         } finally { Thread.setDefaultUncaughtExceptionHandler(antes); lento.close(); bueno.close(); SlowHosts.reset(); SlowHosts.allowLocal = false }
     }
 
+    // 27-12 (el usuario: «si selecciono manualmente NetMirror tampoco abre con ella»): elegida a mano se abre ella, aunque
+    // su servidor esté anotado como lento y haya fallado antes en este título, y aunque la API ofrezca otra ya lista
+    @Test fun laElegidaAManoSeAbreAunqueEsteVetada() {
+        val video = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
+        val elegida = Srv("127.0.0.2") { _, out, s -> send(out, s, "video/mp4", video) }
+        var port = 0
+        val srv = Srv("127.0.0.1") { path, out, s ->
+            when {
+                path.startsWith("/v1/movies/tt7/play") -> send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/otra.mp4").put("contentType", "video/mp4")
+                    .put("source", "Otra").put("sourceId", "otra").put("attempt", 0).put("remaining", 1)
+                    .put("race", JSONArray().put(JSONObject().put("attempt", 1).put("url", "http://127.0.0.2:${elegida.port}/mia.mp4")
+                        .put("contentType", "video/mp4").put("source", "Mia").put("sourceId", "mia").put("verified", true))).toString().toByteArray())
+                path.startsWith("/otra.mp4") -> send(out, s, "video/mp4", video)
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            dev.tvchile.app.tv.SinRed.aplicar()
+            SlowHosts.init(ctx); SlowHosts.reset(); SlowHosts.allowLocal = true
+            SlowHosts.mark("127.0.0.2")
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt7").put("title", "Prueba")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup()
+            val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun campo(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }
+            fun url(): String? = campo("link").get(act)?.let { l -> l.javaClass.getDeclaredField("url").apply { isAccessible = true }.get(l) as String }
+            fun espera(fin: String) { val t = System.currentTimeMillis() + 12_000; while (url()?.endsWith(fin) != true && System.currentTimeMillis() < t) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(15) } }
+            espera("/otra.mp4")
+            assertTrue("no partió con la otra: ${url()}", url()?.endsWith("/otra.mp4") == true)
+            campo("goneHosts").set(act, "/movies/tt7" to hashSetOf("127.0.0.2:${elegida.port}"))
+            campo("knownSources").get(act).let { @Suppress("UNCHECKED_CAST") (it as MutableMap<String, String>).remove("otra") } // la app aún no conocía la otra
+            PlayerActivity::class.java.getDeclaredMethod("switchSource", String::class.java).apply { isAccessible = true }.invoke(act, "mia")
+            espera("/mia.mp4")
+            for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(10) }
+            assertEquals("no abrió con la elegida · ${campo("playErrors").get(act)}", "http://127.0.0.2:${elegida.port}/mia.mp4", url())
+            c.pause().stop().destroy(); loop.idle()
+        } finally { elegida.close(); srv.close(); SlowHosts.reset(); SlowHosts.allowLocal = false }
+    }
+
     // 12-12 (el usuario con «Animal»: «queda cargando y da error de sin internet»): la lista responde pero el servidor de
     // los trozos rechaza la conexión. Con internet en la casa eso es la FUENTE: 1 reintento y la siguiente (ya lista en la
     // carrera), nunca la pantalla «Sin conexión a internet» tras 6 reintentos
