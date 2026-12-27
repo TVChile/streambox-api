@@ -21,7 +21,7 @@ import { videoapiSearch } from './videoapi.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
 import { setPlayable, TRUSTED } from './verify.js';
-import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors } from './s3.js';
+import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors, probePart } from './s3.js';
 import { editActions } from './edits.js';
 
 export const MIFUENTE_ID = 'mifuente';
@@ -300,7 +300,8 @@ async function bucketById(c, id) {
   return b;
 }
 
-const corsOrigins = (c) => (c.cfg.allowedOrigins.length ? c.cfg.allowedOrigins : ['*']);
+// «null» (la app de TV) no es una web: con él B2 rechazaba la regla entera
+const corsOrigins = (c) => { const l = c.cfg.allowedOrigins.filter((o) => /^https?:/.test(o)); return l.length ? l : ['*']; };
 
 // ---------- Espacio por cuenta ----------
 // Lo gratis es por CUENTA, no por bucket (R2 y B2: 10 GB). Dos buckets de la misma cuenta comparten esos 10 GB:
@@ -308,6 +309,7 @@ const corsOrigins = (c) => (c.cfg.allowedOrigins.length ? c.cfg.allowedOrigins :
 // es "00x" + la cuenta (12 letras) + 10 más, y la clave maestra es la cuenta misma
 const FREE = { r2: 10e9, b2: 10e9 };
 const MARGIN = 50e6; // se deja un poco libre
+const ROOMY = 500e6; // «queda holgado»: se prefiere un bucket así (la suma de archivos no cuenta todo lo que cobra el proveedor)
 function accountOf(b) {
   if (b.kind === 'r2') return `r2:${String(b.host).split('.')[0]}`;
   if (b.kind === 'b2') {
@@ -558,30 +560,47 @@ const actions = {
     const partSize = Math.max(32 * 1024 * 1024, Math.ceil(size / 9000 / 1048576) * 1048576);
     const parts = Math.ceil(size / partSize);
     // Si no cabe en la cuenta del bucket elegido, va solo a otro bucket que sí tenga espacio (pedido del usuario:
-    // sin preguntar). Se elige la cuenta con más espacio libre; buckets sin límite conocido (otro S3) al final
+    // sin preguntar). Se elige la cuenta con más espacio libre; buckets sin límite conocido (otro S3) al final.
+    // 27-12: la suma de los archivos puede ser menos de lo que cuenta el proveedor (DemoSimps: 9,70 GB sumados y ya en su
+    // tope): se prefiere uno que quede holgado y, antes de entregarlo, se comprueba que reciba (probePart)
     const all = (await buckets(c)).filter((x) => x.secret);
     const acc = accountsOf(await sizes(all), body.pending || {});
-    const fits = (x) => acc.get(accountOf(x)).left - MARGIN >= size;
-    let moved = null;
-    if (!fits(b)) {
-      const other = all
-        .filter((x) => x.id !== b.id && fits(x))
-        .sort((x, y) => (acc.get(accountOf(x)).left === Infinity) - (acc.get(accountOf(y)).left === Infinity)
-          || acc.get(accountOf(y)).left - acc.get(accountOf(x)).left)[0];
-      if (!other) {
-        const left = Math.max(0, ...[...acc.values()].map((a) => (a.left === Infinity ? 0 : a.left - MARGIN)));
-        throw new Error(`No cabe en ningún bucket: el video pesa ${(size / 1e9).toFixed(2)} GB y lo más libre que queda es ${(left / 1e9).toFixed(2)} GB. Agrega otro bucket o borra algo.`);
+    const left = (x) => acc.get(accountOf(x)).left;
+    // Buckets que ya rechazaron esta subida (los manda la app): ni ellos ni los de su misma cuenta
+    const avoid = new Set((Array.isArray(body.avoid) ? body.avoid : []).map(Number));
+    const fullAcc = new Set(all.filter((x) => avoid.has(x.id)).map(accountOf));
+    const rank = (x) => (left(x) - ROOMY >= size ? 0 : 1) * 4 + (x.id === b.id ? 0 : left(x) === Infinity ? 2 : 1);
+    const order = all
+      .filter((x) => left(x) - MARGIN >= size)
+      .sort((x, y) => rank(x) - rank(y) || (left(x) === left(y) ? 0 : left(y) - left(x)));
+    const asked = b;
+    let uploadId = null, cors = true, why = null;
+    for (const x of order) {
+      if (fullAcc.has(accountOf(x))) continue;
+      try {
+        cors = await setCors(x, corsOrigins(c));
+      } catch (err) {
+        cors = err.message;
       }
-      moved = b.name;
-      b = other;
+      let id = null, bad;
+      try {
+        id = await createMultipart(x, key, String(body.type || '') || null);
+        bad = await probePart(x, key, id);
+      } catch (err) {
+        bad = { message: err.message };
+      }
+      if (!bad) { b = x; uploadId = id; break; }
+      if (id) await abortMultipart(x, key, id).catch(() => false);
+      if (bad.full) fullAcc.add(accountOf(x));
+      else why = `${x.name}: ${bad.message}`;
     }
-    let cors = true;
-    try {
-      await setCors(b, corsOrigins(c));
-    } catch (err) {
-      cors = err.message;
+    if (!uploadId) {
+      const most = Math.max(0, ...all.filter((x) => !fullAcc.has(accountOf(x))).map((x) => (left(x) === Infinity ? 0 : left(x) - MARGIN)));
+      const full = all.filter((x) => fullAcc.has(accountOf(x))).map((x) => x.name);
+      throw new Error(why ? `Ningún bucket recibió el video (${why})`
+        : `No queda espacio en tus buckets: el video pesa ${(size / 1e9).toFixed(2)} GB y lo más libre que queda es ${(most / 1e9).toFixed(2)} GB${full.length ? ` (${full.join(', ')}: lleno)` : ''}. Agrega otro bucket o borra algo.`);
     }
-    const uploadId = await createMultipart(b, key, String(body.type || '') || null);
+    const moved = b.id === asked.id ? null : asked.name;
     return { key, uploadId, partSize, parts, cors, bucket: b.id, bucketName: b.name, moved };
   },
 

@@ -103,6 +103,15 @@ export async function presignParts(b, key, uploadId, from, to) {
   return out;
 }
 
+// ¿El bucket recibe de verdad? Manda 4 bytes como parte 1 (la parte 1 real la reemplaza después). Un bucket que llegó a su
+// tope abre la subida pero rechaza las partes, y corta la conexión a mitad («Broken pipe» en la app, 27-12). null = recibe
+export async function probePart(b, key, uploadId) {
+  const res = await s3Fetch(b, 'PUT', { key, query: { partNumber: 1, uploadId }, body: 'test' });
+  if (res.ok) return null;
+  const text = await res.text().catch(() => '');
+  return { full: /cap exceeded|quota|insufficient|storage limit/i.test(text), message: tag(text, 'Message') || `HTTP ${res.status}` };
+}
+
 export async function completeMultipart(b, key, uploadId, parts) {
   const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const body = `<CompleteMultipartUpload>${parts.map(([n, etag]) => `<Part><PartNumber>${n}</PartNumber><ETag>${xmlEsc(etag)}</ETag></Part>`).join('')}</CompleteMultipartUpload>`;

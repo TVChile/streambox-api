@@ -79,7 +79,12 @@ internal class Downloader(
     /** La caché del servidor entregó solo una parte de un trozo pedido entero. */
     private class PartialCached : IOException("trozo incompleto")
 
+    /** Una parte que el bucket no recibió, y el bucket al que no se le insiste más (se sigue en otro). */
+    private class PartFailed(msg: String) : IOException(msg)
+    private class BucketRejected(val bucket: Int, msg: String) : IOException(msg)
+
     companion object {
+        private const val FULL = "tu bucket está lleno"
         internal const val CONNS = 6
         internal const val CHUNK = 8L * 1024 * 1024
         private const val MIN_SPLIT = 1L * 1024 * 1024
@@ -109,6 +114,7 @@ internal class Downloader(
             is javax.net.ssl.SSLException -> "falló la conexión segura con el servidor del video"
             else -> if (e.message?.let { it.contains("ENOSPC") || it.contains("No space left", true) } == true)
                 "no queda espacio en el equipo para el video. Libera espacio y vuelve a intentarlo"
+            else if (e.message?.contains(Regex("broken pipe|connection reset|ECONNRESET", RegexOption.IGNORE_CASE)) == true) "se cortó la conexión. Prueba de nuevo"
             else if (e.message?.contains("ENOENT") == true) "se borró el archivo a medias. Vuelve a tocar Descargar"
             else e.message?.takeIf { it.isNotBlank() } ?: "error desconocido"
         }
@@ -852,9 +858,26 @@ internal class Downloader(
             if (b.optBoolean("ok")) { bucketId = b.optInt("id"); break }
         }
         if (bucketId < 0) throw IOException("no tienes ningún bucket en Mi fuente (agrégalo en la web, en /mifuente)")
+        // 27-12 (el usuario: «si queda espacio en un bucket debe usar el que tenga»): si el bucket llegó a su tope o no recibe,
+        // la subida se abre de nuevo en otro, con lo ya bajado (hasta que la API diga que no queda ninguno)
+        val avoid = JSONArray()
+        while (true) {
+            try { return uploadTo(bucketId, size, name, mime, avoid) } catch (e: BucketRejected) {
+                check()
+                android.util.Log.i("Descargar", "el bucket ${e.bucket} no recibió: ${e.message}")
+                sent.set(0); avoid.put(e.bucket); lastReject = e
+            }
+        }
+    }
+    private var lastReject: BucketRejected? = null
+
+    private fun uploadTo(asked: Int, size: Long, name: String, mime: String, avoid: JSONArray) {
+        var bucketId = asked
         check()
-        val start = api(JSONObject().put("action", "uploadStart").put("bucket", bucketId)
+        val start = api(JSONObject().put("action", "uploadStart").put("bucket", bucketId).put("avoid", avoid)
             .put("name", name).put("size", size).put("type", mime).put("folder", "descargas"))
+        // Una API que no conoce «avoid» volvería a dar el mismo
+        if ((0 until avoid.length()).any { avoid.optInt(it) == start.optInt("bucket", -1) }) throw IOException(lastReject?.message ?: "el bucket no recibe el video")
         if (start.has("error")) throw IOException(start.optJSONObject("error")?.optString("message") ?: "no se pudo abrir la subida")
         // Si no cabía, la API la abrió en otro bucket: se sigue con ESE (antes se firmaban las partes con el pedido)
         bucketId = start.optInt("bucket", bucketId)
@@ -895,7 +918,7 @@ internal class Downloader(
             }
             threads.forEach { it.join() }
             check()
-            errs.firstOrNull()?.let { throw it }
+            errs.firstOrNull()?.let { throw if (it is PartFailed) BucketRejected(bucketId, it.message!!) else it }
             val parts = JSONArray()
             etags.keys.sorted().forEach { n -> parts.put(JSONArray().put(n).put(etags[n])) }
             val done = api(JSONObject().put("action", "uploadDone").put("bucket", bucketId)
@@ -954,20 +977,33 @@ internal class Downloader(
                     if (r.isSuccessful && etag != null) return etag
                     sent.addAndGet(-counted.getAndSet(0))
                     if (r.code() == 403) fresh = true // el enlace firmado venció: se pide otro
-                    if (++tries > 6) throw IOException("el bucket rechazó una parte (HTTP ${r.code()})")
+                    if (!r.isSuccessful && isFull(r)) throw PartFailed(FULL)
+                    if (++tries > 6) throw PartFailed("el bucket rechazó una parte (HTTP ${r.code()})")
                 }
             } catch (e: Cancelled) {
+                throw e
+            } catch (e: PartFailed) {
                 throw e
             } catch (e: IOException) {
                 sent.addAndGet(-counted.getAndSet(0))
                 if (stopped) throw Cancelled()
-                if (++tries > 6) throw e
+                // Un bucket lleno responde y corta mientras se envía («Broken pipe»): no se alcanza a leer por qué. Se le
+                // mandan 4 bytes para saberlo (si los recibe, la parte de verdad los reemplaza)
+                if (bucketSaysFull(url)) throw PartFailed(FULL)
+                if (++tries > 6) throw if (homeOnline()) PartFailed("se cortó la conexión con el bucket") else e
             } finally {
                 calls.remove(call)
             }
             pause(tries)
         }
     }
+
+    private fun isFull(r: Response): Boolean =
+        runCatching { r.peekBody(8192).string() }.getOrDefault("").contains(Regex("cap exceeded|quota|insufficient|storage limit", RegexOption.IGNORE_CASE))
+    private fun bucketSaysFull(url: String): Boolean = runCatching {
+        client.newCall(Request.Builder().url(url).put(RequestBody.create(null, "test".toByteArray())).build()).execute().use { !it.isSuccessful && isFull(it) }
+    }.getOrDefault(false)
+    private fun homeOnline() = runCatching { dev.tvchile.app.tv.NetWatch.online(ctx) }.getOrDefault(true)
 
     // Llama a /v1/mifuente con la clave de la API (cuerpo JSON)
     private fun api(body: JSONObject): JSONObject {

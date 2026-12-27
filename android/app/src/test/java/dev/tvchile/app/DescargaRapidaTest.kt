@@ -43,6 +43,8 @@ class DescargaRapidaTest {
     @Volatile private var noRange = false
     @Volatile private var limit429 = 0 // > 0: con más conexiones a la vez que esto, 429
     @Volatile private var bytesPerSec = 2L * 1024 * 1024
+    @Volatile private var fullBucket = false // el primer bucket (9) está lleno y corta; el otro (10) recibe
+    @Volatile private var noneLeft = false
     private var assigned: JSONObject? = null
     private var done: JSONArray? = null
     private var aborted = false
@@ -84,6 +86,13 @@ class DescargaRapidaTest {
         val (method, path) = first.split(' ').let { it[0] to it[1] }
         val h = HashMap<String, String>()
         while (true) { val l = readLine(input); if (l.isEmpty()) break; h[l.substringBefore(':').trim().lowercase()] = l.substringAfter(':').trim() }
+        // Como Backblaze lleno: responde 403 y corta sin leer lo que se envía (la app ve «Broken pipe»)
+        if (method == "PUT" && fullBucket && path.contains("b=9&")) {
+            val m = "<Error><Code>AccessDenied</Code><Message>Cannot upload files, storage cap exceeded.</Message></Error>"
+            if (h["content-length"]!!.toInt() < 100) input.read(ByteArray(100))
+            so.getOutputStream().apply { write("HTTP/1.1 403 X\r\nContent-Length: ${m.length}\r\nConnection: close\r\n\r\n$m".toByteArray()); flush() }
+            return
+        }
         val body = h["content-length"]?.toInt()?.let { n -> ByteArray(n).also { var o = 0; while (o < n) { val k = input.read(it, o, n - o); if (k < 0) break; o += k } } } ?: ByteArray(0)
         val out = so.getOutputStream()
         fun send(code: Int, bytes: ByteArray, extra: String = "", slow: Boolean = false) {
@@ -103,10 +112,11 @@ class DescargaRapidaTest {
                 val r = when (j.getString("action")) {
                     "state" -> JSONObject().put("buckets", JSONArray().put(JSONObject().put("id", 7).put("ok", true)))
                     "uploadStart" -> JSONObject().put("key", "descargas/" + j.getString("name")).put("uploadId", "U1")
-                        .put("partSize", 4 * 1024 * 1024).put("parts", 1).put("bucket", 9) // la API la movió a otro bucket
+                        .put("partSize", 4 * 1024 * 1024).put("parts", 1).put("bucket", if ((j.optJSONArray("avoid")?.length() ?: 0) > 0) 10 else 9) // la API la movió a otro bucket
+                        .let { if (noneLeft && (j.optJSONArray("avoid")?.length() ?: 0) > 0) JSONObject().put("error", JSONObject().put("message", "No queda espacio en tus buckets")) else it }
                     "uploadUrls" -> {
-                        assertEquals(9, j.getInt("bucket"))
-                        val a = JSONArray(); for (n in j.getInt("from")..j.getInt("to")) a.put("$base/s3/part?n=$n")
+                        if (!fullBucket) assertEquals(9, j.getInt("bucket"))
+                        val a = JSONArray(); for (n in j.getInt("from")..j.getInt("to")) a.put("$base/s3/part?b=${j.getInt("bucket")}&n=$n")
                         JSONObject().put("urls", a)
                     }
                     "uploadDone" -> { done = j.getJSONArray("parts"); JSONObject().put("ok", true) }
@@ -204,6 +214,20 @@ class DescargaRapidaTest {
         assertTrue("quedó la carpeta de trabajo", ctx.noBackupFilesDir.listFiles().orEmpty().none { it.name.startsWith("dl_") })
     }
 
+    // 27-12 (el usuario con foto: «Broken pipe»): el bucket llegó a su tope → sigue sola en el otro
+    @Test fun bucketLlenoSigueEnOtro() {
+        fullBucket = true
+        val (msg, _) = runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true))
+        assertTrue(msg, msg.startsWith("Listo"))
+        assertArrayEquals(file, uploaded())
+        assertEquals(10, assigned!!.getInt("bucket"))
+        assertTrue("no soltó las partes del lleno", aborted)
+    }
+    @Test fun sinEspacioEnNingunBucketLoDice() {
+        fullBucket = true; noneLeft = true
+        val e = runCatching { runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true)) }.exceptionOrNull()!!
+        assertTrue(Downloader.why(e), Downloader.why(e).contains("No queda espacio en tus buckets"))
+    }
     @Test fun nuvePorUnaSolaConexion() {
         bytesPerSec = 8L * 1024 * 1024
         val (msg, _) = runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true, nuve = true))
