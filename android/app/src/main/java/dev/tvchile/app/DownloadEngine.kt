@@ -86,6 +86,9 @@ internal class Downloader(
     companion object {
         private const val FULL = "tu bucket está lleno"
         internal const val CONNS = 6
+        internal const val WIDE_CONNS = 16 // servidores que entregan poco POR conexión (27-12)
+        private const val SLOW_CONN = 500L * 1024 // bytes/s: con menos que esto por conexión se abren más
+        @Volatile internal var testGrowMs = 4000L
         internal const val CHUNK = 8L * 1024 * 1024
         private const val MIN_SPLIT = 1L * 1024 * 1024
         internal const val UP_CONNS = 4
@@ -102,7 +105,7 @@ internal class Downloader(
         /** Cliente de las descargas: HTTP/1.1 con su propio guardado de conexiones (mismo DNS e interceptores). */
         private val client: OkHttpClient by lazy {
             Net.client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).eventListener(EventListener.NONE)
-                .connectionPool(ConnectionPool(12, 1, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(20, 1, TimeUnit.MINUTES))
                 .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
                 .build()
         }
@@ -169,10 +172,12 @@ internal class Downloader(
     private lateinit var tmp: File
     private lateinit var dir: File
 
-    // Cuántas conexiones: Nuve+ 1 (REGLA 4), servidores que castigan varias (Vidara) 2, el resto 6
+    // Cuántas conexiones: Nuve+ 1 (REGLA 4), servidores que castigan varias (Vidara) 2, los que entregan poco por
+    // conexión (archive.org, Vimeos) 16, el resto 6 (y suben a 16 solas si cada una rinde poco: grow)
     private val conns = when {
         job.isNuve -> 1
         ParallelHttpDataSource.isCrowdShy(job.headers) -> 2
+        ParallelHttpDataSource.isWide(Uri.parse(job.url).host, job.headers) -> WIDE_CONNS
         else -> CONNS
     }
     @Volatile private var allowed = conns
@@ -197,6 +202,9 @@ internal class Downloader(
     }
 
     // ---------- Todo ----------
+    /** Cuánto tardó cada cosa (para el registro: ¿frenó la bajada o la subida?). */
+    @Volatile var summary = ""; private set
+
     /** Hace la descarga (y la subida / copia) y devuelve el mensaje final. Lanza Cancelled o el error. */
     fun run(): String {
         // 27-12: en una carpeta de la app que Android no toca. Antes iba en la caché, que el sistema borra solo cuando queda
@@ -212,6 +220,8 @@ internal class Downloader(
         var upErr: Throwable? = null
         var phErr: Throwable? = null
         var where: String? = null
+        val startedAt = System.nanoTime()
+        fun secs() = (System.nanoTime() - startedAt) / 1_000_000_000L
         val ready: (String) -> Unit = { ext ->
             val name = safeName(job.fileBase) + ext
             val mime = mimeOf(ext)
@@ -226,10 +236,12 @@ internal class Downloader(
             try {
                 if (job.hls) hls(ready) else direct(ready)
                 finished()
+                summary = "${have / 1_000_000} MB, bajado en ${secs()} s de " + (servers.filter { it.rate > 0 }.joinToString { "${Uri.parse(it.url).host} ${(it.rate / 1024).toInt()} KB/s por conexión" }.ifEmpty { "HLS" }) + ", $allowed conexiones"
             } catch (e: Throwable) {
                 fail(e)
             }
             up?.join(); ph?.join()
+            if (job.toBucket) summary += " · subido a los ${secs()} s"
             if (fatal != null || cancelled()) {
                 (fatal ?: Cancelled()).let { throw it }
             }
@@ -293,6 +305,8 @@ internal class Downloader(
             hint(total); totalGuess = total
             ready(ext.ifEmpty { ".mp4" })
             calls.remove(call); chunkCalls.add(call)
+            servers = listOf(Server(job.url))
+            findTwin(r.request().url().toString(), total)
             parallel(total, r, call)
             return
         }
@@ -362,6 +376,50 @@ internal class Downloader(
         }
     }
 
+    // ---------- De dónde se baja (27-12, el usuario: «la descarga es superlenta») ----------
+    // archive.org guarda cada archivo en dos servidores gemelos y uno puede ir 40 veces más rápido que el otro: se usan
+    // los dos y cada parte va al que rinde más. Una parte que ya iba en el lento se suelta y sigue donde quedó en el rápido
+    private class Server(val url: String) {
+        @Volatile var rate = 0.0 // bytes/s por conexión (0 = sin medir)
+        @Volatile var badUntil = 0L // no contesta o rechaza: hasta entonces se usa el otro
+        val dead get() = badUntil > System.nanoTime() / 1_000_000
+        fun rest(ms: Long) { badUntil = System.nanoTime() / 1_000_000 + ms }
+        @Synchronized fun note(v: Double) { rate = if (rate == 0.0) v else rate * 0.7 + v * 0.3 }
+    }
+    /** Se dejó un servidor lento a mitad de una parte: se sigue en el otro. */
+    private class Slow : IOException("servidor lento")
+    @Volatile private var servers = listOf<Server>()
+
+    private fun findTwin(real: String, total: Long) {
+        val u = FileParts.twinOf(real) ?: return
+        Thread({
+            val call = client.newCall(req(u, "bytes=0-${MIN_SPLIT - 1}")) // 1 MB: de paso se mide cuánto rinde
+            chunkCalls.add(call)
+            // Solo si es el mismo archivo (pesa lo mismo). Nadie espera esto: mientras tanto se baja del de siempre
+            runCatching { call.execute().use { r ->
+                if (r.code() == 206 && r.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull() == total) {
+                    val t0 = System.nanoTime()
+                    val input = r.body()!!.byteStream()
+                    val buf = ByteArray(BUF)
+                    var n = 0L
+                    while (System.nanoTime() - t0 < 2_000_000_000L) { val k = input.read(buf); if (k < 0) break; n += k }
+                    servers = servers + Server(u).apply { note(n / maxOf((System.nanoTime() - t0) / 1e9, 0.05)) }
+                }
+            } }
+            chunkCalls.remove(call)
+        }, "descarga-gemelo").apply { isDaemon = true; start() }
+    }
+
+    private fun other(s: Server) = servers.firstOrNull { it !== s && !it.dead }
+    private fun pick(idx: Int): Server {
+        val l = servers.filter { !it.dead }.ifEmpty { servers.take(1) }
+        if (l.size < 2) return l[0]
+        val (a, b) = l
+        if (a.rate == 0.0 || b.rate == 0.0) return l[idx % 2]
+        // Parecidos: mitad y mitad (más conexiones en total rinden más). Si no, todo al que rinde más
+        return if (a.rate > b.rate * 2) a else if (b.rate > a.rate * 2) b else l[idx % 2]
+    }
+
     // ---------- Partes a la vez ----------
     private class Chunk(val start: Long, @Volatile var pos: Long, @Volatile var end: Long) { var busy = false }
 
@@ -408,17 +466,26 @@ internal class Downloader(
             raf.setLength(total)
             val ch = raf.channel
             val errs = Collections.synchronizedList(mutableListOf<Throwable>())
-            val threads = (1 until conns).map { k ->
-                Thread({
-                    try { chunkWorker(k, plan, ch, null) } catch (e: Throwable) { errs.add(e); if (e !is RangeIgnored) fail(e) else cancelWorkers() }
-                }, "descarga-$k").apply { start() }
-            }
+            fun worker(k: Int) = Thread({
+                try { chunkWorker(k, plan, ch, null) } catch (e: Throwable) { errs.add(e); if (e !is RangeIgnored) fail(e) else cancelWorkers() }
+            }, "descarga-$k").apply { start() }
+            val threads = Collections.synchronizedList((1 until conns).map { worker(it) }.toMutableList())
+            // Cada conexión rinde poco y el servidor no se ha quejado: se abren más
+            val grower = if (conns != CONNS) null else Thread({
+                val until = System.nanoTime() + testGrowMs * 1_000_000
+                while (System.nanoTime() < until) { if (stopped || ignoringRange || plan.complete()) return@Thread; Thread.sleep(100) }
+                val best = servers.maxOfOrNull { it.rate } ?: 0.0
+                if (best <= 0.0 || best >= SLOW_CONN || reducedAt != 0L) return@Thread
+                allowed = WIDE_CONNS
+                for (k in CONNS until WIDE_CONNS) threads.add(worker(k))
+            }, "descarga-mas").apply { start() }
             try {
                 chunkWorker(0, plan, ch, Triple(first, firstResp, firstCall))
             } catch (e: Throwable) {
                 errs.add(e); if (e !is RangeIgnored) fail(e) else cancelWorkers()
             }
-            threads.forEach { it.join() }
+            grower?.join()
+            threads.toList().forEach { it.join() }
             fatal?.let { throw it }
             check()
             if (errs.none { it is RangeIgnored }) {
@@ -461,21 +528,26 @@ internal class Downloader(
                     if (ignoringRange) throw RangeIgnored()
                     if (pending == null && fromCache(c, ch)) { advance(plan.contiguous()); break }
                     val before = c.pos
+                    val srv = if (pending != null) servers[0] else pick(idx)
                     inFlight.incrementAndGet()
                     val askedAt = System.nanoTime()
                     try {
                         try {
                             val (r, call) = pending?.let { it.second to it.third } ?: run {
-                                val cl = client.newCall(req(job.url, "bytes=${c.pos}-${c.end - 1}"))
+                                val cl = client.newCall(req(srv.url, "bytes=${c.pos}-${c.end - 1}"))
                                 chunkCalls.add(cl)
                                 if (stopped || ignoringRange) cl.cancel()
                                 try { cl.execute() to cl } catch (e: IOException) { chunkCalls.remove(cl); throw e }
                             }
                             pending = null
-                            try { readChunk(r, c, ch, plan) } finally { r.close(); chunkCalls.remove(call) }
+                            try { readChunk(r, c, ch, plan, srv) } finally { r.close(); chunkCalls.remove(call) }
                         } finally { inFlight.decrementAndGet() }
+                    } catch (e: Slow) {
+                        tries = 0
                     } catch (e: Refused) {
                         if (stopped) throw Cancelled()
+                        // Uno de los dos no lo entrega: se sigue solo con el otro
+                        if ((e.code == 401 || e.code == 403) && other(srv) != null) { srv.rest(3600_000); continue }
                         if (refused(e.code, askedAt)) {
                             if (idx >= allowed) { plan.release(c); return }
                             pause(1)
@@ -493,6 +565,7 @@ internal class Downloader(
                         if (ignoringRange) throw RangeIgnored()
                         if (c.pos > before) tries = 0
                         if (++tries > TRIES) throw e
+                        if (tries >= 2 && other(srv) != null) { srv.rest(30_000); continue } // no contesta: un rato con el otro
                         pause(tries)
                     }
                 }
@@ -502,7 +575,7 @@ internal class Downloader(
         }
     }
 
-    private fun readChunk(r: Response, c: Chunk, ch: FileChannel, plan: Plan) {
+    private fun readChunk(r: Response, c: Chunk, ch: FileChannel, plan: Plan, srv: Server) {
         val code = r.code()
         if (code == 401 || code == 403 || code == 429 || code == 503) throw Refused(code)
         if (ParallelHttpDataSource.isWhole(code, r.header("Content-Range"))) throw RangeIgnored()
@@ -512,11 +585,21 @@ internal class Downloader(
         val input = r.body()!!.byteStream()
         val buf = ByteArray(BUF)
         var k = 0
+        var t0 = System.nanoTime()
+        var bytes = 0L
         while (true) {
             check()
             val n = input.read(buf)
             if (n < 0) break
             var done: Boolean
+            bytes += n
+            val dt = (System.nanoTime() - t0) / 1e9
+            if (dt >= 1.0) {
+                val now = bytes / dt
+                srv.note(now); t0 = System.nanoTime(); bytes = 0
+                // El otro servidor rinde mucho más: se deja este y la parte sigue allá
+                if ((other(srv)?.rate ?: 0.0) > maxOf(now, srv.rate) * 3) throw Slow()
+            }
             synchronized(c) {
                 val w = minOf(n.toLong(), c.end - c.pos).toInt()
                 if (w > 0) {
@@ -532,6 +615,9 @@ internal class Downloader(
             if (++k % 16 == 0) advance(plan.contiguous())
         }
         advance(plan.contiguous())
+        // Terminó antes de 1 s: igual se mide (un servidor rápido baja la parte entera en menos)
+        val dt = (System.nanoTime() - t0) / 1e9
+        if (bytes > 512 * 1024 && dt > 0) srv.note(bytes / maxOf(dt, 0.01))
         if (c.pos < c.end) throw IOException("se cortó")
     }
 

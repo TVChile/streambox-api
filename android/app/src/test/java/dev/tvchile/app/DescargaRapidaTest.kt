@@ -45,6 +45,8 @@ class DescargaRapidaTest {
     @Volatile private var bytesPerSec = 2L * 1024 * 1024
     @Volatile private var fullBucket = false // el primer bucket (9) está lleno y corta; el otro (10) recibe
     @Volatile private var noneLeft = false
+    @Volatile private var twinOther = false
+    private val twinBytes = AtomicLong()
     private var assigned: JSONObject? = null
     private var done: JSONArray? = null
     private var aborted = false
@@ -70,7 +72,7 @@ class DescargaRapidaTest {
         }
     }
 
-    @After fun down() { Downloader.testFastRetry = false; Downloader.testPhoneDir = null; srv.close() }
+    @After fun down() { Downloader.testFastRetry = false; Downloader.testGrowMs = 4000; FileParts.testTwin = null; Downloader.testPhoneDir = null; srv.close() }
     private val phoneDir get() = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "telefono")
 
     private fun readLine(i: InputStream): String {
@@ -133,6 +135,12 @@ class DescargaRapidaTest {
                 send(200, ByteArray(0), "ETag: \"e$n\"\r\n")
             }
             path.startsWith("/video.mkv") -> video(h["range"], ::send)
+            path.startsWith("/twin.mkv") -> { // el gemelo: mismo archivo, mucho más rápido (o otro archivo)
+                val (a, z) = h["range"]!!.removePrefix("bytes=").split('-').let { (x, y) -> x.toInt() to y.toInt() }
+                val b = file.copyOfRange(a, minOf(z + 1, file.size))
+                if (!twinOther) twinBytes.addAndGet(b.size.toLong())
+                send(206, if (twinOther) ByteArray(b.size) else b, "Content-Range: bytes $a-$z/${if (twinOther) 999 else file.size}\r\n")
+            }
             path == "/m.m3u8" -> send(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhi.m3u8\n".toByteArray())
             path == "/hi.m3u8" -> {
                 val sb = StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\n")
@@ -200,6 +208,35 @@ class DescargaRapidaTest {
         assertEquals(9, assigned!!.getInt("bucket"))
         val saved = java.io.File(phoneDir, "Película de prueba.mkv")
         assertArrayEquals(file, saved.readBytes())
+    }
+
+    // 27-12 (el usuario: «la descarga es superlenta»): archive.org lento y su gemelo rápido
+    @Test fun gemeloRapidoSalvaLaDescarga() {
+        bytesPerSec = 150 * 1024 // 40 MB con 6 conexiones: ~45 s
+        FileParts.testTwin = { it.replace("/video.mkv", "/twin.mkv") }
+        val (msg, ms) = runJob(job("$base/video.mkv", hls = false, toPhone = true, toBucket = true))
+        assertTrue(msg, msg.startsWith("Listo"))
+        println("GEMELO $ms ms, ${twinBytes.get() / 1048576} MB del rápido")
+        assertTrue("tardó $ms ms", ms < 12_000)
+        assertArrayEquals(file, uploaded())
+        assertArrayEquals(file, java.io.File(phoneDir, "Película de prueba.mkv").readBytes())
+    }
+    @Test fun gemeloConOtroArchivoNoSeUsa() {
+        twinOther = true
+        FileParts.testTwin = { it.replace("/video.mkv", "/twin.mkv") }
+        val (msg, _) = runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true))
+        assertTrue(msg, msg.startsWith("Listo"))
+        assertArrayEquals(file, uploaded())
+    }
+    // Sin gemelo: si cada conexión rinde poco se abren más
+    @Test fun servidorLentoAbreMasConexiones() {
+        bytesPerSec = 300 * 1024
+        Downloader.testGrowMs = 2500
+        val (msg, ms) = runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true))
+        assertTrue(msg, msg.startsWith("Listo"))
+        println("ANCHO $ms ms, ${maxActive.get()} conexiones")
+        assertTrue("conexiones: ${maxActive.get()}", maxActive.get() in 12..16)
+        assertArrayEquals(file, uploaded())
     }
 
     // 27-12: con poco espacio Android vacía la caché de la app a mitad de la descarga; antes fallaba con «ENOENT»

@@ -90,6 +90,7 @@ class DownloadService : Service() {
                     val d = Downloader(applicationContext, job, { cancelActive }) { text, pct -> note(text, maxOf(0, pct), pct < 0) }
                     running = d
                     val done = d.run()
+                    dev.tvchile.app.tv.LiveSearch.diagPublic(applicationContext, "descarga", "listo: ${job.label} · ${d.summary}")
                     toast(done)
                     note(done, 100, false, ongoing = false)
                 } catch (e: Downloader.Cancelled) {
