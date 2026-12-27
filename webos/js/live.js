@@ -135,15 +135,30 @@
   }
 
   // ---------- pantalla de carga ----------
+  // Fondo (27-12, pedido del usuario; LiveActivity.paintLoadArt): la imagen del programa y, si no trae, lo elegido en /tv
+  // para ese canal: gris (de fábrica), degradado de dos colores o la imagen de fondo del canal
+  var loadArtOf = null;
+  function paintLoadArt(ch) {
+    var slot = Epg.slotFor(ch), own = ch.loadBg === 'img' ? ch.image : null, art = (slot && slot.now && slot.now.image) || own;
+    loadArtOf = ch;
+    setLoadArt(ch, art);
+    if (!art) return;
+    var im = new Image();
+    im.onerror = function () { if (loadArtOf === ch) setLoadArt(ch, art !== own ? own : null); };
+    im.src = art;
+  }
+  function setLoadArt(ch, art) {
+    var la = $('loadArt'), g = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/i.exec(ch.loadBg || '');
+    la.style.backgroundImage = art ? 'url("' + art + '")' : g ? 'linear-gradient(135deg, ' + g[1] + ', ' + g[2] + ')' : 'none';
+    la.style.backgroundColor = art ? '#000' : '#2B2B2F';
+    la.classList.toggle('blur', !!art);
+    la.classList.toggle('flat', !art);
+  }
   function showLoadCard(ch) {
     stopDownSound();
     var lc = $('loadCard'); lc.classList.remove('hidden'); lc.style.opacity = '1';
     $('loadErr').classList.add('hidden'); $('loadPulse').classList.remove('hidden');
-    var slot = Epg.slotFor(ch), art = (slot && slot.now && slot.now.image) || ch.image;
-    var la = $('loadArt');
-    la.style.backgroundImage = art ? 'url("' + art + '")' : 'none';
-    la.style.backgroundColor = art ? '#000' : colorFor(ch);
-    la.classList.toggle('blur', !!art);
+    paintLoadArt(ch);
     var logo = $('loadLogo'), nm = $('loadName'), wl = ch.whiteLogoSvg || ch.whiteLogo;
     if (wl) { logo.classList.remove('hidden'); nm.classList.add('hidden'); logo.style.height = (143 * ch.whiteLogoScale / 100) + 'px'; logoImg(logo, wl); }
     else { logo.classList.add('hidden'); nm.classList.remove('hidden'); nm.textContent = ch.name; }
@@ -721,7 +736,7 @@
     Epg.ensure(onEpg);
     if (mode === 'guide') bindEpgRows();
   }, 60000);
-  function onEpg() { bindEpgRows(); if (mode === 'guide') paintHero(); }
+  function onEpg() { bindEpgRows(); if (loadArtOf && !$('loadCard').classList.contains('hidden')) paintLoadArt(loadArtOf); if (mode === 'guide') paintHero(); }
 
   // ---------- arranque ----------
   function tuneLast() {

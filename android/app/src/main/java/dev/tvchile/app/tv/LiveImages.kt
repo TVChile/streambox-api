@@ -86,6 +86,26 @@ object LiveImages {
     // Imagen de arriba (y de la franja) del canal: la del programa en curso o, si no, la de fondo del canal
     fun artOf(ch: Api.Channel): String? = Epg.slotFor(ch)?.now?.image ?: ch.image
 
+    // Pantalla de carga y canal caído (27-12, pedido del usuario): la imagen del programa; sin ella, lo elegido en /tv para
+    // ese canal: gris (de fábrica), un degradado de dos colores o la imagen de fondo del canal (loadBg "img")
+    fun loadUrls(ch: Api.Channel): List<String> = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image.takeIf { ch.loadBg == "img" })
+    fun loadBack(ch: Api.Channel): Drawable {
+        val c = runCatching { ch.loadBg?.split(",")?.map { android.graphics.Color.parseColor(it.trim()) } }.getOrNull()
+        return if (c?.size == 2) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, c.toIntArray())
+        else android.graphics.drawable.ColorDrawable(LOAD_GRAY)
+    }
+    const val LOAD_GRAY = 0xFF2B2B2F.toInt()
+    // Celular: la imagen va oscura (transparente sobre `box` negro); sin imagen, el color a pleno en `box`
+    fun loadInto(art: android.widget.ImageView, box: android.view.View, ch: Api.Channel) {
+        val g = com.bumptech.glide.Glide.with(art)
+        val urls = loadUrls(ch)
+        if (urls.isEmpty()) { g.clear(art); box.background = loadBack(ch); return }
+        box.setBackgroundColor(0xFF000000.toInt()); art.tag = ch.id
+        artChain(g, urls, { u -> g.load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565) }) {
+            box.post { if (art.tag == ch.id) box.background = loadBack(ch) } // ninguna cargó
+        }.into(art)
+    }
+
     // 1.9.235 (TV box lentos): lo que se precarga SOLO al disco (logo de la franja, imagen de la franja) se anota en el
     // equipo una vez que quedó guardado. Antes, en cada apertura, Glide volvía a leer y decodificar esas ~170 imágenes
     // del disco (para tirarlas: no van a la memoria) justo cuando el canal recién arranca. Ahora solo las que faltan.

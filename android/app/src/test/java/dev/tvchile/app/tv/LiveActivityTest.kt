@@ -40,24 +40,7 @@ class LiveActivityTest {
 
     // 1.9.177 (foto del usuario: al abrir salía solo el fondo de color): la pantalla de carga del último canal sale al
     // instante con el fondo que tuvo la vez anterior (guardado en el equipo), aunque todavía no haya guía ni imágenes
-    @Test fun cargaConFondoGuardado() {
-        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null)
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val bmp = android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF336699.toInt()) }
-        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(ch)).putInt("loadSnapId", 7).commit()
-        SinRed.aplicar()
-        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
-        val art = c.get().findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt)
-        org.junit.Assert.assertNotNull("sin el fondo guardado", art.drawable)
-        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
-    }
-
-    // 1.9.239 (pedido del usuario con fotos: «cada vez que abro la app primero muestra el background fallback y no el de
-    // la EPG»): mientras la guía no está leída, la carga del primer canal usa el fondo que tuvo la última vez (el del
-    // programa), NO la imagen de fondo del canal; si la guía no llega en 0,8 s, recién ahí la del canal
-    @Test fun alAbrirNoSaleElFondoDelCanal() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
+    private fun sinGuia(ctx: Context) {
         // Otra prueba pudo dejar la guía bajándose de fondo: se espera a que termine (si no, llega en medio de esta)
         Api.webOverride = "http://127.0.0.1:9/" // la guía tampoco sale a internet
         val refreshing = Epg::class.java.getDeclaredField("refreshing").apply { isAccessible = true }
@@ -66,15 +49,38 @@ class LiveActivityTest {
         for ((n, v) in listOf("chans" to emptyList<Any>(), "loadedAt" to 0L, "refreshing" to false, "forced" to false, "matchOf" to null))
             runCatching { Epg::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Epg, v) }
         java.io.File(ctx.filesDir, "epg_cache.bin").delete(); java.io.File(ctx.filesDir, "epg_cache.json").delete()
+    }
+
+    @Test fun cargaConFondoGuardado() {
+        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        sinGuia(ctx)
+        val bmp = android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF336699.toInt()) }
+        java.io.File(ctx.filesDir, "loadcard2.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(ch)).putInt("loadSnapId", 7).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val art = c.get().findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt)
+        org.junit.Assert.assertNotNull("sin el fondo guardado", art.drawable)
+        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
+        Api.webOverride = null
+    }
+
+    // 1.9.239 (pedido del usuario con fotos: «cada vez que abro la app primero muestra el background fallback y no el de
+    // la EPG»): mientras la guía no está leída, la carga del primer canal usa el fondo que tuvo la última vez (el del
+    // programa), NO la imagen de fondo del canal; si la guía no llega en 0,8 s, recién ahí la del canal
+    @Test fun alAbrirNoSaleElFondoDelCanal() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        sinGuia(ctx)
         val fondoCanal = "https://x.test/fondo-canal.jpg"
-        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null, image = fondoCanal, tvgId = "siete")
+        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null, image = fondoCanal, tvgId = "siete", loadBg = "img")
         // La imagen de fondo del canal ya está guardada (roja) y el fondo de la última vez (azul)
         EpgArt.init(ctx) // la carpeta de EpgArt queda fija desde la primera prueba que la usó
         val dir = (EpgArt::class.java.getDeclaredField("dir").apply { isAccessible = true }.get(EpgArt) as java.io.File).apply { mkdirs() }
         java.io.File(dir, sha1Hex(fondoCanal) + ".jpg").outputStream().use {
             android.graphics.Bitmap.createBitmap(600, 338, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF0000.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
         }
-        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use {
+        java.io.File(ctx.filesDir, "loadcard2.png").outputStream().use {
             android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0000FF.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(ch)).putInt("loadSnapId", 7).commit()
@@ -89,7 +95,7 @@ class LiveActivityTest {
         Epg::class.java.getDeclaredField("chans").apply { isAccessible = true }.set(Epg, emptyList<Any>())
         waitOver.setBoolean(a, false)
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); Thread.sleep(300) // lo que el canal de prueba alcanzó a guardar
-        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use {
+        java.io.File(ctx.filesDir, "loadcard2.png").outputStream().use {
             android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0000FF.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().putInt("loadSnapId", 7).commit()
@@ -103,6 +109,15 @@ class LiveActivityTest {
         paint.invoke(a, ch)
         val c1 = color()
         org.junit.Assert.assertTrue("sin guía no se puso el fondo del canal", android.graphics.Color.red(c1) > android.graphics.Color.blue(c1))
+        // 27-12 (pedido del usuario): solo los canales elegidos en /tv usan su imagen de fondo; los demás, gris o degradado
+        Thread.sleep(300); ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().remove("loadSnapId").commit() // sin fondo guardado
+        paint.invoke(a, ch.copy(loadBg = null))
+        org.junit.Assert.assertNull("un canal sin elegir usó su imagen de fondo", art.drawable)
+        org.junit.Assert.assertEquals(LiveImages.LOAD_GRAY, (art.background as android.graphics.drawable.ColorDrawable).color)
+        val grad = Api.channelFrom(Api.channelJson(ch.copy(loadBg = "#ff0000,#0000ff")))!!
+        paint.invoke(a, grad)
+        org.junit.Assert.assertNull(art.drawable)
+        org.junit.Assert.assertTrue(art.background is android.graphics.drawable.GradientDrawable)
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
         Api.webOverride = null
     }

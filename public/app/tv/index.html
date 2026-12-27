@@ -68,6 +68,9 @@
     .wlhero { display: flex; align-items: center; gap: 17px; background: #000; border-radius: 10px; padding: 14px 18px; margin-top: 8px; min-height: 70px; overflow: hidden; }
     .wlhero img { display: block; object-fit: contain; object-position: left center; }
     .wlhero span { color: #E6E6E6; font-size: 22px; letter-spacing: .02em; white-space: nowrap; }
+    .lbprev { position: relative; overflow: hidden; width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; margin-top: 8px; background: #2b2b2f; display: grid; place-items: center; }
+    .lbprev i { position: absolute; inset: 0; background: center/cover no-repeat; filter: blur(3px) brightness(.2); }
+    .lbprev img { position: relative; height: 27%; max-width: 70%; object-fit: contain; opacity: .8; }
     .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: var(--chip) center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: var(--chip) center/cover no-repeat; flex: 0 0 auto; }
     /* Canales simulados 24/7 */
@@ -175,6 +178,15 @@
       <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
       <input type="range" min="25" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
       <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
+      </div>
+      <div id="cLbBox">
+      <label>Pantalla de carga cuando el programa no trae imagen</label>
+      <select data-lbmode><option value="">Gris</option><option value="grad">Degradado de dos colores</option><option value="img">Imagen de fondo del canal</option></select>
+      <div class="row" data-lbcolors style="margin-top:8px;align-items:center;gap:14px" hidden>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label>
+      </div>
+      <div class="lbprev" data-lbprev><i data-lbimg></i><img data-lblogo alt=""></div>
       </div>
       <div class="row" style="margin-top:12px"><button id="addBtn">Agregar</button></div>
       <div class="msg" id="addMsg"></div>
@@ -403,6 +415,22 @@ function wireVol(root, initial) {
   root.querySelector('[data-volreset]').onclick = () => { range.value = 100; paint(); };
   paint();
   return { value: () => Number(range.value), reset: () => { range.value = 100; paint(); } };
+}
+
+// Fondo de la pantalla de carga cuando el programa no trae imagen (27-12): '' = gris, '#a,#b' = degradado, 'img' = la
+// imagen de fondo del canal; con vista previa (el logo blanco encima)
+function wireLoadBg(root, initial, getImg, getLogo) {
+  const $q = (s) => root.querySelector(s), mode = $q('[data-lbmode]'), a = $q('[data-lb1]'), b = $q('[data-lb2]');
+  const set = (v) => { const m = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/i.exec(v || ''); mode.value = m ? 'grad' : v === 'img' ? 'img' : ''; if (m) { a.value = m[1]; b.value = m[2]; } };
+  const paint = () => {
+    const box = $q('[data-lbprev]'), im = $q('[data-lbimg]'), lg = $q('[data-lblogo]'), src = getImg(), logo = getLogo();
+    $q('[data-lbcolors]').hidden = mode.value !== 'grad';
+    box.style.background = mode.value === 'grad' ? `linear-gradient(135deg, ${a.value}, ${b.value})` : '#2b2b2f';
+    im.style.backgroundImage = mode.value === 'img' && src ? `url('${src}')` : ''; im.hidden = !(mode.value === 'img' && src);
+    lg.hidden = !logo; if (logo && lg.src !== logo) lg.src = logo;
+  };
+  mode.onchange = a.oninput = b.oninput = paint; set(initial); paint();
+  return { paint, value: () => (mode.value === 'grad' ? `${a.value},${b.value}` : mode.value), reset: () => { set(''); paint(); } };
 }
 
 // ---------- Logos blancos (pedido del usuario, 07-11) ----------
@@ -659,6 +687,13 @@ function editor(c) {
     <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
       <input type="range" min="25" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
       <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
+      <label>Pantalla de carga cuando el programa no trae imagen</label>
+      <select data-lbmode><option value="">Gris</option><option value="grad">Degradado de dos colores</option><option value="img">Imagen de fondo del canal</option></select>
+      <div class="row" data-lbcolors style="margin-top:8px;align-items:center;gap:14px" hidden>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label>
+      </div>
+      <div class="lbprev" data-lbprev><i data-lbimg></i><img data-lblogo alt=""></div>
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
     <div class="msg"></div>`;
   const msg = d.querySelector('.msg');
@@ -695,6 +730,7 @@ function editor(c) {
   let wlSrc = c.whiteLogo ? imgUrl(c.whiteLogo) : null;
   const scale = wireScale(d, c.wlogo_scale, () => wlSrc);
   const vol = wireVol(d, c.volume);
+  const lbg = wireLoadBg(d, c.load_bg, () => (c.image ? imgUrl(c.image) : null), () => wlSrc);
   // Campos del enlace principal, para cambiarlo por un respaldo
   const fld = (k) => d.querySelector(`[data-f="${k}"]`);
   const bk = wireBackups(d, c.backups, {
@@ -709,7 +745,7 @@ function editor(c) {
       const { data, svg } = await whiteLogoData(f);
       const r = await call('setWhiteLogo', { id: c.id, data, svg });
       c.whiteLogo = r.whiteLogo; wlPrev.style.backgroundImage = `url('${data}')`; wlPrev.textContent = ''; noWl.hidden = false;
-      wlSrc = data; scale.paint();
+      wlSrc = data; scale.paint(); lbg.paint();
       say(msg, 'Listo: logo blanco guardado.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -719,7 +755,7 @@ function editor(c) {
     try {
       await call('removeWhiteLogo', { id: c.id });
       c.whiteLogo = null; wlPrev.style.backgroundImage = ''; wlPrev.textContent = 'Sin logo'; noWl.hidden = true;
-      wlSrc = null; scale.paint();
+      wlSrc = null; scale.paint(); lbg.paint();
       say(msg, 'Logo blanco quitado.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -731,7 +767,7 @@ function editor(c) {
       const data = await shrink(f);
       prev.style.backgroundImage = `url('${data}')`; prev.textContent = '';
       const r = await call('setImage', { id: c.id, data });
-      c.image = r.image; noImg.hidden = false;
+      c.image = r.image; noImg.hidden = false; lbg.paint();
       say(msg, 'Listo: imagen de fondo guardada.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -740,7 +776,7 @@ function editor(c) {
   noImg.onclick = async () => {
     try {
       await call('removeImage', { id: c.id });
-      c.image = null; prev.style.backgroundImage = ''; prev.textContent = 'Sin imagen'; noImg.hidden = true;
+      c.image = null; prev.style.backgroundImage = ''; prev.textContent = 'Sin imagen'; noImg.hidden = true; lbg.paint();
       say(msg, 'Imagen quitada.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -751,7 +787,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), volume: vol.value(), backups: bk.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), loadBg: lbg.value(), volume: vol.value(), backups: bk.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -776,12 +812,12 @@ $('#cLogoFile').onchange = async (e) => {
 $('#cLogoClear').onclick = clearNewLogo;
 
 let newImg = null;
-function clearNewImg() { newImg = null; $('#cImgPrev').style.backgroundImage = ''; $('#cImgPrev').textContent = 'Sin imagen'; $('#cImgClear').hidden = true; }
+function clearNewImg() { newImg = null; $('#cImgPrev').style.backgroundImage = ''; $('#cImgPrev').textContent = 'Sin imagen'; $('#cImgClear').hidden = true; newLbg.paint(); }
 $('#cImg').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
     newImg = await shrink(f);
-    $('#cImgPrev').style.backgroundImage = `url('${newImg}')`; $('#cImgPrev').textContent = ''; $('#cImgClear').hidden = false;
+    $('#cImgPrev').style.backgroundImage = `url('${newImg}')`; $('#cImgPrev').textContent = ''; $('#cImgClear').hidden = false; newLbg.paint();
   } catch { say($('#addMsg'), 'No pude leer esa imagen', false); }
   e.target.value = '';
 };
@@ -791,17 +827,18 @@ $('#cImgClear').onclick = clearNewImg;
 let newWl = null, newWlSvg = null;
 const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
 const newVol = wireVol($('#cVolBox'), 100);
+const newLbg = wireLoadBg($('#cLbBox'), '', () => newImg, () => newWl);
 const newBk = wireBackups($('#cBkBox'), [], {
   get: () => ({ url: $('#cUrl').value.trim(), drm: $('#cDrm').value, headers: $('#cHdr').value, tvgId: $('#cTvg').value.trim() }),
   set: (v) => { $('#cUrl').value = v.url; $('#cDrm').value = v.drm; $('#cHdr').value = v.headers; $('#cTvg').value = v.tvgId; },
 });
-function clearNewWl() { newWl = null; newWlSvg = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
+function clearNewWl() { newWl = null; newWlSvg = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); newLbg.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
     ({ data: newWl, svg: newWlSvg } = await whiteLogoData(f));
     $('#cWlPrev').style.backgroundImage = `url('${newWl}')`; $('#cWlPrev').textContent = ''; $('#cWlClear').hidden = false;
-    newScale.paint();
+    newScale.paint(); newLbg.paint();
   } catch (err) { say($('#addMsg'), err.message, false); }
   e.target.value = '';
 };
@@ -810,7 +847,7 @@ $('#cWlClear').onclick = clearNewWl;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), volume: newVol.value(), backups: newBk.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), loadBg: newLbg.value(), volume: newVol.value(), backups: newBk.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
     let imgNote = '';
     if (newLogo && r.id) {
       try { await call('setLogo', { id: r.id, data: newLogo }); imgNote = ' Con logo.'; }
@@ -827,7 +864,7 @@ $('#addBtn').onclick = async () => {
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm', 'cHdr']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset(); newVol.reset(); newBk.reset();
+    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset(); newLbg.reset(); newVol.reset(); newBk.reset();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;

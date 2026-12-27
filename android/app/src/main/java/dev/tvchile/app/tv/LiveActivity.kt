@@ -1513,7 +1513,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     }
 
     // ---------- Pantalla de carga al cambiar de canal (1.9.133, pedido del usuario con un video de referencia) ----------
-    // Mientras el canal carga: la imagen del programa que está al aire de fondo (o la del canal; si no hay, su color),
+    // Mientras el canal carga: la imagen del programa que está al aire de fondo (o lo elegido para el canal en /tv: gris, degradado o su imagen de fondo, 27-12),
     // oscurecida, y al centro el logo blanco del canal (o su nombre) latiendo, sin ruedita. Sale al instante: la imagen y el logo
     // ya están en el equipo (EpgArt / WhiteLogos), 0 peticiones. Se desvanece con la primera imagen del canal.
     private lateinit var loadCard: View
@@ -1531,17 +1531,19 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         // Ya preparado en segundo plano (prepareLoadCards): aquí solo se pone; si justo no está, se hace al momento (~1 ms)
         val urls = if (epgPending) emptyList() else loadArtUrls(ch)
         val bmp = urls.firstNotNullOfOrNull { u -> loadBlur.get(u) ?: EpgArt.tiny(u)?.let { blurDark(it) }?.also { loadBlur.put(u, it) } }
-            ?: loadSnapshot(ch) // 1.9.177: el fondo que tuvo este canal la última vez (al abrir la app, sin guía ni imágenes aún)
+            ?: (if (!Epg.ready || urls.isNotEmpty()) loadSnapshot(ch) else null) // 1.9.177: el fondo que tuvo este canal la última vez (al abrir la app, sin guía ni imágenes aún)
         if (epgPending) {
             ui.removeCallbacks(epgWait); ui.postDelayed(epgWait, 800)
             if (bmp != null) { art.background = null; art.setImageBitmap(bmp) } // sin guardarlo de nuevo: es el mismo
-            else if (art.drawable == null && art.background == null) art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darken(colorFor(ch)), 0xFF000000.toInt()))
+            else { art.setImageDrawable(null); art.background = LiveImages.loadBack(ch) }
             return
         }
         if (bmp != null) { art.background = null; art.setImageBitmap(bmp); saveSnapshot(ch, bmp) }
         else {
             art.setImageDrawable(null)
-            art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darken(colorFor(ch)), 0xFF000000.toInt()))
+            art.background = LiveImages.loadBack(ch)
+            // Sin imagen: la guardada de antes (otro programa) no debe salir al volver a abrir la app
+            if (Epg.ready && urls.isEmpty() && prefs.getInt("loadSnapId", -1) == ch.id) { snapSaved = null; prefs.edit().remove("loadSnapId").apply() }
         }
         // 1.9.177 (pedido del usuario con foto: al abrir salía solo el fondo de color): si la imagen aún no está en el
         // equipo se pide YA, primera en la cola (antes esperaba a que el canal se viera), y al llegar se repinta
@@ -1560,12 +1562,12 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     private var snapSaved: android.graphics.Bitmap? = null
     private fun loadSnapshot(ch: Api.Channel): android.graphics.Bitmap? {
         if (prefs.getInt("loadSnapId", -1) != ch.id) return null
-        return runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, "loadcard.png").path) }.getOrNull()
+        return runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, "loadcard2.png").path) }.getOrNull()
     }
     private fun saveSnapshot(ch: Api.Channel, bmp: android.graphics.Bitmap) {
         if (snapSaved === bmp || ch.id != playing?.id) return
         snapSaved = bmp
-        val f = java.io.File(filesDir, "loadcard.png")
+        val f = java.io.File(filesDir, "loadcard2.png")
         LowPriority.single.execute {
             runCatching {
                 val tmp = java.io.File(filesDir, "loadcard.tmp")
@@ -1582,7 +1584,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     private val loadBlur = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(k: String, v: android.graphics.Bitmap) = v.byteCount
     }
-    private fun loadArtUrls(ch: Api.Channel) = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).filter { !EpgArt.failed(it) }
+    private fun loadArtUrls(ch: Api.Channel) = LiveImages.loadUrls(ch).filter { !EpgArt.failed(it) }
     // Fondo elegido por el usuario (demo 11-11): la imagen chica (150x84) que el equipo estira (queda suave, sin
     // desenfoque aparte) y oscurecida en un degradado suave: 76 % al centro → 88 % en las esquinas. Se calcula 1 vez
     // por imagen en segundo plano (12.600 píxeles); mientras se ve no se recalcula nada.
@@ -1620,7 +1622,6 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             1f - (0.76f + 0.12f * (kotlin.math.sqrt(dx * dx + dy * dy) / 1.4142f).coerceIn(0f, 1f))
         }
     }
-    private fun darken(c: Int) = android.graphics.Color.rgb(android.graphics.Color.red(c) * 24 / 100, android.graphics.Color.green(c) * 24 / 100, android.graphics.Color.blue(c) * 24 / 100)
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id

@@ -26,6 +26,7 @@ img { border: 0; }
 /* Oscurecido en degradado suave: 76 % al centro → 88 % en las esquinas (1.9.134) */
 #loadArt::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0;
   background: radial-gradient(ellipse at center, rgba(0,0,0,.76) 0%, rgba(0,0,0,.88) 100%); }
+#loadArt.flat::after { display: none; }
 #loadArt.blur { -webkit-filter: blur(6px); filter: blur(6px); transform: scale(1.06); }
 #loadPulse { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
 #loadLogo { height: 143px; max-width: 700px; display: block; opacity: .6; -webkit-animation: breathe 2.6s ease-in-out infinite; animation: breathe 2.6s ease-in-out infinite; }

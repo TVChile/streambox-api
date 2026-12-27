@@ -875,6 +875,24 @@ class CapturasTest {
         }
     }
 
+    // Pantalla de carga sin imagen del programa (27-12): gris (de fábrica) y degradado elegido en /tv
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoCargaSinImagen() {
+        for ((n, bg) in listOf("gris" to null, "degradado" to "#2a2aa8,#0b1020")) {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility = android.view.View.GONE
+            val ch = Api.Channel(1, "Mega", "Nacionales", "https://example.com/1.m3u8", null, loadBg = bg)
+            LiveActivity::class.java.getDeclaredField("epgWaitOver").apply { isAccessible = true }.setBoolean(a, true)
+            LiveActivity::class.java.getDeclaredMethod("showLoadCard", Api.Channel::class.java).apply { isAccessible = true }.invoke(a, ch)
+            System.getProperty("capturas")?.let { "$it/logo.png" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+                a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadName).visibility = android.view.View.GONE
+                a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadLogo).apply { visibility = android.view.View.VISIBLE; alpha = 0.8f
+                    layoutParams = layoutParams.apply { height = (143 * a.resources.displayMetrics.density).toInt() }; setImageBitmap(b) } } }
+            guardar(a, "tv-carga-$n")
+        }
+    }
+
     // En vivo de la TV con un canal caído (1.9.180, demo «A»): el logo tenue y el mensaje sobre el fondo de la carga
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoCaido() {

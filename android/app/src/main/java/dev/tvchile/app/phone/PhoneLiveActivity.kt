@@ -875,8 +875,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         val card = findViewById<View>(R.id.downCard)
         val c = ch ?: run { card.visibility = View.GONE; return }
         val art = findViewById<ImageView>(R.id.downArt)
-        val u = dev.tvchile.app.tv.LiveImages.artOf(c)
-        if (u != null) Glide.with(art).load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).into(art) else Glide.with(art).clear(art)
+        dev.tvchile.app.tv.LiveImages.loadInto(art, card, c)
         val logo = findViewById<ImageView>(R.id.downLogo); val name = findViewById<TextView>(R.id.downName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; dev.tvchile.app.tv.WhiteLogos.show(logo, c) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
@@ -904,8 +903,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         if (fsTarget?.id == ch.id) return
         fsTarget = ch
         val art = findViewById<ImageView>(R.id.fsPeekArt)
-        val u = dev.tvchile.app.tv.LiveImages.artOf(ch)
-        if (u != null) Glide.with(art).load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).into(art) else Glide.with(art).clear(art) // nítida (oscura por la transparencia)
+        dev.tvchile.app.tv.LiveImages.loadInto(art, findViewById(R.id.fsPeek), ch)
         val lg = findViewById<ImageView>(R.id.fsPeekLogo)
         if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; sizePeekLogo(lg, ch); dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(lg); lg.visibility = View.GONE }

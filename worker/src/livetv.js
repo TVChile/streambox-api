@@ -51,7 +51,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, wsvg_ver, wsvg_src, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, wsvg_ver, wsvg_src, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden, load_bg FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -103,6 +103,8 @@ export async function liveList(c, origin = '') {
       ...(r.headers ? { headers: safeJson(r.headers) } : {}),
       // Volumen del canal en % (25 a 300), para nivelar canales que suenan más fuerte o más bajo; solo si no es 100
       ...(r.volume && r.volume !== 100 ? { volume: r.volume } : {}),
+      // Fondo de la carga sin imagen del programa (27-12): 'img' = la imagen de fondo del canal, '#a,#b' = degradado; sin nada, gris
+      ...(r.load_bg ? { loadBg: r.load_bg } : {}),
       // Enlaces de respaldo, en orden (cada uno con su DRM y cabeceras): si el principal falla, la app sigue con estos
       ...(r.backups ? { backups: safeJson(r.backups) || [] } : {}),
     })),
@@ -165,6 +167,8 @@ function cleanSvg(v) {
 }
 
 // Tamaño del logo blanco: porcentaje entero de 25 a 200 (25 desde la 1.9.132: los logos muy anchos necesitan menos de 50) (100 = normal)
+// Fondo de la pantalla de carga elegido en /tv: 'img', dos colores '#rrggbb,#rrggbb' o null (gris)
+const loadBg = (v) => { const s = String(v || '').trim().toLowerCase(); return s === 'img' || /^#[0-9a-f]{6},#[0-9a-f]{6}$/.test(s) ? s : null; };
 const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(25, n)) : def; };
 // Volumen del canal: porcentaje entero de 25 a 300 (100 = normal)
 const volPct = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(25, n)) : def; };
@@ -404,8 +408,8 @@ const actions = {
     const drm = parseDrm(body.drmType, body.drm);
     const backups = parseBackups(body.backups, url);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers, volume, backups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null, volPct(body.volume), backups)
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers, volume, backups, load_bg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null, volPct(body.volume), backups, loadBg(body.loadBg))
       .run();
     memo.at = 0;
     return {
@@ -501,6 +505,7 @@ const actions = {
     const wscale = body.wlogoScale === undefined ? wlScale(cur.wlogo_scale) : wlScale(body.wlogoScale);
     // Volumen del canal: si el formulario lo manda, se reemplaza; si no, queda como estaba
     const vol = body.volume === undefined ? volPct(cur.volume) : volPct(body.volume);
+    const lbg = body.loadBg === undefined ? (cur.load_bg || null) : loadBg(body.loadBg);
     // Respaldos: si el formulario los manda, se reemplazan (lista vacía = sin respaldos); si no, quedan como estaban
     const backups = body.backups === undefined ? (cur.backups || null) : parseBackups(body.backups, url);
     // Cabeceras del video: si el formulario las manda, se reemplazan (vacío = sin cabeceras); si no, quedan como estaban
@@ -509,8 +514,8 @@ const actions = {
     // Si cambió el enlace principal (p. ej. un respaldo pasó a principal, 12-11), el m3u8 extraído de un page: era del
     // enlace viejo: se borra (la app saca el del nuevo al reproducirlo)
     const same = url === cur.url;
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ?, backups = ?, resolved_url = ?, resolved_at = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, same ? (cur.resolved_url || null) : null, same ? (cur.resolved_at || 0) : 0, id).run();
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ?, backups = ?, load_bg = ?, resolved_url = ?, resolved_at = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, lbg, same ? (cur.resolved_url || null) : null, same ? (cur.resolved_at || 0) : 0, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

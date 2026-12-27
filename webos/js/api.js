@@ -49,6 +49,7 @@ var Api = (function () {
         whiteLogo: o.whiteLogo ? url(o.whiteLogo) : null,
         whiteLogoSvg: o.whiteLogoSvg ? url(o.whiteLogoSvg) : null,
         whiteLogoScale: Math.max(25, Math.min(200, o.whiteLogoScale || 100)),
+        loadBg: o.loadBg || null, // fondo de la carga sin imagen del programa (27-12): 'img', '#a,#b' o nada (gris)
         headers: o.headers || null,
         volume: Math.max(25, Math.min(300, o.volume || 100)),
         backups: o.backups && o.backups.length ? o.backups : null
