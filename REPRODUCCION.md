@@ -87,7 +87,8 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
     código (`isWhole`, 25-12). Antes se perdía el resto de cada trozo y el video «se adelantaba solo».
   - Nuve+: **modo tranquilo** (una conexión, como un navegador; REGLA 4).
   - **Modo ancho** (27-12, 1.9.511): servidores lejanos donde UNA conexión da < 4 Mb/s (Vimeos siempre; los demás al medirse):
-    partes de 384 KB todas a la vez por 10 conexiones compartidas con prioridad (lo urgente primero). 403/429/503 → calma 3 min.
+    partes de 384 KB todas a la vez por 16 conexiones compartidas con prioridad (lo urgente primero; 10 hasta la 1.9.511); también
+    los que tardan > 1,5 s en empezar a mandar, y los trozos siguientes parten sin esperar la 1.ª parte (1.9.512). 403/429/503 → calma 3 min.
   - **Ojo con HTTP/2** (26-12): varias «conexiones» a un servidor HTTP/2 van por UNA sola. Vidara siempre, y cualquier
     servidor que en la casa entregue < 4 Mb/s o se acabe de trabar, va en HTTP/1.1 (`Net.splits`).
 - **La calidad sube, nunca baja mientras se ve** (`FastAbr`, 26-12, pedido del usuario: «que no cambie de fuente ni de

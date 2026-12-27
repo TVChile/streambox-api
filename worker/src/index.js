@@ -73,7 +73,11 @@ const CORS = {
 
 // Webs que pueden usar la API desde el navegador (ALLOWED_ORIGINS). Vacío = cualquiera.
 // Las apps (Android/TV) no envían Origin y no se ven afectadas; la propia API siempre puede.
+// 27-12 (el usuario: «en familia no me aparecen las tv samsung, ni todas las lg»): la app de LG/Samsung es una página local.
+// Los televisores nuevos mandan Origin «null» y los de navegador antiguo «file://», pero SOLO en los POST (los GET van sin
+// Origin): canales y catálogo andaban y todo lo que se manda (familia, conectado, historial, reportes) daba 403
 function originAllowed(cfg, origin, reqUrl) {
+  if (/^file:/i.test(origin)) return true;
   return !cfg.allowedOrigins.length || cfg.allowedOrigins.includes(origin) || new URL(reqUrl).origin === origin;
 }
 

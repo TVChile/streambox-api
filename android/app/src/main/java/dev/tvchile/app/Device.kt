@@ -25,6 +25,25 @@ object Device {
     }.getOrDefault(false)
     @Volatile var dexOverride: Boolean? = null // solo pruebas
 
+    // 27-12 (pedido del usuario: «en versión celular la ficha, catálogo, búsqueda no permita rotar la pantalla a horizontal;
+    // en el reproductor de tv y vod claro que sí»): las pantallas del celular van siempre verticales. En vivo
+    // (PhoneLiveActivity) y PlayerActivity siguen girando. Solo celulares: una tablet, DeX o una TV box con la interfaz
+    // del celular siguen como estaban
+    fun lockPortrait(a: Activity) {
+        val mine = a is MainActivity || a.javaClass == dev.tvchile.app.family.FamilyActivity::class.java ||
+            (a.javaClass.name.startsWith("dev.tvchile.app.phone.") && a !is dev.tvchile.app.phone.PhoneLiveActivity)
+        if (!mine) return
+        val want = if (isHandset(a)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (a.requestedOrientation != want) runCatching { a.requestedOrientation = want }
+    }
+    private fun isHandset(ctx: Context): Boolean {
+        val pm = ctx.packageManager
+        return !isDex(ctx) && ctx.resources.configuration.smallestScreenWidthDp < 600 &&
+            pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER) && // una TV box no lo trae
+            !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    }
+
     // Al volver a una pantalla o al entrar/salir de DeX con la app abierta: si la interfaz que corresponde es la otra, se
     // cambia (las pantallas reciben el cambio de DeX sin rearmarse: «uiMode» en configChanges). El reproductor y lo que no
     // es de una interfaz no se tocan

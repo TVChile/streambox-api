@@ -132,7 +132,16 @@ class ParallelHttpDataSource(
         //    en orden (WideTask), así ninguna queda quieta y nada le quita el lugar a lo urgente.
         // Vimeos va así desde el principio; cualquier otro servidor, apenas se mide que cada conexión rinde < 4 Mb/s. Si uno se
         // queja (403/429/503) vuelve al modo normal por 3 min. Nunca Nuve+ (no usa esta clase: REGLA 4)
-        private const val WIDE_CONNS = 10
+        // 27-12 (el usuario: «Toy Story se pegó», 1.9.511): medido con ese mismo video, su servidor tarda 2–6 s en EMPEZAR a
+        // mandar CADA pedido (también por una conexión ya abierta) y con más conexiones rinde más: 10 → 4,1 Mb/s, 20 → 7,9,
+        // sin rechazos. Lo que mata ahí es esperar dos veces: al partir se pedía 1 MB, se esperaba, se veía que faltaba más y
+        // se esperaba de nuevo (11,4 s un trozo de 10), y el 2.º trozo recién se pedía tras la 1.ª espera. Ahora: 16
+        // conexiones, todo el trozo de una vez (algo de más: pedir más allá del final no cuesta nada) y, si la 1.ª parte no
+        // llegó en 0,8 s, los trozos siguientes parten sin esperarla (open)
+        private const val WIDE_CONNS = 16
+        internal const val EARLY_NEXT_MS = 800L
+        private const val WIDE_FIRST_GUESS = FIRST_CHUNK + 5 * (384L shl 10) // primer trozo, tamaño desconocido: ~2,2 MB
+        private const val SLOW_START_MS = 1_500.0 // un servidor que tarda esto en empezar a mandar va en modo ancho
         private const val WIDE_PART = 384L shl 10
         private const val WIDE_BELOW = 500.0 // bytes por ms de UNA conexión (4 Mb/s)
         private const val COOL_MS = 3 * 60_000L
@@ -147,8 +156,14 @@ class ParallelHttpDataSource(
         internal fun isCool(host: String?) = coolHosts[domain(host)]?.let { nowMs() < it } == true
         internal fun isWide(host: String?, headers: Map<String, String>): Boolean =
             !isCrowdShy(headers) && domain(host) !in wholeOnly && !isCool(host) && (isVimeosHost(host) || domain(host) in wideHosts)
-        internal fun forgetWide() { wideHosts.clear(); coolHosts.clear(); connRates.clear(); sizes.clear() } // pruebas
+        internal fun forgetWide() { wideHosts.clear(); coolHosts.clear(); connRates.clear(); sizes.clear(); waits.clear(); wideParts.clear() } // pruebas
         private fun cool(host: String?) { coolHosts[domain(host)] = nowMs() + COOL_MS }
+        private val waits = ConcurrentHashMap<String, DoubleArray>() // dominio → [ms hasta que empieza a mandar, medidas]
+        private fun noteWait(host: String?, ms: Long) {
+            if (host == null) return
+            val e = waits.compute(domain(host)) { _, o -> if (o == null) doubleArrayOf(ms.toDouble(), 1.0) else doubleArrayOf(o[0] * 0.7 + ms * 0.3, o[1] + 1) }!!
+            if (e[1] >= 3 && e[0] > SLOW_START_MS && wideHosts.add(domain(host))) Net.split(host)
+        }
         private fun noteConn(host: String?, bytes: Int, ms: Long) {
             if (bytes < 200 * 1024 || ms <= 0 || host == null) return
             val r = bytes.toDouble() / ms
@@ -188,8 +203,8 @@ class ParallelHttpDataSource(
             val unset = s.length == C.LENGTH_UNSET.toLong()
             val fam = family(s)
             val limit = if (unset) Long.MAX_VALUE else start + s.length - 1
-            // Hasta dónde se pide sin saber todavía el tamaño: casi lo que pesó el anterior (o 1 MB si es el primero)
-            val guess = minOf(limit, if (!unset) limit else (sizes[fam]?.let { it * 9 / 10 } ?: (start + CHUNK)) - 1)
+            // Hasta dónde se pide sin saber todavía el tamaño: lo que pesó el anterior y un poco más (o ~2 MB si es el primero)
+            val guess = minOf(limit, if (!unset) limit else (sizes[fam]?.let { it * 115 / 100 } ?: (start + WIDE_FIRST_GUESS)) - 1)
             val firstEnd = minOf(limit, start + FIRST_CHUNK - 1)
             val head = if (prio > 0) wideRun(prio) { wideFetch(s, ua, headers, start, firstEnd) } else null
             val tail = ArrayList<Pair<Long, Future<ByteArray>>>()
@@ -315,7 +330,12 @@ class ParallelHttpDataSource(
         // tamaño y, con poco video por delante (`urgent`, lo dice PlayerActivity), el mínimo baja a 1,5 s
         @Volatile var urgent = false
         private const val HEDGE_URGENT_MS = 1_500L
-        internal fun hedgeAfterMs(scale: Double = 1.0, wide: Boolean = false) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, ((if (wide) maxOf(typicalMs, 5_000.0) else typicalMs) * 3 * (if (urgent || wide) scale else 1.0)).toLong())
+        internal fun hedgeAfterMs(scale: Double = 1.0) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, (typicalMs * 3 * (if (urgent) scale else 1.0)).toLong())
+
+        // 27-12: en modo ancho lo normal se mide aparte y por servidor (lo que de verdad tarda una parte de 256–384 KB, con su
+        // espera incluida): se repite recién al doble de eso (mín. 2,5 s). Antes, 5,6 s fijos aunque lo normal fuera 1 s
+        private val wideParts = ConcurrentHashMap<String, Double>()
+        internal fun wideHedgeMs(host: String?): Long = maxOf(2_500L, ((wideParts[domain(host)] ?: 2_500.0) * 2).toLong())
 
         private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, wide: Boolean = false): Pair<Part, Long> =
             hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0), wide) { onConn -> fetch(s, ua, headers, from, to, onConn) }
@@ -335,7 +355,7 @@ class ParallelHttpDataSource(
             launch()
             try {
                 while (true) {
-                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs(scale, wide) else READ_MS * 2L
+                    val wait = if (launched < HEDGE_MAX) (if (wide) wideHedgeMs(s.uri.host) else hedgeAfterMs(scale)) else READ_MS * 2L
                     val r = try { results.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) {
                         Thread.currentThread().interrupt(); throw InterruptedIOException()
                     }
@@ -346,7 +366,8 @@ class ParallelHttpDataSource(
                     r.getOrNull()?.let { ok ->
                         if (launched == 1 && ok.first.bytes.isNotEmpty()) { // solo lo que bajó sin ayuda cuenta para «lo normal»
                             val dt = (android.os.SystemClock.elapsedRealtime() - t0).toDouble()
-                            typicalMs = typicalMs * 0.8 + dt / scale * 0.2
+                            if (!wide) typicalMs = typicalMs * 0.8 + dt / scale * 0.2
+                            else if (ok.first.bytes.size > 200 * 1024) wideParts.compute(domain(s.uri.host)) { _, o -> if (o == null) dt else o * 0.8 + dt * 0.2 }
                         }
                         return ok
                     }
@@ -385,7 +406,9 @@ class ParallelHttpDataSource(
                 throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
             }
             try {
+                val asked = nowMs()
                 val code = conn.responseCode
+                noteWait(s.uri.host, nowMs() - asked)
                 // 1.9.248 (reportes de trabadas: «Response code: 416» en videoapi.la): se pidió desde el final del trozo (lo
                 // anterior ya estaba en el disco). No es un error: no queda nada que bajar. Antes fallaba y el adelanto al
                 // disco volvía a bajar el trozo entero cada 3 s, comiéndole el internet al reproductor
@@ -545,8 +568,10 @@ class ParallelHttpDataSource(
             transferInitializing(dataSpec)
             transferStarted(dataSpec)
             started = true
+            // Modo ancho: si el servidor demora en empezar a mandar, los trozos siguientes parten ya (no después de la espera)
+            val early = if (whole && isWide(dataSpec.uri.host, headers)) prefetcher.soon(EARLY_NEXT_MS, url) { u -> downloadWhole(u, ua, headers, prefetcher.pool) } else null
             try {
-                val (list, size) = plan(dataSpec, ua, headers, pool, prio)
+                val (list, size) = try { plan(dataSpec, ua, headers, pool, prio) } finally { early?.cancel(true) }
                 parts = list
                 remaining = size
             } catch (e: Exception) {
@@ -648,6 +673,11 @@ class HlsPrefetcher {
     }
 
     fun take(url: String): Future<ByteArray>? = synchronized(ready) { ready.remove(url) }?.takeUnless { it.isCancelled }
+
+    /** Lo mismo que after, pasado un momento (se cancela si antes se supo el trozo actual). */
+    fun soon(ms: Long, url: String, download: (String) -> ByteArray): Future<*>? = runCatching {
+        coordinator.submit { try { Thread.sleep(ms); after(url, download) } catch (_: InterruptedException) {} }
+    }.getOrNull()
 
     fun after(url: String, download: (String) -> ByteArray) {
         val list = playlists.values.firstOrNull { it.contains(url) } ?: return

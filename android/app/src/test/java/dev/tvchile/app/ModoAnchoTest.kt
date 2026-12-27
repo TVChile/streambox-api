@@ -27,6 +27,7 @@ import kotlin.concurrent.thread
 class ModoAnchoTest {
     private lateinit var srv: ServerSocket
     private val active = AtomicInteger(); private val peak = AtomicInteger(); private val denied = AtomicInteger()
+    @Volatile private var waitMs = 280L; @Volatile private var stepMs = 100L
     @Volatile private var denyAt = 0 // el n.º de pedido que responde 429
     private val asked = AtomicInteger()
     private fun seg(i: Int) = ByteArray(3_000_000 - i * 40_000) { ((it * 31 + i * 7 + it / 1000) % 251).toByte() }
@@ -45,7 +46,7 @@ class ModoAnchoTest {
         var range: String? = null
         while (true) { val l = rd.readLine() ?: ""; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter("bytes=").trim() }
         val body = if ("a1" in path) audio else seg(path.substringAfter("seg-").substringBefore('-').toInt())
-        Thread.sleep(280)
+        Thread.sleep(waitMs)
         val out = so.getOutputStream()
         if (asked.incrementAndGet() == denyAt) { denied.incrementAndGet(); out.write("HTTP/1.1 429 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return }
         val a = range!!.substringBefore('-').toInt(); val z = minOf(body.size - 1, range!!.substringAfter('-').toInt())
@@ -54,7 +55,7 @@ class ModoAnchoTest {
         try {
             out.write("HTTP/1.1 206 OK\r\nContent-Range: bytes $a-$z/${body.size}\r\nContent-Length: ${z - a + 1}\r\nConnection: close\r\n\r\n".toByteArray())
             var p = a
-            while (p <= z) { val n = minOf(15_000, z - p + 1); out.write(body, p, n); out.flush(); p += n; Thread.sleep(100) } // 150 KB/s
+            while (p <= z) { val n = minOf(15_000, z - p + 1); out.write(body, p, n); out.flush(); p += n; Thread.sleep(stepMs) } // 150 KB/s
         } finally { active.decrementAndGet() }
     }
 
@@ -79,7 +80,7 @@ class ModoAnchoTest {
         val s = (System.nanoTime() - t0) / 1e9
         println("ANCHO: 40 s de video en $s s, ${peak.get()} conexiones")
         assertTrue("40 s de video tardaron $s s", s < 16)
-        assertTrue("hubo ${peak.get()} conexiones", peak.get() <= 16)
+        assertTrue("hubo ${peak.get()} conexiones", peak.get() <= 20)
         pf.shutdown()
     }
 
@@ -91,5 +92,23 @@ class ModoAnchoTest {
         assertEquals(1, denied.get())
         assertTrue(ParallelHttpDataSource.isCool("127.0.0.1")); assertTrue(!ParallelHttpDataSource.isWide("127.0.0.1", emptyMap()))
         assertArrayEquals(seg(3), readAll(url(3)))
+    }
+
+    // 27-12 («Toy Story se pegó»): un servidor que tarda 2 s en empezar a mandar cada pedido (y después manda rápido). Cada
+    // espera de más se nota: el trozo entero va en UNA espera y los siguientes parten sin aguardar la del primero
+    @Test fun servidorQueDemoraEnEmpezar() {
+        waitMs = 2_000; stepMs = 5
+        val base = "http://127.0.0.1:${srv.localPort}"
+        readAll(url(40)) // aprende que demora en empezar
+        assertTrue("no pasó a modo ancho", ParallelHttpDataSource.isWide("127.0.0.1", emptyMap()))
+        pf.onPlaylist("$base/y/lista.m3u8", "#EXTM3U\n" + (30..33).joinToString("\n") { "#EXTINF:10,\nseg-$it-v1.ts" })
+        val t0 = System.nanoTime(); fun s() = (System.nanoTime() - t0) / 1e9
+        assertArrayEquals(seg(30), readAll("$base/y/seg-30-v1.ts")); val first = s()
+        assertArrayEquals(seg(31), readAll("$base/y/seg-31-v1.ts")); val second = s()
+        assertArrayEquals(seg(32), readAll("$base/y/seg-32-v1.ts")); val third = s()
+        println("DEMORA: trozos listos a los $first / $second / $third s")
+        assertTrue("1.er trozo a los $first s", first < 3.6) // antes ~4 s: dos esperas
+        assertTrue("3.er trozo a los $third s", third < 5.5)  // antes ~6–8 s
+        pf.shutdown()
     }
 }

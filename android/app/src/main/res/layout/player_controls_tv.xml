@@ -88,7 +88,7 @@
                 android:id="@+id/elapsed"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="20dp"
+                android:layout_marginEnd="8dp"
                 android:fontFeatureSettings="tnum"
                 android:shadowColor="#000000"
                 android:shadowRadius="6"
@@ -96,23 +96,25 @@
                 android:textSize="20sp"
                 android:textStyle="bold" />
 
+            <!-- 27-12 (el usuario con foto: «¿por qué antes del punto azul hay gris?»): el margen de los lados y el corrimiento
+                 del punto son la mitad del punto (12 dp): así su centro cae justo donde termina lo azul en toda la barra -->
             <SeekBar
                 android:id="@+id/seek"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
                 android:layout_weight="1"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:progressDrawable="@drawable/player_seek"
                 android:splitTrack="false"
                 android:thumb="@drawable/player_thumb"
-                android:thumbOffset="0dp" />
+                android:thumbOffset="12dp" />
 
             <TextView
                 android:id="@+id/remaining"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="8dp"
                 android:fontFeatureSettings="tnum"
                 android:shadowColor="#000000"
                 android:shadowRadius="6"
