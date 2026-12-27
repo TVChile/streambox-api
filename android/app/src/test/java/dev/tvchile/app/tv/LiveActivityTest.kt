@@ -475,10 +475,11 @@ class LiveActivityTest {
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
         loop.idleFor(java.time.Duration.ofSeconds(1))
         fun badge() = act.findViewById<android.view.View>(dev.tvchile.app.R.id.offlineBadge)
-        // El reloj de fábrica (1.9.527: «Limpio») sin caja, separado del borde, y el «a. m.» del mismo tamaño que la hora
+        // El reloj de fábrica (1.9.527: «Limpio») sin caja, en la esquina (1.9.530), y el «a. m.» del mismo tamaño que la hora
         val clock = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
         org.junit.Assert.assertNull("el reloj con caja", clock.background)
-        org.junit.Assert.assertTrue("el reloj pegado al borde", clock.translationX < 0f && clock.translationY > 0f)
+        org.junit.Assert.assertEquals("el reloj lejos de la derecha", 4f * act.resources.displayMetrics.density, 10 * act.resources.displayMetrics.density - clock.translationX + clock.paddingRight, 1f)
+        org.junit.Assert.assertTrue("el reloj lejos de arriba", clock.translationY < 0f)
         org.junit.Assert.assertTrue("el a. m. con otro tamaño", (clock.text as? android.text.Spanned)
             ?.getSpans(0, clock.text.length, android.text.style.RelativeSizeSpan::class.java).isNullOrEmpty())
         try {

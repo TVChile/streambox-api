@@ -198,7 +198,8 @@ img { border: 0; }
 .sItem.sProfile.focus .sLabel { color: #000; }
 
 /* ---------- Reloj (LiveClock.kt): estilo, tamaño (--k) y transparencia (--clkA) de Configuración → Reloj ---------- */
-#liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
+/* En la esquina misma (27-12, pedido del usuario): lo que se ve queda a 4 de arriba y de la derecha; sin caja se descuenta el aire de la letra */
+#liveClock { position: absolute; top: 4px; right: 4px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
   opacity: var(--clkA, 1); transition: opacity .2s; display: flex; align-items: center; --k: 1;
   padding: calc(4px * var(--k)) calc(15px * var(--k)); border-radius: calc(100px * var(--k)); font-weight: 500; }
 #liveClock.clk0 { padding: calc(5px * var(--k)) calc(13px * var(--k)); border-radius: calc(10px * var(--k)); font-weight: 400;
@@ -212,15 +213,15 @@ img { border: 0; }
 #liveClock .clkIco { width: calc(31px * var(--k)); height: calc(31px * var(--k)); margin-right: calc(10px * var(--k)); border-radius: 50%;
   background: linear-gradient(135deg, #64C4FA, #086EE1); display: flex; align-items: center; justify-content: center; flex: none; }
 #liveClock .clkIco svg { width: 62%; height: 62%; }
-#liveClock.clk6 { padding: 0; border-radius: 0; font-weight: 400; background: none; }
-#liveClock.clk6.clkBox { padding: 5px 12px; border-radius: 10px; background: rgba(0,0,0,.6); }
-/* «Limpio» (27-12, de fábrica): sin caja, la letra de la guía, separado del borde */
-#liveClock.clkL { top: 24px; right: 32px; font-family: Inter; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45); }
+#liveClock.clk6 { margin-top: -.21em; padding: 0; border-radius: 0; font-weight: 400; background: none; }
+#liveClock.clk6.clkBox { margin-top: 0; padding: 5px 12px; border-radius: 10px; background: rgba(0,0,0,.6); }
+/* «Limpio» (27-12, de fábrica): sin caja, la letra de la guía */
+#liveClock.clkL { margin-top: -.21em; font-family: Inter; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45); }
 #liveClock.clkHide { display: none; }
 #liveClock.off { opacity: 0; }
 #liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; /* con la guía abierta: sin fondo ni contorno (08-12) */
   /* 27-12 (pedido del usuario): en la línea de «EN VIVO» (34 de alto desde los 16) y terminando donde las filas de canales */
-  top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; text-shadow: none !important;
+  margin-top: 0 !important; top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; text-shadow: none !important;
   /* más sutil, como un dato más de la línea: la letra de la guía sin negrita, blanca y de 26 (en 19 y gris no se leía bien; «Tamaño» la agranda: settings.js) */
   font-family: Inter; font-weight: 400; letter-spacing: 0; color: #fff; }
 #liveClock.plain .clkT { font-weight: 400; font-size: .912em; }

@@ -41,7 +41,7 @@ object LiveClock {
     // «a. m.» va del MISMO tamaño que la hora (no volver a achicarlo). Configuración → Reloj → Estilo
     // (`player`/`clockFace` desde la 1.9.527; las claves viejas `clockLook` y `clockStyle` ya no se usan).
     // - Limpio (1.9.527, 27-12, demo «A» elegida por el usuario: «odio el diseño del reloj, siento que le quita lo
-    //   profesional a la app»): lo normal. Sin caja ni borde, la letra Inter de la guía en negrita, separado del borde.
+    //   profesional a la app»): lo normal. Sin caja ni borde, la letra Inter de la guía en negrita.
     //   La clave nueva hace que todos los equipos partan con él; los demás estilos siguen en Configuración.
     // 1.9.356 (pedido del usuario: «sin dos colores»): la hora y el «a. m.» van siempre del MISMO color.
     // - Cristal: tarjeta oscura semitransparente con borde fino.
@@ -88,7 +88,7 @@ object LiveClock {
      */
     fun style(v: TextView, inGuide: Boolean = false) {
         style0(v)
-        if (!inGuide) return
+        if (!inGuide) { corner(v); return }
         v.background = null; v.elevation = 0f
         // 1.9.528 (27-12, pedido del usuario: «en la guía que se alinee en la fila de EN VIVO»): centrado en alto con la línea
         // «EN VIVO» / «ESTÁS VIENDO» (34 dp de alto desde los 16) y terminando donde terminan las filas de canales (16 dp)
@@ -105,6 +105,24 @@ object LiveClock {
         v.translationX = -6 * d; v.translationY = (33 - 6) * d - v.measuredHeight / 2f // márgenes del XML: 10 y 6 dp
         v.setShadowLayer(0f, 0f, 0f, 0)
         v.setTextColor(android.graphics.Color.WHITE)
+    }
+
+    // Con el canal a pantalla completa, en la esquina misma (1.9.530, pedido del usuario 27-12: «lo más esquinado posible,
+    // lo más arriba a la derecha posible»): 4 dp de lo que SE VE al borde de arriba y al de la derecha, en todos los
+    // estilos y tamaños (sin caja se mide desde los números, no desde el aire de la letra). No volver a separarlo.
+    private const val EDGE = 4f
+    private fun corner(v: TextView) {
+        val c = v.context
+        val d = c.resources.displayMetrics.density
+        val boxless = v.background == null
+        var top = 0f
+        if (boxless) {
+            val r = android.graphics.Rect()
+            v.paint.getTextBounds("0", 0, 1, r)
+            top = v.paddingTop - v.paint.fontMetrics.ascent + r.top // r.top es negativo: alto del número sobre la línea base
+        }
+        v.translationX = (10 - EDGE) * d + (if (boxless) v.paddingRight else 0) // márgenes del XML: 10 y 6 dp
+        v.translationY = (EDGE - 6) * d - top
     }
 
     private fun style0(v: TextView) {
@@ -127,7 +145,6 @@ object LiveClock {
             v.elevation = 0f; v.background = null
             val m = (10 * d * k).toInt(); v.setPadding(m, m, m, m) // aire para la sombra: sin él se cortaba bajo la letra
             v.setShadowLayer(5 * d * k, 0f, d, 0xB3000000.toInt())
-            v.translationX = m - 22 * d; v.translationY = 18 * d - m // márgenes del XML: 10 y 6 dp → 32 y 24
             return
         }
         if (st == CLASSIC) {
