@@ -183,8 +183,8 @@
       <label>Pantalla de carga cuando el programa no trae imagen</label>
       <select data-lbmode><option value="">Gris</option><option value="grad">Degradado de dos colores</option><option value="img">Imagen de fondo del canal</option></select>
       <div class="row" data-lbcolors style="margin-top:8px;align-items:center;gap:14px" hidden>
-        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label>
-        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label><input type="text" data-lb1t value="#1e3a8a" maxlength="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código del color 1" placeholder="#262799" style="width:120px;flex:0 0 auto;font-family:ui-monospace,monospace">
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label><input type="text" data-lb2t value="#0b1020" maxlength="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código del color 2" placeholder="#262799" style="width:120px;flex:0 0 auto;font-family:ui-monospace,monospace">
       </div>
       <div class="lbprev" data-lbprev><i data-lbimg></i><img data-lblogo alt=""></div>
       </div>
@@ -421,7 +421,12 @@ function wireVol(root, initial) {
 // imagen de fondo del canal; con vista previa (el logo blanco encima)
 function wireLoadBg(root, initial, getImg, getLogo) {
   const $q = (s) => root.querySelector(s), mode = $q('[data-lbmode]'), a = $q('[data-lb1]'), b = $q('[data-lb2]');
-  const set = (v) => { const m = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/i.exec(v || ''); mode.value = m ? 'grad' : v === 'img' ? 'img' : ''; if (m) { a.value = m[1]; b.value = m[2]; } };
+  const set = (v) => { const m = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/i.exec(v || ''); mode.value = m ? 'grad' : v === 'img' ? 'img' : ''; if (m) { a.value = m[1]; b.value = m[2]; } sync(); };
+  // El código también se escribe o se pega (#262799, 262799 o #abc); el casillero y el selector van a la par
+  const at = $q('[data-lb1t]'), bt = $q('[data-lb2t]');
+  const hex = (v) => { const h = v.trim().replace(/^#/, '').toLowerCase(); return /^[0-9a-f]{6}$/.test(h) ? `#${h}` : /^[0-9a-f]{3}$/.test(h) ? `#${h.replace(/./g, '$&$&')}` : null; };
+  const sync = () => { at.value = a.value; bt.value = b.value; at.style.outline = bt.style.outline = ''; };
+  const typed = (t, c) => { t.oninput = () => { const h = hex(t.value); t.style.outline = h ? '' : '2px solid #ff6b6b'; if (h) { c.value = h; paint(); } }; t.onblur = sync; };
   const paint = () => {
     const box = $q('[data-lbprev]'), im = $q('[data-lbimg]'), lg = $q('[data-lblogo]'), src = getImg(), logo = getLogo();
     $q('[data-lbcolors]').hidden = mode.value !== 'grad';
@@ -429,7 +434,7 @@ function wireLoadBg(root, initial, getImg, getLogo) {
     im.style.backgroundImage = mode.value === 'img' && src ? `url('${src}')` : ''; im.hidden = !(mode.value === 'img' && src);
     lg.hidden = !logo; if (logo && lg.src !== logo) lg.src = logo;
   };
-  mode.onchange = a.oninput = b.oninput = paint; set(initial); paint();
+  mode.onchange = paint; a.oninput = b.oninput = () => { sync(); paint(); }; typed(at, a); typed(bt, b); set(initial); paint();
   return { paint, value: () => (mode.value === 'grad' ? `${a.value},${b.value}` : mode.value), reset: () => { set(''); paint(); } };
 }
 
@@ -690,8 +695,8 @@ function editor(c) {
       <label>Pantalla de carga cuando el programa no trae imagen</label>
       <select data-lbmode><option value="">Gris</option><option value="grad">Degradado de dos colores</option><option value="img">Imagen de fondo del canal</option></select>
       <div class="row" data-lbcolors style="margin-top:8px;align-items:center;gap:14px" hidden>
-        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label>
-        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label>
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 1 <input type="color" data-lb1 value="#1e3a8a" style="width:64px;height:44px;padding:4px"></label><input type="text" data-lb1t value="#1e3a8a" maxlength="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código del color 1" placeholder="#262799" style="width:120px;flex:0 0 auto;font-family:ui-monospace,monospace">
+        <label style="margin:0;display:flex;align-items:center;gap:8px">Color 2 <input type="color" data-lb2 value="#0b1020" style="width:64px;height:44px;padding:4px"></label><input type="text" data-lb2t value="#0b1020" maxlength="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código del color 2" placeholder="#262799" style="width:120px;flex:0 0 auto;font-family:ui-monospace,monospace">
       </div>
       <div class="lbprev" data-lbprev><i data-lbimg></i><img data-lblogo alt=""></div>
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
