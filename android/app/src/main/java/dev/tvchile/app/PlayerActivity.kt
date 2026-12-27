@@ -1439,6 +1439,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         abrState = FastAbr.State()
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         readAhead?.stop()
+        FileParts.clearAll() // lo que venía en camino del video anterior no le quita internet a este
         VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
@@ -5055,7 +5056,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         player?.release()
         player = null
         prefetcher.shutdown()
-        readAhead?.stop(); readAhead = null
+        readAhead?.stop(); readAhead = null; FileParts.clearAll()
         downloads.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
         if (isFinishing) BgThread { Torrent.release() }.start()

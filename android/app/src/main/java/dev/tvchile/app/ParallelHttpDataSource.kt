@@ -155,13 +155,13 @@ class ParallelHttpDataSource(
         /** ¿Este servidor pidió calma hace poco (403/429/503)? */
         internal fun isCool(host: String?) = coolHosts[domain(host)]?.let { nowMs() < it } == true
         internal fun isWide(host: String?, headers: Map<String, String>): Boolean =
-            !isCrowdShy(headers) && domain(host) !in wholeOnly && !isCool(host) && (isVimeosHost(host) || domain(host) in wideHosts)
+            !isCrowdShy(headers) && domain(host) !in wholeOnly && !isCool(host) && (isVimeosHost(host) || domain(host) == "archive.org" || domain(host) in wideHosts)
         /** De dónde vino el último trozo del video (la lista puede estar en otro servidor: NetMirror). */
         @Volatile internal var lastHost: String? = null; private set
         /** 27-12: este servidor manda a gotas: desde el próximo trozo, muchas conexiones a la vez (no se cambia de fuente). */
         internal fun forceWide(host: String?) { if (host != null && wideHosts.add(domain(host))) Net.split(host) }
         internal fun forgetWide() { wideHosts.clear(); coolHosts.clear(); connRates.clear(); sizes.clear(); waits.clear(); wideParts.clear() } // pruebas
-        private fun cool(host: String?) { coolHosts[domain(host)] = nowMs() + COOL_MS }
+        internal fun cool(host: String?) { coolHosts[domain(host)] = nowMs() + COOL_MS }
         private val waits = ConcurrentHashMap<String, DoubleArray>() // dominio → [ms hasta que empieza a mandar, medidas]
         private fun noteWait(host: String?, ms: Long) {
             if (host == null) return
@@ -346,7 +346,7 @@ class ParallelHttpDataSource(
 
         // scale: tamaño de la parte respecto de una normal (1 MB). 1.9.289: la 1.ª parte de cada trozo es más chica; lo que
         // tarda se cuenta como si fuera de 1 MB (así «lo normal» no baja y no se repiten pedidos de más)
-        private fun hedgedJob(s: DataSpec, scale: Double = 1.0, wide: Boolean = false, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
+        private fun hedgedJob(s: DataSpec, scale: Double = 1.0, wide: Boolean = false, alt: (((HttpURLConnection) -> Unit) -> Pair<Part, Long>)? = null, both: Boolean = false, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
             val results = java.util.concurrent.LinkedBlockingQueue<Result<Pair<Part, Long>>>()
             val conns = java.util.concurrent.ConcurrentLinkedQueue<HttpURLConnection>()
             var launched = 0
@@ -354,9 +354,11 @@ class ParallelHttpDataSource(
             val t0 = android.os.SystemClock.elapsedRealtime()
             fun launch() {
                 launched++
-                hedgePool.execute { results.offer(runCatching { job { conns.add(it) } }) }
+                val run = if (alt != null && launched % 2 == 0) alt else job // el pedido de respaldo va al servidor gemelo, si hay
+                hedgePool.execute { results.offer(runCatching { run { conns.add(it) } }) }
             }
             launch()
+            if (both && alt != null) launch()
             try {
                 while (true) {
                     val wait = if (launched < HEDGE_MAX) (if (wide) wideHedgeMs(s.uri.host) else hedgeAfterMs(scale)) else READ_MS * 2L
@@ -518,6 +520,25 @@ class ParallelHttpDataSource(
         internal fun filePart(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Triple<ByteArray, Long, String?> =
             hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0)) { onConn -> fetch(s, ua, headers, from, to, onConn, rangeOnly = true) }
                 .let { (p, total) -> Triple(p.bytes, total, p.finalUrl) }
+
+        // 27-12: como filePart, en modo ancho y con el mismo archivo en un servidor gemelo (`twin`): el pedido de respaldo va al
+        // gemelo; con `both` parten los dos a la vez y gana el primero. Cada servidor anota lo suyo en `rate` (bytes por ms de
+        // una conexión). Si el gemelo falla o su archivo no mide lo mismo (`total`), se avisa con `twinBad` y sigue el otro
+        internal fun twinPart(s: DataSpec, twin: DataSpec?, both: Boolean, total: Long, ua: String, headers: Map<String, String>, from: Long, to: Long,
+                              rate: (DataSpec, Double) -> Unit, twinBad: () -> Unit): Triple<ByteArray, Long, String?> {
+            fun one(x: DataSpec, onConn: (HttpURLConnection) -> Unit): Pair<Part, Long> {
+                val t0 = nowMs()
+                return fetch(x, ua, headers, from, to, onConn, rangeOnly = true).also { (p, _) -> if (p.bytes.size >= 128 * 1024) rate(x, p.bytes.size.toDouble() / maxOf(1, nowMs() - t0)) }
+            }
+            val alt: (((HttpURLConnection) -> Unit) -> Pair<Part, Long>)? = twin?.let { t -> { onConn ->
+                try {
+                    one(t, onConn).also { if (total > 0 && it.second > 0 && it.second != total) throw IOException("el gemelo tiene otro archivo") }
+                } catch (e: HttpDataSource.InvalidResponseCodeException) { twinBad(); throw IOException("gemelo: ${e.responseCode}")
+                } catch (e: RangeIgnored) { twinBad(); throw IOException("gemelo sin partes")
+                } catch (e: IOException) { if (e.message?.startsWith("el gemelo") == true) twinBad(); throw e }
+            } }
+            return hedgedJob(s, 0.25, true, alt, both) { onConn -> one(s, onConn) }.let { (p, t) -> Triple(p.bytes, t, p.finalUrl) }
+        }
 
         // Un trozo entero (para bajarlo por adelantado)
         fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
@@ -749,6 +770,8 @@ class ParallelFileDataSource(
         @androidx.annotation.VisibleForTesting internal fun forget() = serial.clear()
     }
 
+    private var shared: FileParts? = null // modo ancho: las partes viven fuera de esta fuente (FileParts)
+    private var sharedPos = 0L
     private var delegate: DataSource? = null
     private var spec: DataSpec? = null
     private var partSpec: DataSpec? = null // la dirección final (tras saltos) para las partes siguientes
@@ -765,6 +788,21 @@ class ParallelFileDataSource(
         val host = dataSpec.uri.host
         val len = dataSpec.length
         val unset = len == C.LENGTH_UNSET.toLong()
+        // 27-12: servidor que entrega poco por conexión: partes compartidas, también los pedidos chicos (índice, huecos)
+        if (dataSpec.uri.scheme?.startsWith("http") == true && !isSerial(host) && ParallelHttpDataSource.isWide(host, headers)) {
+            val fp = FileParts.of(dataSpec.uri.toString(), ua, headers)
+            spec = dataSpec
+            transferInitializing(dataSpec)
+            val total = try { fp.open(dataSpec) } catch (e: ParallelHttpDataSource.Companion.RangeIgnored) { host?.let { serial.add(it) }; return openSerial(dataSpec) }
+            if (total <= 0) { host?.let { serial.add(it) }; FileParts.drop(fp); return openSerial(dataSpec) }
+            sharedPos = dataSpec.position
+            remaining = (if (unset) total - sharedPos else minOf(len, total - sharedPos)).coerceAtLeast(0)
+            shared = fp
+            fp.users.incrementAndGet()
+            transferStarted(dataSpec)
+            started = true
+            return remaining
+        }
         if (dataSpec.uri.scheme?.startsWith("http") != true || isSerial(host) || (!unset && len <= SMALL) ||
             ParallelHttpDataSource.isCrowdShy(headers)) return openSerial(dataSpec)
         spec = dataSpec
@@ -812,6 +850,14 @@ class ParallelFileDataSource(
         delegate?.let { return it.read(buffer, offset, length) }
         if (length == 0) return 0
         if (remaining <= 0) return C.RESULT_END_OF_INPUT
+        shared?.let { fp ->
+            val n = fp.read(sharedPos, buffer, offset, minOf(length.toLong(), remaining).toInt(), spec!!)
+            if (n <= 0) return C.RESULT_END_OF_INPUT
+            sharedPos += n
+            remaining -= n
+            bytesTransferred(n)
+            return n
+        }
         var c = cur
         while (c == null || curPos >= c.size) {
             val f = parts.pollFirst() ?: return C.RESULT_END_OF_INPUT
@@ -846,6 +892,7 @@ class ParallelFileDataSource(
 
     override fun close() {
         delegate?.let { delegate = null; spec = null; it.close(); return }
+        shared?.let { shared = null; it.release() }
         parts.forEach { it.cancel(true) }
         parts.clear()
         cur = null
@@ -854,4 +901,171 @@ class ParallelFileDataSource(
         if (started) { started = false; transferEnded() }
         spec = null
     }
+}
+
+
+/**
+ * Las partes de UN archivo (MP4/MKV) de un servidor que entrega poco por conexión (27-12, el usuario: «se pega Mr. Bean»;
+ * reporte: 1,2 Mb/s por conexión, el video pide 5,7, 44 s en partir y parado a cada rato con la casa a 37 Mb/s). Antes cada vez
+ * que el reproductor cerraba y abría el archivo (salta al índice del final, sigue desde lo guardado en el disco, vuelve a un
+ * hueco) se botaba todo lo que venía en camino y se partía de cero con UNA parte, esperándola antes de pedir las demás.
+ * Ahora las partes (256 KB, en orden, hasta 32 pedidas y 16 conexiones a la vez) viven aquí: abrir de nuevo no pierde nada.
+ * Con un servidor gemelo (archive.org: ia6… e ia8…, el mismo archivo) la primera parte se pide a los dos, después cada parte
+ * va al que rinde más, y la de respaldo siempre al otro. No cambia de fuente ni de calidad: es el mismo archivo.
+ */
+@UnstableApi
+internal class FileParts private constructor(private val url: String, private val ua: String, private val headers: Map<String, String>) {
+    companion object {
+        const val PART = 256L shl 10
+        const val WINDOW = 32
+        private const val BEHIND = 2 // partes ya leídas que se dejan (el lector de MP4 a veces vuelve un poco atrás)
+        private const val IDLE_MS = 10_000L
+        private const val KEEP = 2
+        private val all = LinkedHashMap<String, FileParts>()
+        fun of(url: String, ua: String, headers: Map<String, String>): FileParts = synchronized(all) {
+            (all.remove(url) ?: FileParts(url, ua, headers)).also { fp ->
+                all[url] = fp
+                val old = all.entries.firstOrNull { it.value !== fp && it.value.users.get() == 0 }
+                if (all.size > KEEP && old != null) { all.remove(old.key); old.value.clear() }
+            }
+        }
+        fun drop(fp: FileParts) { synchronized(all) { all.entries.removeAll { it.value === fp } }; fp.clear() }
+        /** Se salió del reproductor o se cambió de video: lo que venía en camino se corta. */
+        fun clearAll() { synchronized(all) { all.values.toList().also { all.clear() } }.forEach { it.clear() } }
+
+        private val IA = Regex("""^ia([68])(\d{5}\..+\.archive\.org)$""")
+        @androidx.annotation.VisibleForTesting @Volatile internal var testTwin: ((String) -> String?)? = null
+        internal fun twinOf(url: String): String? {
+            testTwin?.let { return it(url) }
+            val u = Uri.parse(url)
+            val m = IA.find(u.host.orEmpty()) ?: return null
+            return url.replaceFirst(u.host!!, "ia" + (if (m.groupValues[1] == "6") "8" else "6") + m.groupValues[2])
+        }
+    }
+
+    init { listOf(url, twinOf(url)).forEach { u -> u?.let { Net.split(Uri.parse(it).host) } } } // cada parte por su propia conexión
+    val users = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var total = -1L
+    @Volatile private var main: DataSpec = DataSpec(Uri.parse(url))
+    @Volatile private var twin: DataSpec? = twinOf(url)?.let { DataSpec(Uri.parse(it)) }
+    private val rates = ConcurrentHashMap<String, DoubleArray>()
+    private val parts = HashMap<Long, Future<ByteArray>>() // número de parte → sus bytes (con candado de esta clase)
+    @Volatile private var usedAt = 0L
+
+    private fun nowMs() = System.nanoTime() / 1_000_000
+    private fun key(s: DataSpec) = s.uri.host + ":" + s.uri.port
+    private fun note(x: DataSpec, r: Double) { rates.compute(key(x)) { _, o -> if (o == null) doubleArrayOf(r, 1.0) else doubleArrayOf(o[0] * 0.7 + r * 0.3, o[1] + 1) } }
+
+    // A quién se le pide la parte [i]: al que rinde más; si van parecidos, una y una (más conexiones en total rinden más).
+    // Uno de cada 16 va igual al lento, para notar si se recupera
+    private fun order(i: Long): Pair<DataSpec, DataSpec?> {
+        val a = main; val b = twin ?: return a to null
+        val ra = rates[key(a)]?.get(0); val rb = rates[key(b)]?.get(0)
+        val even = i % 2 == 0L
+        val first = when {
+            ra == null || rb == null -> even
+            ra > rb * 1.5 -> i % 16 != 15L
+            rb > ra * 1.5 -> i % 16 == 15L
+            else -> even
+        }
+        return if (first) a to b else b to a
+    }
+
+    private fun load(i: Long, both: Boolean = false): Triple<ByteArray, Long, String?> {
+        val from = i * PART
+        val to = if (total > 0) minOf(total, from + PART) - 1 else from + PART - 1
+        val (x, y) = order(i)
+        // Lo principal siempre es `main` en lo que toca a errores: si el gemelo falla se deja de usar y esta parte va al otro
+        fun ask(p: DataSpec, q: DataSpec?): Triple<ByteArray, Long, String?> =
+            ParallelHttpDataSource.twinPart(p, q, both, total, ua, headers, from, to,
+                ::note, { if (q != null && q === twin) twin = null })
+        return try {
+            ask(x, y).also { if (x === twin && total > 0 && it.second > 0 && it.second != total) throw IOException("el gemelo tiene otro archivo") }
+        } catch (e: InterruptedIOException) { throw e
+        } catch (e: IOException) {
+            val m = main
+            if (x !== m) { twin = null; ask(m, null) }
+            else {
+                // Pidió calma (403/429/503): una espera corta y otra vez; si insiste, sigue con pocas conexiones un rato
+                if (e is HttpDataSource.InvalidResponseCodeException && e.responseCode in intArrayOf(403, 429, 503)) {
+                    Thread.sleep(700)
+                    try { ask(m, twin) } catch (e2: HttpDataSource.InvalidResponseCodeException) { ParallelHttpDataSource.cool(m.uri.host); throw e2 }
+                } else throw e
+            }
+        }
+    }
+
+    /** Deja pedidas las partes desde donde se abre y devuelve el tamaño del archivo (-1 si no se sabe). */
+    fun open(s: DataSpec): Long {
+        usedAt = nowMs()
+        val i = s.position / PART
+        if (total <= 0) {
+            // La primera vez: a los dos gemelos a la vez; de aquí salen el tamaño y la dirección final (tras los saltos)
+            val t = twin
+            // 1 byte al servidor original: el gemelo solo vale si su archivo mide lo mismo
+            val check = if (t != null) ParallelHttpDataSource.wideRun(0) { ParallelHttpDataSource.filePart(main, ua, headers, 0, 0).second } else null
+            var got = load(i, both = true)
+            val real = check?.let { c -> try { c.get(1_500, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { throw InterruptedIOException() } catch (_: Exception) { c.cancel(true); -1L } } ?: -1L
+            if (real > 0 && got.second > 0 && real != got.second) { twin = null; got = load(i) }
+            val (bytes, size, last) = got
+            if (size <= 0) return -1
+            // El que no alcanzó a terminar cuenta como la mitad de rápido hasta que se mida de verdad
+            if (t != null) rates[key(main)].let { a -> val b = rates[key(t)]
+                if (a != null && b == null) rates[key(t)] = doubleArrayOf(a[0] / 2, 1.0) else if (a == null && b != null) rates[key(main)] = doubleArrayOf(b[0] / 2, 1.0) }
+            if (last != null && last != url && last != twin?.uri?.toString()) {
+                main = DataSpec(Uri.parse(last))
+                if (twin == null) twin = twinOf(last)?.let { DataSpec(Uri.parse(it)) }
+            }
+            total = size
+            synchronized(parts) { parts[i] = FutureTask(Callable { bytes }).also { it.run() } }
+        }
+        fill(i, moved = true)
+        return total
+    }
+
+    private fun fill(at: Long, moved: Boolean = false) {
+        val last = (total - 1) / PART
+        synchronized(parts) {
+            val it = parts.entries.iterator()
+            while (it.hasNext()) {
+                val (k, f) = it.next()
+                // Lo ya visto se suelta; y tras un salto, lo que quedó lejos (nunca lo de más adelante de la misma ventana)
+                if (k < at - BEHIND || k > at + WINDOW) { f.cancel(true); it.remove() }
+            }
+            for (k in at..minOf(last, at + WINDOW - 1)) if (parts[k] == null) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
+        }
+    }
+
+    fun read(pos: Long, buffer: ByteArray, offset: Int, length: Int, spec: DataSpec): Int {
+        if (pos >= total) return -1
+        usedAt = nowMs()
+        val i = pos / PART
+        var f = synchronized(parts) { parts[i] }
+        if (f == null || f.isCancelled) { synchronized(parts) { if (parts[i]?.isCancelled == true) parts.remove(i) }; fill(i); f = synchronized(parts) { parts[i] }!! }
+        val b = try { f.get() } catch (e: ExecutionException) {
+            synchronized(parts) { if (parts[i] === f) parts.remove(i) } // al reintentar se pide de nuevo
+            val c = e.cause
+            throw if (c is HttpDataSource.HttpDataSourceException) c
+            else HttpDataSource.HttpDataSourceException.createForIOException(c as? IOException ?: IOException(c), spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw HttpDataSource.HttpDataSourceException.createForIOException(IOException("parte cortada"), spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
+        } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
+        val off = (pos - i * PART).toInt()
+        if (off >= b.size) throw HttpDataSource.HttpDataSourceException.createForIOException(java.io.EOFException("parte corta"), spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
+        val n = minOf(length, b.size - off)
+        System.arraycopy(b, off, buffer, offset, n)
+        if (off + n >= b.size) fill(i + 1) // se terminó esta parte: se pide una más al final de la ventana
+        return n
+    }
+
+    /** La fuente se cerró: las partes se guardan 10 s por si el reproductor abre de nuevo (casi siempre enseguida). */
+    fun release() {
+        users.decrementAndGet()
+        usedAt = nowMs()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (users.get() <= 0 && nowMs() - usedAt >= IDLE_MS - 500) drop(this)
+        }, IDLE_MS)
+    }
+
+    private fun clear() { synchronized(parts) { parts.values.forEach { it.cancel(true) }; parts.clear() } }
 }

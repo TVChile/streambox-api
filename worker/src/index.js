@@ -22,6 +22,7 @@ import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorReport, netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { lamovieReport, lamovieStatus } from './lamovie.js';
+import { fastTwin, twinOf } from './archivetwin.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
@@ -988,6 +989,8 @@ async function route(req, c) {
       if (c.needsUpdate) return fail(503, 'update', 'Actualiza la app para ver este título');
       return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
     }
+    // archive.org: el mismo archivo está en dos servidores; se entrega el que responde más rápido ahora (archivetwin.js)
+    if (r.url && twinOf(r.url)) r.url = await fastTwin(r.url);
     if (q.get('redirect') === '1') return new Response(null, { status: 302, headers: { ...CORS, Location: r.url, 'Cache-Control': 'no-store' } });
     // proxyUrl: alternativa para la web, solo si el CDN no permite CORS (no se usa en Android)
     return json({ ...r, validForSec: Math.round(c.cfg.playReuseMs / 1000), proxyUrl: await mediaPath(c.env, r.url) });

@@ -314,6 +314,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         }
         val from = frontier + (if (playerLoading) 2 * chunk else 0L)
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
+        // 27-12 (Mr. Bean de archive.org): en un servidor que da poco por conexión, con poco video cargado el reproductor usa
+        // TODAS las conexiones para lo que viene ahora (FileParts); el adelanto le peleaba el internet con pedazos lejanos
+        if (low && playerLoading && ParallelHttpDataSource.isWide(android.net.Uri.parse(url).host, headers)) {
+            inflight.values.forEach { it.first.cancel() }
+            return false
+        }
         val max = if (shy) 1 else if (low) lowParallel(bps) else parallel(bps)
         if (low && inflight.size > max) inflight.entries.sortedBy { it.value.second }.drop(max).forEach { it.value.first.cancel() }
         var launched = false
