@@ -535,6 +535,7 @@ class CapturasTest {
             parent.addView(android.view.View(a).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF8FA6BF.toInt(), 0xFFF2F5F8.toInt())) },
                 parent.indexOfChild(clock), android.view.ViewGroup.LayoutParams(-1, -1))
             esperar(1)
+            clock.visibility = android.view.View.VISIBLE // con el canal cargando no se ve (1.9.531)
             guardar(a, "tv-reloj-$n")
         }
         LiveClock.setSize(ctx, 1); LiveClock.setShadow(ctx, 0)
@@ -555,6 +556,7 @@ class CapturasTest {
             parent.addView(android.view.View(b).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF8FA6BF.toInt(), 0xFFF2F5F8.toInt())) },
                 parent.indexOfChild(shade), android.view.ViewGroup.LayoutParams(-1, -1))
             esperar(1)
+            shade.visibility = android.view.View.VISIBLE // con el canal cargando no se ve (1.9.531)
             guardar(b, "tv-reloj-${n.first}")
         }
         val last = a!!

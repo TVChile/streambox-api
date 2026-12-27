@@ -108,9 +108,9 @@ object LiveClock {
     }
 
     // Con el canal a pantalla completa, en la esquina misma (1.9.530, pedido del usuario 27-12: «lo más esquinado posible,
-    // lo más arriba a la derecha posible»): 4 dp de lo que SE VE al borde de arriba y al de la derecha, en todos los
-    // estilos y tamaños (sin caja se mide desde los números, no desde el aire de la letra). No volver a separarlo.
-    private const val EDGE = 4f
+    // lo más arriba a la derecha posible»; 1.9.531: «levemente más separado», de 4 a 10): 10 dp de lo que SE VE al borde de arriba y al de la derecha, en todos los
+    // estilos y tamaños (sin caja se mide desde los números, no desde el aire de la letra). No separarlo más.
+    private const val EDGE = 10f
     private fun corner(v: TextView) {
         val c = v.context
         val d = c.resources.displayMetrics.density

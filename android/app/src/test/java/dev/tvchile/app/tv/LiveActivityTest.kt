@@ -478,7 +478,7 @@ class LiveActivityTest {
         // El reloj de fábrica (1.9.527: «Limpio») sin caja, en la esquina (1.9.530), y el «a. m.» del mismo tamaño que la hora
         val clock = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
         org.junit.Assert.assertNull("el reloj con caja", clock.background)
-        org.junit.Assert.assertEquals("el reloj lejos de la derecha", 4f * act.resources.displayMetrics.density, 10 * act.resources.displayMetrics.density - clock.translationX + clock.paddingRight, 1f)
+        org.junit.Assert.assertEquals("el reloj lejos de la derecha", 10f * act.resources.displayMetrics.density, 10 * act.resources.displayMetrics.density - clock.translationX + clock.paddingRight, 1f)
         org.junit.Assert.assertTrue("el reloj lejos de arriba", clock.translationY < 0f)
         org.junit.Assert.assertTrue("el a. m. con otro tamaño", (clock.text as? android.text.Spanned)
             ?.getSpans(0, clock.text.length, android.text.style.RelativeSizeSpan::class.java).isNullOrEmpty())
@@ -536,7 +536,16 @@ class LiveActivityTest {
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val clock = c.get().findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        // 1.9.531: mientras el canal carga no está; con la guía abierta sí, y vuelve apenas el canal se ve
+        fun call(name: String, arg: Any, type: Class<*>) = LiveActivity::class.java.getDeclaredMethod(name, type).apply { isAccessible = true }.invoke(c.get(), arg)
+        val bool = Boolean::class.javaPrimitiveType!!
+        call("showLoadCard", ch, Api.Channel::class.java)
+        org.junit.Assert.assertEquals("el reloj sobre la carga", android.view.View.GONE, clock.visibility)
+        call("showGuide", true, bool)
+        org.junit.Assert.assertEquals("la guía sin reloj", android.view.View.VISIBLE, clock.visibility)
+        call("showGuide", false, bool)
+        org.junit.Assert.assertEquals("el reloj sobre la carga al cerrar la guía", android.view.View.GONE, clock.visibility)
+        call("hideLoadCard", false, bool)
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, clock.visibility)
         org.junit.Assert.assertEquals(0.6f, clock.alpha, 0.01f)
         org.junit.Assert.assertEquals(46f, clock.textSize / clock.resources.displayMetrics.scaledDensity, 0.5f)

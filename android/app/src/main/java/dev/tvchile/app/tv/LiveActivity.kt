@@ -1650,6 +1650,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE
         }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
+        clockShow()
         startLoadPulse()
     }
 
@@ -1832,6 +1833,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
         findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
+        clockShow()
         if (!offline && !clock) { downWait = DOWN_SOUND_FIRST_MS; ui.postDelayed(downRepeat, DOWN_SOUND_FIRST_MS) }
     }
 
@@ -1849,6 +1851,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         if (!failed) stopDownSound()
         ui.removeCallbacks(loadFallback)
         loadFor = null
+        clockShow()
         if (zapAfterLoad) { zapAfterLoad = false; if (!failed && guide.visibility != View.VISIBLE && !overlay) showZap() }
         if (loadCard.visibility != View.VISIBLE) return
         loadCard.animate().cancel()
@@ -1976,6 +1979,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         (guide.parent as? View)?.let { r -> if (rootBg == null) rootBg = r.background; r.background = if (show) null else rootBg }
         if (show) { startBlur(); guideTickOn() } else stopBlur()
         LiveClock.style(findViewById(R.id.liveClock), inGuide = show) // en la guía, sin fondo ni contorno (08-12)
+        clockShow()
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
@@ -2236,7 +2240,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val z = findViewById<View>(R.id.zap)
         ui.removeCallbacks(hideZap)
         z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(10); bottomMargin = 0 } // 10 dp del borde (código para la 1.9.59, pedido del usuario: más arriba, sin pegarla)
-        LiveClock.show(findViewById(R.id.liveClock), false)
+        clockShow()
         buildRecents()
         showZap(null, cur, autoHide = false)
         // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba, la fila sube desde abajo y las sombras suaves aparecen con un fundido
@@ -2254,7 +2258,13 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         touchOverlay()
     }
 
-    private val clockBack = Runnable { if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true) }
+    private val clockBack = Runnable { clockShow() }
+
+    // El reloj se ve salvo con los recientes abiertos o mientras el canal carga (1.9.531, pedido del usuario 27-12: «que el
+    // reloj no esté en el loading del canal, al abrir o cambiar de canal»); con la guía abierta la carga queda detrás: se ve
+    private fun clockShow() {
+        LiveClock.show(findViewById(R.id.liveClock), !overlay && (loadFor == null || guide.visibility == View.VISIBLE))
+    }
 
     private fun touchOverlay() { ui.removeCallbacks(hideOv); ui.postDelayed(hideOv, 8000) }
 
@@ -2276,7 +2286,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).withLayer().setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
             z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
-            if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true)
+            clockShow()
         }.start()
         // El fin de la animación no corre si otra la corta (cambiar de canal, abrir la guía o marcar un número en esos
         // 0,2 s): el reloj quedaba escondido hasta volver a abrir la app. Se muestra igual al terminar el tiempo.
@@ -2386,7 +2396,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel(); z.visibility = View.GONE; z.translationY = 0f
         z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
-        LiveClock.show(findViewById(R.id.liveClock), true)
+        clockShow()
     }
 
     private fun toggleSubs() {
@@ -2650,7 +2660,8 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         setupMonitor() // monitor de recursos (modo prueba), como se eligió en Configuración
         ui.removeCallbacks(freezeWatch); ui.postDelayed(freezeWatch, 1000) // pausar y retroceder (holdCheck)
         // Reloj como se eligió en Configuración (1.9.183): al volver de ahí se aplica al momento
-        findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it, inGuide = guide.visibility == View.VISIBLE); LiveClock.show(it, !overlay) }
+        findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it, inGuide = guide.visibility == View.VISIBLE) }
+        clockShow()
         // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
         // de carga, en vez de seguir desde donde quedó pausado
         val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L

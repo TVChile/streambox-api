@@ -198,8 +198,8 @@ img { border: 0; }
 .sItem.sProfile.focus .sLabel { color: #000; }
 
 /* ---------- Reloj (LiveClock.kt): estilo, tamaño (--k) y transparencia (--clkA) de Configuración → Reloj ---------- */
-/* En la esquina misma (27-12, pedido del usuario): lo que se ve queda a 4 de arriba y de la derecha; sin caja se descuenta el aire de la letra */
-#liveClock { position: absolute; top: 4px; right: 4px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
+/* En la esquina misma (27-12, pedido del usuario): lo que se ve queda a 10 de arriba y de la derecha; sin caja se descuenta el aire de la letra */
+#liveClock { position: absolute; top: 10px; right: 10px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
   opacity: var(--clkA, 1); transition: opacity .2s; display: flex; align-items: center; --k: 1;
   padding: calc(4px * var(--k)) calc(15px * var(--k)); border-radius: calc(100px * var(--k)); font-weight: 500; }
 #liveClock.clk0 { padding: calc(5px * var(--k)) calc(13px * var(--k)); border-radius: calc(10px * var(--k)); font-weight: 400;
@@ -218,7 +218,8 @@ img { border: 0; }
 /* «Limpio» (27-12, de fábrica): sin caja, la letra de la guía */
 #liveClock.clkL { margin-top: -.21em; font-family: Inter; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45); }
 #liveClock.clkHide { display: none; }
-#liveClock.off { opacity: 0; }
+/* visibility y no opacity: la transparencia elegida va en línea (settings.js) y le ganaba */
+#liveClock.off, #liveClock.busy:not(.plain) { visibility: hidden; }
 #liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; /* con la guía abierta: sin fondo ni contorno (08-12) */
   /* 27-12 (pedido del usuario): en la línea de «EN VIVO» (34 de alto desde los 16) y terminando donde las filas de canales */
   margin-top: 0 !important; top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; text-shadow: none !important;

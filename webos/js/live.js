@@ -158,6 +158,7 @@
     stopDownSound();
     var lc = $('loadCard'); lc.classList.remove('hidden'); lc.style.opacity = '1';
     $('loadErr').classList.add('hidden'); $('loadPulse').classList.remove('hidden');
+    $('liveClock').classList.add('busy'); // sin reloj mientras el canal carga (27-12, pedido del usuario)
     paintLoadArt(ch);
     var logo = $('loadLogo'), nm = $('loadName'), wl = ch.whiteLogoSvg || ch.whiteLogo;
     if (wl) { logo.classList.remove('hidden'); nm.classList.add('hidden'); logo.style.height = (143 * ch.whiteLogoScale / 100) + 'px'; logoImg(logo, wl); }
@@ -165,7 +166,7 @@
     var n = numOf(ch); $('loadNum').textContent = n || ''; $('loadNum').classList.toggle('hidden', !n);
   }
   function hideLoadCard() {
-    stopDownSound();
+    stopDownSound(); $('liveClock').classList.remove('busy');
     var lc = $('loadCard'); lc.style.opacity = '0';
     setTimeout(function () { if (lc.style.opacity === '0') lc.classList.add('hidden'); }, 260);
   }
@@ -180,7 +181,7 @@
     } catch (e) {}
   }
   function showDown(ch, offline) {
-    showLoadCard(ch);
+    showLoadCard(ch); $('liveClock').classList.remove('busy');
     $('errTitle').textContent = offline ? 'Sin conexión a internet' : 'Señal temporalmente caída';
     $('loadPulse').classList.add('hidden'); $('loadErr').classList.remove('hidden');
     var wl = ch.whiteLogoSvg || ch.whiteLogo, el = $('errLogo');
