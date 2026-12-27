@@ -77,8 +77,30 @@ const CORS = {
 // Los televisores nuevos mandan Origin «null» y los de navegador antiguo «file://», pero SOLO en los POST (los GET van sin
 // Origin): canales y catálogo andaban y todo lo que se manda (familia, conectado, historial, reportes) daba 403
 function originAllowed(cfg, origin, reqUrl) {
-  if (/^file:/i.test(origin)) return true;
+  // Una página web siempre manda http(s)://…; cualquier otra cosa (file://, null, app://…) es una app instalada
+  if (!/^https?:/i.test(origin)) return true;
   return !cfg.allowedOrigins.length || cfg.allowedOrigins.includes(origin) || new URL(reqUrl).origin === origin;
+}
+
+// 27-12 (las Samsung con versión nueva siguen sin salir en /familias y nunca llegó un reporte suyo): qué pide cada
+// televisor Samsung y qué se le responde. /v1/diag?list=1 → `tv`. Sin IP ni nada de quién la usa: navegador, origen, método,
+// ruta (sin datos) y código. Una vez por combinación cada 12 h: memoria de la instancia y, si no, 1 lectura (+1 escritura)
+const tvNoted = new Map();
+function noteTv(c, req, origin, status) {
+  const ua = req.headers.get('user-agent') || '';
+  if (!/tizen|smart-tv/i.test(ua) || /web0s|webos/i.test(ua)) return;
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^(\/v1\/[a-z]+)(\/state)?.*$/i, '$1$2') + (url.searchParams.get('src') ? '?src=' + url.searchParams.get('src').slice(0, 12) : '');
+  const id = [ua.slice(0, 160), origin || '-', req.method, path.slice(0, 40), status].join(' | ');
+  const now = Date.now(), every = 12 * 3600 * 1000;
+  if (now - (tvNoted.get(id) || 0) < every) return;
+  if (tvNoted.size > 300) tvNoted.clear();
+  tvNoted.set(id, now);
+  c.ctx.waitUntil((async () => {
+    const cur = (await c.cache.get('diag:tv').catch(() => null))?.value || [];
+    if (cur.some((x) => x.id === id && now - Date.parse(x.at) < every)) return;
+    await c.cache.set('diag:tv', [{ at: new Date(now).toISOString(), id, xdev: !!req.headers.get('x-dev') }, ...cur.filter((x) => x.id !== id)].slice(0, 60), 7 * 24 * 3600 * 1000);
+  })().catch(() => {}));
 }
 
 // maxAge > 0 permite que el navegador/app reutilice la respuesta sin volver a pedirla (ahorra peticiones)
@@ -491,8 +513,8 @@ async function route(req, c) {
     // Los cierres de la app (1.9.229) van en su propia lista: así los avisos de búsqueda no los empujan fuera
     const crash = q.get('src') === 'cierre';
     if (q.get('list') === '1') {
-      const [items, crashes, stalls, tiempos] = await Promise.all(['diag:app', 'diag:cierre', 'diag:pegada', 'diag:tiempos'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
-      return json({ resumen: timingSummary(tiempos), tiempos, items, crashes, stalls });
+      const [items, crashes, stalls, tiempos, tv] = await Promise.all(['diag:app', 'diag:cierre', 'diag:pegada', 'diag:tiempos', 'diag:tv'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
+      return json({ resumen: timingSummary(tiempos), tiempos, items, crashes, stalls, tv });
     }
     // Tiempos de la app (1.9.253, pedido del usuario: «reportes de todo: cuánto se demora en abrir cada ficha, en
     // reproducir cada título…»): la app manda los suyos juntos (como mucho 1 envío cada 3 min por equipo); se guardan
@@ -967,7 +989,7 @@ export default {
     c.colo = req.cf?.colo || null; // nodo de Cloudflare que atiende (para los registros: una fuente puede fallar solo en uno)
     const origin = req.headers.get('origin');
     // Otra web usando la API: se rechaza antes de hacer nada (no gasta fuentes ni D1)
-    if (origin && !originAllowed(c.cfg, origin, req.url)) return fail(403, 'forbidden_origin', 'Origen no permitido');
+    if (origin && !originAllowed(c.cfg, origin, req.url)) { noteTv(c, req, origin, 403); return fail(403, 'forbidden_origin', 'Origen no permitido'); }
     let res;
     try {
       res = await route(req, c);
@@ -976,7 +998,9 @@ export default {
       res = fail(500, 'internal', 'Error interno');
     }
     res = new Response(res.body, res); // cabeceras editables (también en redirecciones)
-    res.headers.set('Access-Control-Allow-Origin', origin || '*');
+    // Apps de TV (origen que no es una web): «*», que sirve en todos los navegadores de televisor (no se usan cookies)
+    res.headers.set('Access-Control-Allow-Origin', origin && /^https?:/i.test(origin) ? origin : '*');
+    noteTv(c, req, origin, res.status);
     res.headers.append('Vary', 'Origin');
     // Nodo de Cloudflare que atendió (22-11): la app lo manda en sus reportes de tiempos para saber si a Chile la
     // atiende Santiago u otra ciudad (en el plan gratis a veces es São Paulo o Miami). 0 lecturas, 0 escrituras
