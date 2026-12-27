@@ -102,8 +102,9 @@ class TvActivity : FragmentActivity() {
             // Antes: tan alto como dejara la 1.ª fila entera a la vista (~316 dp en una TV, ~55 % en pantallas bajas)
             val bw = (right - left) - dp(BANNER_LEFT) - dp(186) // el alto sigue saliendo del ancho de antes (14-12: ahora la tarjeta es más ancha, no más alta)
             val bh = (bw * 43 / 100).coerceAtMost(h - bTop - dp(72)) // 43 % del ancho (16:9 sería 56 %; el usuario: «sigue muy alto»)
-            // 1.9.515: la imagen llega a los bordes y sigue ~50 dp más abajo del texto, fundida con el título de la 1.ª fila
-            banner.place(right - left, bTop + bh, bTop + bh + dp(50))
+            // 1.9.516 (demo «2» del usuario): la imagen sigue 150 dp más abajo del texto y se apaga detrás de las primeras
+            // carátulas (antes 50 dp: terminaba en el título de la 1.ª fila y se oscurecía casi media imagen)
+            banner.place(right - left, bTop + bh, (bTop + bh + dp(150)).coerceAtMost(h))
             // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
             heroOffset = (bTop + bh + dp(28) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }

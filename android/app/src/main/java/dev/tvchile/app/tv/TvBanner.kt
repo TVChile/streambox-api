@@ -152,7 +152,7 @@ class TvBanner(
             v.layoutParams = RecyclerView.LayoutParams(cardW.coerceAtLeast(1), cardH.coerceAtLeast(1))
             val h = VH(v)
             h.scrimL.background = SoftScrim.soft(1.7)
-            h.scrimB.background = SoftScrim.soft(1.25, up = true)
+            h.scrimB.background = SoftScrim.soft(1.0, up = true)
             // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
             if (android.os.Build.VERSION.SDK_INT >= 24) h.dim.forceHasOverlappingRendering(false)
             // 15-12: los datos (logo, textos con sombra, botón) en su propia capa de la tarjeta gráfica: la tarjeta que entra
@@ -249,7 +249,7 @@ class TvBanner(
         h.title.textSize = if (logoH >= 60) 32f else 24f
         h.info.layoutParams = (h.info.layoutParams as FrameLayout.LayoutParams).apply { height = textH - act.dp(12) }
         h.scrimL.layoutParams = h.scrimL.layoutParams.apply { width = cardW * 87 / 100 }
-        h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 65 / 100 }
+        h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 52 / 100 }
     }
 
     // Reproducir / Más información: el marcado en blanco con letra negra; el otro, gris translúcido

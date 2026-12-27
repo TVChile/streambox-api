@@ -277,18 +277,19 @@ body:not([data-section="live"]) #liveClock { display: none; }
    filas con un solo degradado largo por lado (TvBanner.kt, SoftScrim.soft); a la izquierda logo, datos, sinopsis y dos
    botones. Es una tira de 4 tarjetas que se desliza con la tarjeta gráfica: k-1 la que se fue (apagada), k0 la que se ve,
    k1 y k2 las que vienen (fuera de la pantalla). */
-#catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 462px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
-.bCard { position: absolute; left: 0; top: 0; width: 1116px; height: 462px; overflow: hidden; background: #000;
+/* 1.11.69 (Android 1.9.516, demo «2»): la imagen sigue por detrás del título y del comienzo de las carátulas y ahí se apaga */
+#catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 562px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
+.bCard { position: absolute; left: 0; top: 0; width: 1116px; height: 562px; overflow: hidden; background: #000;
   -webkit-transition: -webkit-transform .42s cubic-bezier(.25,.1,.25,1); transition: transform .42s cubic-bezier(.25,.1,.25,1); }
 .bCard.k-1 { -webkit-transform: translate3d(-1116px,0,0); transform: translate3d(-1116px,0,0); }
 .bCard.k0 { -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0); }
 .bCard.k1 { -webkit-transform: translate3d(1116px,0,0); transform: translate3d(1116px,0,0); }
 .bCard.k2 { -webkit-transform: translate3d(2232px,0,0); transform: translate3d(2232px,0,0); }
 .bCard.solo { visibility: hidden; }
-.bBack { position: absolute; left: 2px; top: 0; width: 1115px; height: 460px; object-fit: cover; object-position: 50% 22%; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
+.bBack { position: absolute; left: 2px; top: 0; width: 1115px; height: 560px; object-fit: cover; object-position: 50% 22%; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
 .bBack.on { opacity: 1; }
 .bScrimL { position: absolute; left: -1px; top: 0; bottom: 0; width: 971px; background: linear-gradient(to right, rgba(0,0,0,1.000) 0%, rgba(0,0,0,0.990) 5%, rgba(0,0,0,0.959) 10%, rgba(0,0,0,0.909) 15%, rgba(0,0,0,0.843) 20%, rgba(0,0,0,0.764) 25%, rgba(0,0,0,0.675) 30%, rgba(0,0,0,0.582) 35%, rgba(0,0,0,0.486) 40%, rgba(0,0,0,0.394) 45%, rgba(0,0,0,0.308) 50%, rgba(0,0,0,0.230) 55%, rgba(0,0,0,0.164) 60%, rgba(0,0,0,0.110) 65%, rgba(0,0,0,0.068) 70%, rgba(0,0,0,0.038) 75%, rgba(0,0,0,0.018) 80%, rgba(0,0,0,0.007) 85%, rgba(0,0,0,0.002) 90%, rgba(0,0,0,0.000) 95%, rgba(0,0,0,0.000) 100%); }
-.bScrimB { position: absolute; left: 0; right: 0; bottom: -1px; height: 301px; background: linear-gradient(to top, rgba(0,0,0,1.000) 0%, rgba(0,0,0,0.992) 5%, rgba(0,0,0,0.970) 10%, rgba(0,0,0,0.932) 15%, rgba(0,0,0,0.882) 20%, rgba(0,0,0,0.820) 25%, rgba(0,0,0,0.749) 30%, rgba(0,0,0,0.671) 35%, rgba(0,0,0,0.589) 40%, rgba(0,0,0,0.504) 45%, rgba(0,0,0,0.420) 50%, rgba(0,0,0,0.340) 55%, rgba(0,0,0,0.265) 60%, rgba(0,0,0,0.197) 65%, rgba(0,0,0,0.139) 70%, rgba(0,0,0,0.091) 75%, rgba(0,0,0,0.053) 80%, rgba(0,0,0,0.026) 85%, rgba(0,0,0,0.010) 90%, rgba(0,0,0,0.002) 95%, rgba(0,0,0,0.000) 100%); }
+.bScrimB { position: absolute; left: 0; right: 0; bottom: -1px; height: 294px; background: linear-gradient(to top, rgba(0,0,0,1.000) 0%, rgba(0,0,0,0.994) 5%, rgba(0,0,0,0.976) 10%, rgba(0,0,0,0.946) 15%, rgba(0,0,0,0.905) 20%, rgba(0,0,0,0.854) 25%, rgba(0,0,0,0.794) 30%, rgba(0,0,0,0.727) 35%, rgba(0,0,0,0.655) 40%, rgba(0,0,0,0.578) 45%, rgba(0,0,0,0.500) 50%, rgba(0,0,0,0.422) 55%, rgba(0,0,0,0.345) 60%, rgba(0,0,0,0.273) 65%, rgba(0,0,0,0.206) 70%, rgba(0,0,0,0.146) 75%, rgba(0,0,0,0.095) 80%, rgba(0,0,0,0.054) 85%, rgba(0,0,0,0.024) 90%, rgba(0,0,0,0.006) 95%, rgba(0,0,0,0.000) 100%); }
 .bDim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; opacity: 0;
   -webkit-transition: opacity .42s cubic-bezier(.25,.1,.25,1); transition: opacity .42s cubic-bezier(.25,.1,.25,1); }
 .bCard.k-1 .bDim { opacity: 1; }
