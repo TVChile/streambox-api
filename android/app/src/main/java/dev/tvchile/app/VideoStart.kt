@@ -250,7 +250,10 @@ object VideoStart {
         while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50)
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
-        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
+        // 26-12: los trozos HLS por varias conexiones, como el reproductor (antes por UNA: con un servidor lejano el comienzo no
+        // alcanzaba a quedar listo antes de tocar Reproducir)
+        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(if (!hls) http else
+            androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource(), prio = 1) })
         var budget = MAX_PER_TITLE
         val myGen = precacheGen.get()
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong(), list: Boolean = false): Long {

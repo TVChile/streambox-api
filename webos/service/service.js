@@ -300,7 +300,9 @@ function serveBuffer(req, res, b, type, extra) {
 
 // ---------- adelanto de películas y series (como ReadAhead.kt, versión TV LG) ----------
 // Con `ra=1` (películas y series HLS sin rangos, que se pueden ver de punta a punta: #EXT-X-ENDLIST) el servicio baja
-// de a UN trozo (una conexión: Vidara y Vimeos castigan muchas a la vez) hasta ~90 s por delante de lo que pide el
+// hasta 5 trozos a la vez, cada uno por su conexión (26-12, el usuario: «siguen fuentes pegándose, que ninguna se
+// pegue»: antes de a UNO, y desde Chile una conexión a Vimeos da 1–2 Mb/s y Vidara demora 3–6 s en empezar cada trozo;
+// medido: ninguno castiga 6–10 a la vez; el «castigo» era la conexión HTTP/2 compartida de la app de Android), hasta ~90 s por delante de lo que pide el
 // reproductor, en memoria (tope 48 MB); lo ya visto se suelta. Si el reproductor pide un trozo que se está bajando,
 // espera ese en vez de pedirlo otra vez. 0 pedidos nuevos: los mismos trozos que se verían, antes.
 // 15-12 (REGLA 8, «atrasar y adelantar al instante, incluso lejos»): lo recién visto queda ~30 s en memoria (atrasar un
@@ -308,8 +310,8 @@ function serveBuffer(req, res, b, type, extra) {
 // seguía) corta lo que el adelanto bajaba para el punto viejo y le deja la conexión 3 s al reproductor para partir
 // en el punto nuevo (antes seguía bajando el trozo viejo, peleándole el internet); después sigue desde ahí
 var RA_AHEAD_S = 90, RA_MAX = 64 * 1024 * 1024, RA_BEHIND_S = 30;
-var raLists = {}, raWhere = {}, raBusy = false, inflight = {};
-var raReq = null, raCur = null, raHoldUntil = 0, raHoldT = null;
+var raLists = {}, raWhere = {}, inflight = {};
+var RA_CONNS = 5, raJobs = [], raHoldUntil = 0, raHoldT = null, raCool = 0;
 function cacheDel(u) {
   var e = cache[u]; if (!e) return;
   cacheBytes -= e.b.length; delete cache[u];
@@ -335,24 +337,25 @@ function raRegister(listUrl, text, final, h) {
 function raSeen(u) {
   var w = raWhere[u]; if (!w) return;
   var L = w.L, jump = L.pos >= 0 && (w.i < L.pos - 1 || w.i > L.pos + 3);
-  L.pos = w.i; L.used = now();
+  L.pos = w.i; L.used = now(); L.seen = (L.seen || 0) + 1;
   var i, sg, back = 0, ahead = 0;
   for (i = w.i - 1; i >= 0; i--) { sg = L.segs[i]; back += sg.d; if (back > RA_BEHIND_S && cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
   if (jump) {
     // Lo bajado muy adelante del punto nuevo (al atrasar lejos) se suelta: deja lugar para lo que sigue
     for (i = w.i; i < L.segs.length; i++) { sg = L.segs[i]; ahead += sg.d; if (ahead > RA_AHEAD_S * 1.5 && cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
-    var cw = raCur && raWhere[raCur.u];
-    if (raCur && (!cw || cw.L !== L || cw.i < w.i || cw.i > w.i + 3)) {
-      var c = raCur; c.aborted = true; c.tries = Math.max(0, (c.tries || 1) - 1);
-      try { if (raReq) raReq.abort(); } catch (e) {}
+    raJobs.slice().forEach(function (c) {
+      var cw = raWhere[c.u];
+      if (cw && cw.L === L && cw.i >= w.i && cw.i <= w.i + 3) return;
+      c.aborted = true; c.tries = Math.max(0, (c.tries || 1) - 1);
+      try { if (c.req) c.req.abort(); } catch (e) {}
       if (c.done) c.done(null);
-    }
+    });
     raHoldUntil = now() + 3000;
   }
   setTimeout(raPump, 0);
 }
 function raPump() {
-  if (raBusy || raBytes() > RA_MAX) return;
+  if (raBytes() > RA_MAX) return;
   var hold = raHoldUntil - now();
   if (hold > 0) { clearTimeout(raHoldT); raHoldT = setTimeout(raPump, hold); return; }
   var best = null, bestAhead = 1e9, bestI = -1;
@@ -362,31 +365,34 @@ function raPump() {
     for (var i = L.pos + 1; i < L.segs.length; i++) {
       var sg = L.segs[i];
       if (cache[sg.u] || inflight[sg.u]) { ahead += sg.d; if (ahead >= RA_AHEAD_S) break; continue; }
+      if ((sg.tries || 0) >= 2) { ahead += sg.d; continue; } // falló 2 veces: se deja (lo pedirá el reproductor) y se sigue con el próximo
       if (ahead < bestAhead) { best = L; bestAhead = ahead; bestI = i; }
       break;
     }
   }
   if (!best) return;
-  var s = best.segs[bestI], tries = s.tries = (s.tries || 0) + 1;
-  if (tries > 2) return; // un trozo que falla 2 veces se deja (lo pedirá el reproductor)
-  raBusy = true; inflight[s.u] = []; raCur = s; s.aborted = false;
+  // Al partir (o si el servidor pidió calma: 403/429/503), pocos: el internet es del trozo que el reproductor necesita ya
+  if (raJobs.length >= (now() < raCool ? 1 : best.seen < 3 ? 2 : RA_CONNS)) return;
+  var s = best.segs[bestI]; s.tries = (s.tries || 0) + 1;
+  inflight[s.u] = []; raJobs.push(s); s.aborted = false;
   var finished = false;
   function done(b) {
     if (finished) return; finished = true;
-    if (raCur === s) { raCur = null; raReq = null; }
-    s.done = null;
-    raBusy = false;
+    raJobs.splice(raJobs.indexOf(s), 1);
+    s.done = null; s.req = null;
     if (b) cachePut(s.u, b, 'ra', s.t);
     var w = inflight[s.u]; delete inflight[s.u];
     (w || []).forEach(function (f) { f(); });
     setTimeout(raPump, b || s.aborted ? 0 : 3000);
   }
   s.done = done;
-  raReq = request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
+  s.req = request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
     if (err) return done(null);
     r.on('aborted', function () { done(null); });
+    if (r.statusCode === 403 || r.statusCode === 429 || r.statusCode === 503) raCool = now() + 180000;
     s.t = r.headers['content-type']; readAll(r, function (e, b) { done(!e && r.statusCode === 200 && b && b.length ? b : null); });
   });
+  setTimeout(raPump, 0); // el siguiente, por otra conexión
 }
 
 
@@ -548,10 +554,10 @@ function handleV(req, res, p) {
   if (!u) { res.writeHead(400, cors(res)); return res.end(); }
   if (c) useChan(c);
   if (ra) raSeen(u);
-  // Ese trozo ya lo está bajando el adelanto: se espera (máx. 20 s) en vez de pedirlo otra vez
+  // Ese trozo ya lo está bajando el adelanto: se espera (máx. 35 s) en vez de pedirlo otra vez
   if (ra && inflight[u] && !cache[u]) {
     var waited = false, again = function () { if (waited) return; waited = true; handleV(req, res, p); };
-    inflight[u].push(again); setTimeout(again, 20000); return;
+    inflight[u].push(again); setTimeout(again, 35000); return;
   }
   var hit = cache[u];
   if (process.env.TVCHILE_DEBUG && !/m3u8/.test(u)) console.log('trozo', u.slice(-12), 'rango', req.headers.range || '-', hit ? 'GUARDADO' : 'afuera');

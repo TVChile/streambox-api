@@ -382,7 +382,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private val ui = Handler(Looper.getMainLooper())
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
-    private val vimeosPool = Executors.newFixedThreadPool(3) // 26-12: Vimeos, hasta 3 (los hilos se crean solo si se usan)
     private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
     private var readAhead: ReadAhead? = null // minutos siguientes al disco (1.9.195)
     private var nuveList: Any? = null // Nuve+ en HLS: la última lista pasada al adelanto (1.9.208)
@@ -444,7 +443,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
-    private fun isVimeos(url: String) = runCatching { java.net.URL(url).host.lowercase() }.getOrNull()?.let { it == "vimeos.net" || it.endsWith(".vimeos.net") || it.contains(".vimeos.") } == true
 
     private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null)
 
@@ -1448,16 +1446,16 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 20–36 s con 2–4 bajando; en la web (hls.js, de a un trozo) andaba mejor en la misma casa
         // 26-12 («Dulce Destino se pega mucho»: 1–3 Mb/s con la casa a 27): eso era lo que daba UNA conexión de Chile a
         // Europa, no un castigo. Medido desde la sesión con ese mismo servidor (p4.vimeos.zip, 1080p, trozos de 4 MB): 4
-        // conexiones a la vez entregan igual o más que una y acepta pedir por partes. Ahora cada trozo que pide el
-        // reproductor va por hasta 3 conexiones, con pedido de respaldo si una se cuelga; sin trozos por adelantado en
-        // memoria, y el adelanto al disco sigue tranquilo (solo con 30 s guardados). Nuve+ no cambia (REGLA 4)
-        val vimeos = l.nuve == null && isVimeos(l.url)
-        val quiet = l.nuve != null || vimeos
+        // conexiones a la vez entregan igual o más que una y acepta pedir por partes.
+        // 26-12, 1.9.511 («siguen fuentes pegándose»: con 3 conexiones igual se detuvo 27 s): Vimeos deja el modo tranquilo y va
+        // en modo ancho (ParallelHttpDataSource.isWide: 10 conexiones, con adelanto en memoria y al disco como las demás).
+        // El modo tranquilo queda solo para Nuve+ (REGLA 4)
+        val quiet = l.nuve != null
         readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = quiet, busy = { pf.has(it) }).also { ra ->
             if (l.nuve == null) {
                 prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
                 // 1.9.248: lo que ya está entero en el disco no se vuelve a bajar en memoria
-                prefetcher.skip = { vimeos || VideoStart.fullyCached(this, it) }
+                prefetcher.skip = { VideoStart.fullyCached(this, it) }
             }
             ra.start()
         } else null
@@ -1524,7 +1522,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
-                    l.hls && vimeos -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, vimeosPool, prefetcher, http.createDataSource()) }
                     // 15-12 (REGLA 8): archivos directos (MP4/MKV) por varias conexiones en una ventana que avanza
                     // (ParallelFileDataSource); vuelve sola a una conexión si el servidor no lo acepta. Nunca Nuve+ ni En vivo
                     !l.hls && !quiet && l.drm == null && !req.optBoolean("live") && l.url.startsWith("http") ->
@@ -2328,6 +2325,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("juntar", (loadCtl?.rebufferGoalUs ?: 0L) / 1000) // 1.9.249: cuánto se junta tras esta trabada (ms; 0 = lo normal)
             .put("ritmo", paceRatio().let { if (it < 0) -1.0 else Math.round(it * 100) / 100.0 }) // 15-12: lo que entrega el servidor / lo que pide el video
             .put("parteCon", startEstimate / 1000) // 16-12: con qué velocidad supuesta partió (kb/s; 4000 = sin recordar)
+            .put("ancho", l != null && ParallelHttpDataSource.isWide(runCatching { URL(l.url).host }.getOrNull(), l.headers)) // 1.9.511: modo ancho
             .put("separadas", l != null && Net.splits(runCatching { URL(l.url).host }.getOrNull(), l.headers)) // 26-12: conexiones separadas (Net.splits)
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
@@ -5018,7 +5016,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         prefetcher.shutdown()
         readAhead?.stop(); readAhead = null
         downloads.shutdownNow()
-        vimeosPool.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
         if (isFinishing) BgThread { Torrent.release() }.start()
         if (isFinishing) Telegram.release()

@@ -19,9 +19,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-// 07-12 (el usuario: «El lobo de Wall Street de GnulaHD se pega y se demora en avanzar y retroceder»). Vidara rinde más
-// con 1–2 conexiones que con muchas (con 8 a la vez, trozos de 25–74 s). Con su Referer, la app nunca abre más de 2
-// conexiones a la vez a ese servidor, aunque se pidan 6 trozos juntos (reproductor + adelanto)
+// 26-12: Vidara demora 3–6 s en empezar cada trozo: de a 2 a la vez no alcanzaba (se pegaba) y con 6 sí (medido: 104 Mb/s
+// sostenidos, sin rechazos). Con su Referer la app abre hasta 6 a la vez, nunca más, aunque se pidan 9 trozos juntos
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ConexionesVidaraTest {
@@ -67,14 +66,14 @@ class ConexionesVidaraTest {
 
     private fun seisALaVez(headers: Map<String, String>): Int {
         peak.set(0)
-        val got = (1..6).map { i -> thread { assertEquals(body.size, readAll("http://127.0.0.1:${srv.localPort}/seg$i.ts", headers).size) } }
+        val got = (1..9).map { i -> thread { assertEquals(body.size, readAll("http://127.0.0.1:${srv.localPort}/seg$i.ts", headers).size) } }
         got.forEach { it.join(20_000) }
         return peak.get()
     }
 
-    @Test fun vidaraComoMuchoDosConexiones() {
+    @Test fun vidaraHastaSeisConexiones() {
         val p = seisALaVez(mapOf("Referer" to "https://vidara.to/e/abc"))
-        assertTrue("con Vidara hubo $p conexiones a la vez", p in 1..2)
+        assertTrue("con Vidara hubo $p conexiones a la vez", p in 4..6)
     }
 
     @Test fun otrosServidoresSiguenEnParalelo() {

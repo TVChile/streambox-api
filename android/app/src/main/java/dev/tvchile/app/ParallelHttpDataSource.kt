@@ -33,6 +33,7 @@ class ParallelHttpDataSource(
     private val pool: ExecutorService,
     private val prefetcher: HlsPrefetcher,
     private val upstream: DataSource,
+    private val prio: Int = 0, // 0 = lo que el reproductor necesita ya; 1 = lo que viene (solo en modo ancho)
 ) : BaseDataSource(true) {
     companion object {
         const val CHUNK = 1L shl 20 // 1 MB por parte
@@ -105,7 +106,12 @@ class ParallelHttpDataSource(
         // La app medía cada conexión lenta y abría MÁS (adelanto hasta 8 + los 2 del reproductor + pedidos de respaldo):
         // círculo vicioso, y al adelantar el trozo pedido quedaba en la fila detrás de todos. Con estos servidores: como
         // mucho 2 conexiones a la vez en toda la app (en orden de llegada) y sin pedidos de respaldo (serían otra conexión)
-        private const val SHY_CONNS = 2
+        // 26-12 (el usuario: «siguen fuentes pegándose, yo quiero que ninguna se pegue»): el «castigo» era la conexión HTTP/2
+        // compartida (todos los trozos por una sola). Medido desde la sesión con conexiones separadas (HTTP/1.1, 1.9.510) y dos
+        // películas de s8-s251300.s1q2105.com: cada trozo tarda 3–6 s en EMPEZAR a llegar (lo va a buscar a su origen), así que
+        // 1 a la vez da 3,2 Mb/s, 2 → 3,8, 4 → 9,6, 8 → 10,8; y 6 sostenidas 41 s dieron 104 Mb/s sin un solo rechazo.
+        // El tope de 2 era lo que lo trababa: ahora 6
+        internal const val SHY_CONNS = 6
         private val shyGates = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
         internal fun isCrowdShy(headers: Map<String, String>) =
             headers.entries.any { (k, v) -> k.equals("Referer", true) && v.contains("vidara", true) }
@@ -113,6 +119,107 @@ class ParallelHttpDataSource(
             val g = shyGates.getOrPut(domainOf(s)) { java.util.concurrent.Semaphore(SHY_CONNS, true) }
             try { g.acquire() } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
             try { return job() } finally { g.release() }
+        }
+
+        // ---------- Modo ancho: servidores lejanos que entregan poco POR CONEXIÓN (26-12) ----------
+        // El usuario: «siguen fuentes pegándose, yo quiero que ninguna se pegue» (videoapi.la, Gravity Falls: 27 s parado con
+        // la casa a 20 Mb/s). El servidor de Vimeos está a ~280 ms de Chile y cada conexión da 1–2 Mb/s: con 3 conexiones, y la
+        // 1.ª parte pedida sola antes que las demás, un trozo de 10 s tardaba 8,7–12 s. Medido con ese servidor: 10 conexiones
+        // lentas a la vez (150 KB/s cada una, como desde Chile) entregan todas lo suyo, sin rechazos. Ahora, en un servidor así:
+        //  - cada trozo se pide en partes de 384 KB TODAS A LA VEZ (el tamaño se calcula por el trozo anterior de la misma
+        //    lista; lo que sobra se corta y una parte más allá del final responde 416, que no cuesta nada);
+        //  - 10 conexiones compartidas por todo lo del video: primero lo que el reproductor necesita ya y después lo que viene,
+        //    en orden (WideTask), así ninguna queda quieta y nada le quita el lugar a lo urgente.
+        // Vimeos va así desde el principio; cualquier otro servidor, apenas se mide que cada conexión rinde < 4 Mb/s. Si uno se
+        // queja (403/429/503) vuelve al modo normal por 3 min. Nunca Nuve+ (no usa esta clase: REGLA 4)
+        private const val WIDE_CONNS = 10
+        private const val WIDE_PART = 384L shl 10
+        private const val WIDE_BELOW = 500.0 // bytes por ms de UNA conexión (4 Mb/s)
+        private const val COOL_MS = 3 * 60_000L
+        private val wideHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val coolHosts = ConcurrentHashMap<String, Long>() // dominio → hasta cuándo va con pocas conexiones
+        private val connRates = ConcurrentHashMap<String, DoubleArray>() // dominio → [bytes/ms de una conexión, cuántas medidas]
+        private val sizes = ConcurrentHashMap<String, Long>() // lista de trozos → tamaño del último
+        private fun nowMs() = System.nanoTime() / 1_000_000
+        private fun domain(host: String?) = host.orEmpty().split('.').takeLast(2).joinToString(".")
+        internal fun isVimeosHost(host: String?) = host != null && (host.endsWith("vimeos.net") || host.contains(".vimeos."))
+        /** ¿Este servidor pidió calma hace poco (403/429/503)? */
+        internal fun isCool(host: String?) = coolHosts[domain(host)]?.let { nowMs() < it } == true
+        internal fun isWide(host: String?, headers: Map<String, String>): Boolean =
+            !isCrowdShy(headers) && domain(host) !in wholeOnly && !isCool(host) && (isVimeosHost(host) || domain(host) in wideHosts)
+        internal fun forgetWide() { wideHosts.clear(); coolHosts.clear(); connRates.clear(); sizes.clear() } // pruebas
+        private fun cool(host: String?) { coolHosts[domain(host)] = nowMs() + COOL_MS }
+        private fun noteConn(host: String?, bytes: Int, ms: Long) {
+            if (bytes < 200 * 1024 || ms <= 0 || host == null) return
+            val r = bytes.toDouble() / ms
+            val e = connRates.compute(domain(host)) { _, o -> if (o == null) doubleArrayOf(r, 1.0) else doubleArrayOf(o[0] * 0.7 + r * 0.3, o[1] + 1) }!!
+            if (e[1] >= 3 && e[0] < WIDE_BELOW && wideHosts.add(domain(host))) Net.split(host)
+        }
+
+        private val wideSeq = java.util.concurrent.atomic.AtomicLong()
+        private class WideTask<T>(val prio: Int, job: Callable<T>) : FutureTask<T>(job), Comparable<WideTask<*>> {
+            private val seq = wideSeq.getAndIncrement()
+            override fun compareTo(other: WideTask<*>): Int = if (prio != other.prio) prio.compareTo(other.prio) else seq.compareTo(other.seq)
+        }
+        private val widePool: java.util.concurrent.ThreadPoolExecutor by lazy {
+            java.util.concurrent.ThreadPoolExecutor(WIDE_CONNS, WIDE_CONNS, 30, java.util.concurrent.TimeUnit.SECONDS,
+                java.util.concurrent.PriorityBlockingQueue<Runnable>(), Bg.factory("ancho", android.os.Process.THREAD_PRIORITY_BACKGROUND)).apply { allowCoreThreadTimeOut(true) }
+        }
+        internal fun <T> wideRun(prio: Int, job: () -> T): Future<T> = WideTask(prio, Callable { job() }).also { widePool.execute(it) }
+
+        // Los trozos de una misma lista comparten dirección salvo el número: «…/seg-12-v1-a1.ts» → «…/seg-#-v1-a1.ts»
+        private val FIRST_NUM = Regex("\\d+")
+        private fun family(s: DataSpec): String {
+            val path = s.uri.path.orEmpty()
+            return s.uri.host.orEmpty() + path.substringBeforeLast('/') + "/" + FIRST_NUM.replaceFirst(path.substringAfterLast('/'), "#")
+        }
+
+        private fun wideFetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> = try {
+            hedged(s, ua, headers, from, to, true)
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            if (e.responseCode !in intArrayOf(403, 429, 503)) throw e
+            cool(s.uri.host) // pidió calma: lo que sigue va con pocas conexiones y esta parte se pide otra vez en un momento
+            Thread.sleep(700)
+            hedged(s, ua, headers, from, to, true)
+        }
+
+        private fun planWide(s: DataSpec, ua: String, headers: Map<String, String>, prio: Int): Pair<List<Future<ByteArray>>, Long> {
+            val start = s.position
+            val unset = s.length == C.LENGTH_UNSET.toLong()
+            val fam = family(s)
+            val limit = if (unset) Long.MAX_VALUE else start + s.length - 1
+            // Hasta dónde se pide sin saber todavía el tamaño: casi lo que pesó el anterior (o 1 MB si es el primero)
+            val guess = minOf(limit, if (!unset) limit else (sizes[fam]?.let { it * 9 / 10 } ?: (start + CHUNK)) - 1)
+            val firstEnd = minOf(limit, start + FIRST_CHUNK - 1)
+            val head = if (prio > 0) wideRun(prio) { wideFetch(s, ua, headers, start, firstEnd) } else null
+            val tail = ArrayList<Pair<Long, Future<ByteArray>>>()
+            var from = firstEnd + 1
+            fun ask(end: Long) {
+                while (from <= end) {
+                    val a = from; val b = minOf(limit, a + WIDE_PART - 1)
+                    tail += a to wideRun(prio) { wideFetch(s, ua, headers, a, b).first.bytes }
+                    from = b + 1
+                }
+            }
+            try {
+                ask(guess)
+                val (first, total) = if (head != null) try { head.get() } catch (e: ExecutionException) { throw e.cause ?: e } else wideFetch(s, ua, headers, start, firstEnd)
+                val end = when {
+                    first.bytes.isEmpty() -> start - 1
+                    first.whole -> start + first.bytes.size - 1
+                    total > 0 -> minOf(limit, total - 1)
+                    !unset -> limit
+                    else -> start + first.bytes.size - 1
+                }
+                if (unset && start == 0L && end > 0) { if (sizes.size > 200) sizes.clear(); sizes[fam] = end + 1 }
+                if (!first.whole) ask(end)
+                val list = mutableListOf<Future<ByteArray>>(FutureTask(Callable { first.bytes }).also { it.run() })
+                tail.forEach { (a, f) -> if (!first.whole && a <= end) list += f else f.cancel(true) }
+                return list to (end - start + 1)
+            } catch (e: Throwable) {
+                head?.cancel(true); tail.forEach { it.second.cancel(true) }
+                throw if (e is InterruptedException) { Thread.currentThread().interrupt(); InterruptedIOException() } else e
+            }
         }
 
         private fun wholeShared(s: DataSpec, ua: String, headers: Map<String, String>): ByteArray {
@@ -208,14 +315,14 @@ class ParallelHttpDataSource(
         // tamaño y, con poco video por delante (`urgent`, lo dice PlayerActivity), el mínimo baja a 1,5 s
         @Volatile var urgent = false
         private const val HEDGE_URGENT_MS = 1_500L
-        internal fun hedgeAfterMs(scale: Double = 1.0) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, (typicalMs * 3 * (if (urgent) scale else 1.0)).toLong())
+        internal fun hedgeAfterMs(scale: Double = 1.0, wide: Boolean = false) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, ((if (wide) maxOf(typicalMs, 5_000.0) else typicalMs) * 3 * (if (urgent || wide) scale else 1.0)).toLong())
 
-        private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> =
-            hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0)) { onConn -> fetch(s, ua, headers, from, to, onConn) }
+        private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, wide: Boolean = false): Pair<Part, Long> =
+            hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0), wide) { onConn -> fetch(s, ua, headers, from, to, onConn) }
 
         // scale: tamaño de la parte respecto de una normal (1 MB). 1.9.289: la 1.ª parte de cada trozo es más chica; lo que
         // tarda se cuenta como si fuera de 1 MB (así «lo normal» no baja y no se repiten pedidos de más)
-        private fun hedgedJob(s: DataSpec, scale: Double = 1.0, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
+        private fun hedgedJob(s: DataSpec, scale: Double = 1.0, wide: Boolean = false, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
             val results = java.util.concurrent.LinkedBlockingQueue<Result<Pair<Part, Long>>>()
             val conns = java.util.concurrent.ConcurrentLinkedQueue<HttpURLConnection>()
             var launched = 0
@@ -228,7 +335,7 @@ class ParallelHttpDataSource(
             launch()
             try {
                 while (true) {
-                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs(scale) else READ_MS * 2L
+                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs(scale, wide) else READ_MS * 2L
                     val r = try { results.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) {
                         Thread.currentThread().interrupt(); throw InterruptedIOException()
                     }
@@ -237,7 +344,7 @@ class ParallelHttpDataSource(
                         throw HttpDataSource.HttpDataSourceException.createForIOException(java.net.SocketTimeoutException("parte sin terminar"), s, HttpDataSource.HttpDataSourceException.TYPE_READ)
                     }
                     r.getOrNull()?.let { ok ->
-                        if (launched == 1) { // solo lo que bajó sin ayuda cuenta para «lo normal»
+                        if (launched == 1 && ok.first.bytes.isNotEmpty()) { // solo lo que bajó sin ayuda cuenta para «lo normal»
                             val dt = (android.os.SystemClock.elapsedRealtime() - t0).toDouble()
                             typicalMs = typicalMs * 0.8 + dt / scale * 0.2
                         }
@@ -272,7 +379,7 @@ class ParallelHttpDataSource(
                     s.httpRequestHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                     Videoapi.credentialFor(s.uri.toString())?.let { setRequestProperty(Videoapi.GUARD_HEADER, it) } // Vimeos (06-12)
                     setRequestProperty("Range", "bytes=$from-$to")
-                    if (rangeOnly) setRequestProperty("Accept-Encoding", "identity") // archivo: los bytes tal cual (el rango es del archivo)
+                    setRequestProperty("Accept-Encoding", "identity") // los bytes tal cual (el rango es del archivo sin comprimir)
                 }
             } catch (e: IOException) {
                 throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
@@ -295,7 +402,9 @@ class ParallelHttpDataSource(
                 // del trozo se perdía: el video saltaba varios segundos en cada trozo. Manda el Content-Range, no el código
                 val whole = isWhole(code, conn.getHeaderField("Content-Range"))
                 if (whole && rangeOnly) throw RangeIgnored("el servidor no entrega por partes")
+                val t0 = nowMs()
                 val bytes = conn.inputStream.use { readCounted(it) }
+                noteConn(s.uri.host, bytes.size, nowMs() - t0)
                 if (whole) {
                     // Sin pedidos por partes: vino el archivo entero
                     val skip = from.coerceAtMost(bytes.size.toLong()).toInt()
@@ -327,10 +436,15 @@ class ParallelHttpDataSource(
 
         // Las partes de [start, start+length) (length C.LENGTH_UNSET: hasta el final): la 1.ª ya bajada (dice el
         // tamaño) y las demás en camino por el pool. Devuelve las partes y cuántos bytes son en total
-        private fun plan(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService): Pair<List<Future<ByteArray>>, Long> {
+        private fun plan(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService, prio: Int = 0): Pair<List<Future<ByteArray>>, Long> {
             val start = s.position
             val wanted = s.length
             val unset = wanted == C.LENGTH_UNSET.toLong()
+            if (!isWholeOnly(s, headers) && isWide(s.uri.host, headers)) try {
+                return planWide(s, ua, headers, prio)
+            } catch (e: RangeIgnored) {
+                markWholeOnly(s, e)
+            }
             if (!isWholeOnly(s, headers)) {
                 // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar
                 // imagen»): la 1.ª parte de cada trozo es de 256 KB (antes 1 MB). El reproductor no recibe NADA hasta que
@@ -379,7 +493,7 @@ class ParallelHttpDataSource(
 
         // Un trozo entero (para bajarlo por adelantado)
         fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
-            val (parts, size) = plan(DataSpec(Uri.parse(url)), ua, headers, pool)
+            val (parts, size) = plan(DataSpec(Uri.parse(url)), ua, headers, pool, 1)
             val out = ByteArrayOutputStream(size.toInt().coerceAtLeast(0))
             try {
                 for (p in parts) out.write(p.get())
@@ -432,7 +546,7 @@ class ParallelHttpDataSource(
             transferStarted(dataSpec)
             started = true
             try {
-                val (list, size) = plan(dataSpec, ua, headers, pool)
+                val (list, size) = plan(dataSpec, ua, headers, pool, prio)
                 parts = list
                 remaining = size
             } catch (e: Exception) {
@@ -592,6 +706,8 @@ class ParallelFileDataSource(
 ) : BaseDataSource(true) {
     companion object {
         const val WINDOW = 4
+        private const val WIDE_WINDOW = 10 // 26-12: servidor lejano (modo ancho): 10 partes de 512 KB (~5 MB, igual que antes)
+        private const val WIDE_FILE_PART = 512L shl 10
         private const val SMALL = 2L * 1024 * 1024 // pedidos chicos (índice, cabecera): por la conexión normal
         private val serial: MutableSet<String> = ConcurrentHashMap.newKeySet()
         fun isSerial(host: String?) = host != null && host in serial
@@ -647,10 +763,12 @@ class ParallelFileDataSource(
 
     private fun fill() {
         val ps = partSpec ?: return
-        while (parts.size < WINDOW && nextFrom <= end) {
+        val wide = ParallelHttpDataSource.isWide(ps.uri.host, headers)
+        while (parts.size < (if (wide) WIDE_WINDOW else WINDOW) && nextFrom <= end) {
             val a = nextFrom
-            val b = minOf(end, a + ParallelHttpDataSource.CHUNK - 1)
-            parts.add(pool.submit(Callable { ParallelHttpDataSource.filePart(ps, ua, headers, a, b).first }))
+            val b = minOf(end, a + (if (wide) WIDE_FILE_PART else ParallelHttpDataSource.CHUNK) - 1)
+            parts.add(if (wide) ParallelHttpDataSource.wideRun(0) { ParallelHttpDataSource.filePart(ps, ua, headers, a, b).first }
+                else pool.submit(Callable { ParallelHttpDataSource.filePart(ps, ua, headers, a, b).first }))
             nextFrom = b + 1
         }
     }

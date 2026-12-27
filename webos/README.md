@@ -192,7 +192,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 
 - **Adelanto** (como `ReadAhead.kt`): las películas y series HLS que se pueden ver de punta a punta (`#EXT-X-ENDLIST`,
   sin `BYTERANGE`) pasan por el servicio con `ra=1` (si el servicio ya mostró que anda en esta TV) y el servicio baja
-  de a UN trozo (una conexión: Vidara y Vimeos castigan muchas a la vez) hasta ~90 s por delante, en memoria (tope
+  hasta 5 trozos a la vez (1.11.65; antes de a uno; 1 si el servidor pide calma) hasta ~90 s por delante, en memoria (tope
   48 MB); lo visto se suelta; si el reproductor pide un trozo que se está bajando, lo espera en vez de pedirlo otra vez;
   al saltar sigue desde el punto nuevo. Probado con un servidor de mentira: tras 6 s había 16 trozos listos y el
   reproductor los recibió en 4 ms. 0 pedidos nuevos (los mismos trozos, antes).

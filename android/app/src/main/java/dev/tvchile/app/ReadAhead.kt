@@ -59,6 +59,8 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         const val HLS_PARALLEL_MAX = 8
         // 1.9.279: con menos de esto cargado en el reproductor, el adelanto baja de a un trozo (ver stepHls)
         const val LOW_BUFFER_MS = 25_000L
+        private const val SHY_AHEAD = ParallelHttpDataSource.SHY_CONNS - 2
+        private const val WIDE_AHEAD = 3
         // 1.9.345 (04-12, pedido del usuario: «todas las fuentes al 100% en equipos flojos e internet lento»; reportes:
         // GnulaHD/Vidara con un video de 5 Mb/s se quedaba bajando de a 1 trozo —bajando=1— y nunca medía la velocidad de
         // una conexión para subir a varias: círculo vicioso). Con un video PESADO (≥ 3 Mb/s), aunque no se haya medido
@@ -98,7 +100,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private val chunk = if (gentle) GENTLE_CHUNK else DIRECT_CHUNK_FAST
     @Volatile private var playerLoading = false
     private val ds = CacheDataSource.Factory().setCache(VideoStart.cache(ctx)).setUpstreamDataSourceFactory(
-        if (hls && !gentle) androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, pool, noPrefetch, http.createDataSource()) } else http)
+        if (hls && !gentle) androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, pool, noPrefetch, http.createDataSource(), prio = 1) } else http)
 
     // HLS: las listas de trozos que el reproductor está usando (dirección → [(trozo, inicio en ms)]); se queda con las
     // 2 más recientes (video y, si va aparte, el audio): un cambio de calidad reemplaza la del video
@@ -249,7 +251,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
         // 07-12: servidor que castiga muchas conexiones a la vez (Vidara): el adelanto va de a UN trozo, en orden (de a
         // uno rinde más que 8 a la vez; ver ParallelHttpDataSource.isCrowdShy)
-        val max = if (gentle || shy) 1 else if (!firstFrame) 2 else if (low) lowParallel() else parallel()
+        // 26-12: ese «castigo» era la conexión HTTP/2 compartida (ver SHY_CONNS): ahora 4 a la vez (más los del reproductor, 6
+        // en total). En modo ancho las partes de todos los trozos comparten 10 conexiones: 3 trozos bastan para llenarlas. Un
+        // servidor que pidió calma (403/429/503), 1 por 3 min
+        val segHost = lists.values.firstOrNull()?.firstOrNull()?.uri?.let { android.net.Uri.parse(it).host }
+        val max = if (gentle || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
+            else if (ParallelHttpDataSource.isWide(segHost, headers)) WIDE_AHEAD else if (low) lowParallel() else parallel()
         // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
         // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
         if (low && firstFrame && !gentle && inflight.size > max) {

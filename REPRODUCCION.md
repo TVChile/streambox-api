@@ -80,12 +80,14 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   varios a la vez (4–8 según lo que rinde una conexión; con poco cargado, los más cercanos). **Archivos directos: varios
   pedazos de 4 MB a la vez (nuevo 15-12; antes de a uno)**, partiendo 8 MB más allá de lo que baja el reproductor.
 - **Servidores con mañas** (se marcan una vez y valen para todas las fuentes que los usen):
-  - Castigan varias conexiones (Vidara): como mucho 2 en toda la app, sin pedidos de respaldo (`isCrowdShy`).
+  - Vidara: hasta 6 trozos enteros a la vez en toda la app, sin pedidos de respaldo (`isCrowdShy`, `SHY_CONNS`; hasta la
+    1.9.510 eran 2: el «castigo» medido el 07-12 era la conexión HTTP/2 compartida, no el servidor). Cada trozo demora 3–6 s en empezar.
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
   - Responde 200 aunque entregue solo la parte pedida (ok.ru: RetroTVE, DoramasFlix): manda el `Content-Range`, no el
     código (`isWhole`, 25-12). Antes se perdía el resto de cada trozo y el video «se adelantaba solo».
   - Nuve+: **modo tranquilo** (una conexión, como un navegador; REGLA 4).
-  - Vimeos (26-12, 1.9.510): hasta 3 conexiones por trozo con pedido de respaldo, sin trozos por adelantado en memoria.
+  - **Modo ancho** (27-12, 1.9.511): servidores lejanos donde UNA conexión da < 4 Mb/s (Vimeos siempre; los demás al medirse):
+    partes de 384 KB todas a la vez por 10 conexiones compartidas con prioridad (lo urgente primero). 403/429/503 → calma 3 min.
   - **Ojo con HTTP/2** (26-12): varias «conexiones» a un servidor HTTP/2 van por UNA sola. Vidara siempre, y cualquier
     servidor que en la casa entregue < 4 Mb/s o se acabe de trabar, va en HTTP/1.1 (`Net.splits`).
 - **La calidad sube, nunca baja mientras se ve** (`FastAbr`, 26-12, pedido del usuario: «que no cambie de fuente ni de
@@ -155,7 +157,7 @@ Arreglos (valen para todas las fuentes HLS y archivos, actuales y futuras):
 El video lo reproduce el reproductor de la TV (HLS nativo) a través del servicio local (`webos/service/service.js`).
 - **Carrera entre fuentes** (25-12, LG 1.11.62, `Race` en `prep.js` + `raceStep` en `vod.js`): como `runRace` de Android.
   Antes se sacaban a la vez pero se esperaban en fila y sin tope (20–23 s con otra ya lista).
-- **Adelanto** (`raPump`): ~90 s por delante en memoria, de a un trozo (Vidara/Vimeos castigan varias conexiones).
+- **Adelanto** (`raPump`): ~90 s por delante en memoria, hasta 5 trozos a la vez (1.11.65; antes de a uno).
 - **Nuevo 15-12 (LG 1.11.40)**: lo recién visto queda **30 s en memoria** (atrasar un poco sale de ahí: medido en el
   computador, de 2,5 s a 1 ms) y un **salto** corta lo que el adelanto bajaba para el punto viejo y le deja la conexión
   3 s al reproductor (antes seguía bajando el trozo viejo, peleándole el internet).
@@ -196,7 +198,7 @@ Una fuente que en `saltos.porFuente` o `stalls` sale peor que las demás tiene a
 1. **Entregar el enlace del VIDEO** (m3u8 o archivo directo con rango), no una página: así hereda todas las capas.
 2. Probar UNA vez su servidor: ¿responde rangos (206)? ¿cuánto rinde UNA conexión? ¿castiga varias a la vez? ¿su caché
    ignora el rango? ¿los trozos empiezan con imagen completa? (sin bucles contra fuentes reales, regla 16).
-3. Si castiga varias conexiones: marcarlo en `isCrowdShy` (Android) y no usar paralelo en la LG. Si es una cuenta con
+3. Si castiga varias conexiones: medirlo con conexiones HTTP/1.1 separadas (una HTTP/2 compartida engaña) antes de marcarlo en `isCrowdShy`. Si es una cuenta con
    límite: modo tranquilo y REGLA 4.
 4. Si su enlace vence a mitad de película: pedir uno nuevo en el mismo punto (como MovieDays/Nuve+), nunca reiniciar.
 5. Comprobar con los reportes `reproducir`, `saltos` y `stalls` tras publicarla.
