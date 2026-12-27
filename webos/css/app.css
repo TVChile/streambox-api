@@ -38,8 +38,9 @@ img { border: 0; }
 #errName { font-size: 40px; font-weight: 700; opacity: .55; }
 #errTitle { margin-top: 30px; font-size: 46px; font-weight: 700; text-shadow: 0 0 16px rgba(0,0,0,.8); }
 #errText { white-space: pre-line; margin: 16px auto 0; max-width: 900px; font-size: 26px; line-height: 1.15; color: #E6E6EA; text-shadow: 0 0 12px rgba(0,0,0,.8); }
-#loadNum, .digitBox { position: absolute; left: 48px; top: 24px; padding: 10px 20px; background: rgba(0,0,0,.69); border-radius: 14px;
+#loadNum, .digitBox { position: absolute; left: 48px; top: 24px; padding: 10px 20px;
   font-size: 44px; font-weight: 700; text-shadow: 0 0 18px rgba(0,0,0,.8); }
+.digitBox { background: rgba(0,0,0,.69); border-radius: 14px; }
 
 /* ---------- Sombras de la franja de arriba y de los recientes ---------- */
 #ovTopShade { position: absolute; left: 0; right: 0; top: 0; height: 225px; background: linear-gradient(to bottom, rgba(0,0,0,.4), rgba(0,0,0,.18), rgba(0,0,0,0)); }

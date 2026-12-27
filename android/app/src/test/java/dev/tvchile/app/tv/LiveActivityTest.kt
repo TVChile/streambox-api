@@ -1608,4 +1608,28 @@ class LiveActivityTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, err.visibility)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
+
+    // 27-12 (pedido del usuario): en la pantalla de carga el número del canal no lleva fondo negro; el fondo negro solo
+    // aparece en digitBox al teclear números con el mando TV para cambiar de canal
+    @Test fun numeroEnCargaSinFondoYAlTeclearConFondo() {
+        val chs = listOf(Api.Channel(1, "Mega", "Nacionales", "https://example.com/1.m3u8", null))
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chs)
+        LiveActivity::class.java.getDeclaredMethod("showLoadCard", Api.Channel::class.java).apply { isAccessible = true }.invoke(act, chs[0])
+        val loadNum = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.loadNum)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, loadNum.visibility)
+        org.junit.Assert.assertEquals("1", loadNum.text.toString())
+        org.junit.Assert.assertNull("el número en carga no debe tener fondo", loadNum.background)
+
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_1))
+        val digitBox = LiveActivity::class.java.getDeclaredField("digitBox").apply { isAccessible = true }.get(act) as? android.widget.TextView
+        org.junit.Assert.assertNotNull("no se creó digitBox al teclear", digitBox)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, digitBox!!.visibility)
+        org.junit.Assert.assertEquals("1", digitBox.text.toString())
+        org.junit.Assert.assertNotNull("digitBox debe conservar su fondo negro al teclear", digitBox.background)
+        val bg = digitBox.background as android.graphics.drawable.GradientDrawable
+        org.junit.Assert.assertEquals(0xB0000000.toInt(), bg.color!!.defaultColor)
+        c.pause().stop().destroy(); loop.idle()
+    }
 }

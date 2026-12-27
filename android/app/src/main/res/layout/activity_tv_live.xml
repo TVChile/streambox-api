@@ -46,12 +46,12 @@
                 android:maxWidth="900dp" android:gravity="center" android:lineSpacingMultiplier="1.15"
                 android:textColor="#E6E6EA" android:textSize="26sp" android:shadowColor="#CC000000" android:shadowRadius="12"/>
         </LinearLayout>
-        <!-- Número del canal arriba a la izquierda (1.9.172, demo «K» elegida por el usuario 16-11): igual que el que sale
-             al marcar un número con el control (mismo recuadro, letra y lugar), así al marcar no salta -->
+        <!-- Número del canal arriba a la izquierda (sin fondo en la carga; el recuadro negro solo sale en digitBox al
+             teclear números con el control). Conserva los mismos márgenes, relleno, letra y lugar para no saltar al teclear -->
         <TextView android:id="@+id/loadNum" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="top|start" android:layout_marginStart="48dp" android:layout_marginTop="24dp"
             android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="10dp" android:paddingBottom="10dp"
-            android:background="@drawable/nv_digit_box" android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold"
+            android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold"
             android:shadowColor="#CC000000" android:shadowRadius="18" android:visibility="gone"/>
     </FrameLayout>
 
