@@ -183,7 +183,7 @@ class SettingsActivity : FragmentActivity() {
             Option("Mostrar el reloj", "La hora arriba a la derecha en En vivo.",
                 values = { listOf("Sí", "No") }, current = { if (LiveClock.on(this)) 0 else 1 },
                 choose = { i -> LiveClock.setOn(this, i == 0) }),
-            Option("Estilo", "Cómo se ve la hora en En vivo. «Clásico» es el de antes, sin fondo.",
+            Option("Estilo", "Cómo se ve la hora en En vivo. «Limpio» va sin caja, con la letra de la guía.",
                 values = { LiveClock.STYLES }, current = { LiveClock.styleOf(this) },
                 choose = { i -> LiveClock.setStyle(this, i) }),
             Option("Tamaño", "Qué tan grande se ve la hora.",

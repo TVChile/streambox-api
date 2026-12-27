@@ -214,6 +214,9 @@ img { border: 0; }
 #liveClock .clkIco svg { width: 62%; height: 62%; }
 #liveClock.clk6 { padding: 0; border-radius: 0; font-weight: 400; background: none; }
 #liveClock.clk6.clkBox { padding: 5px 12px; border-radius: 10px; background: rgba(0,0,0,.6); }
+/* «Limpio» (27-12, de fábrica): sin caja, la letra de la guía, separado del borde; con la guía abierta, en la esquina de siempre */
+#liveClock.clkL { top: 24px; right: 32px; font-family: Inter; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45); }
+#liveClock.clkL.plain { top: 6px; right: 10px; text-shadow: none; }
 #liveClock.clkHide { display: none; }
 #liveClock.off { opacity: 0; }
 #liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; color: #fff; } /* con la guía abierta: sin fondo ni contorno (08-12) */

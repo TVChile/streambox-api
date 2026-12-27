@@ -39,7 +39,10 @@ object LiveClock {
     // Estilos del reloj (1.9.355, pedido del usuario 04-12). Los de la 1.9.354 no le gustaron («además no me gusta
     // que tengan a. m./p. m. chicos», «faltan estilos más premium»): eligió las demos A, C, G, I, J y K. En todos el
     // «a. m.» va del MISMO tamaño que la hora (no volver a achicarlo). Configuración → Reloj → Estilo
-    // (`player`/`clockLook`; la clave vieja `clockStyle` ya no se usa). Lo normal es «Cristal».
+    // (`player`/`clockFace` desde la 1.9.527; las claves viejas `clockLook` y `clockStyle` ya no se usan).
+    // - Limpio (1.9.527, 27-12, demo «A» elegida por el usuario: «odio el diseño del reloj, siento que le quita lo
+    //   profesional a la app»): lo normal. Sin caja ni borde, la letra Inter de la guía en negrita, separado del borde.
+    //   La clave nueva hace que todos los equipos partan con él; los demás estilos siguen en Configuración.
     // 1.9.356 (pedido del usuario: «sin dos colores»): la hora y el «a. m.» van siempre del MISMO color.
     // - Cristal: tarjeta oscura semitransparente con borde fino.
     // - Píldora celeste: el degradado celeste → azul del ícono de la app, letra blanca.
@@ -49,17 +52,17 @@ object LiveClock {
     // - Isla con ícono: píldora negra con un círculo celeste con un reloj, como el aviso «Sin internet».
     // - Clásico: el de antes («8:26 a. m.» sin fondo; la opción «Sombra» solo vale para este).
     // La letra crece con «Tamaño» y todo se aclara con «Transparencia». 0 peticiones.
-    val STYLES = listOf("Cristal", "Píldora celeste", "Contorno", "Píldora blanca", "Noche azul", "Isla con ícono", "Clásico")
-    const val GLASS = 0; const val BLUE = 1; const val OUTLINE = 2; const val WHITE = 3; const val NIGHT = 4; const val ISLAND = 5; const val CLASSIC = 6
-    fun styleOf(ctx: Context) = prefs(ctx).getInt("clockLook", GLASS).coerceIn(0, STYLES.size - 1)
-    fun setStyle(ctx: Context, i: Int) { prefs(ctx).edit().putInt("clockLook", i).apply() }
+    val STYLES = listOf("Limpio", "Cristal", "Píldora celeste", "Contorno", "Píldora blanca", "Noche azul", "Isla con ícono", "Clásico")
+    const val CLEAN = 0; const val GLASS = 1; const val BLUE = 2; const val OUTLINE = 3; const val WHITE = 4; const val NIGHT = 5; const val ISLAND = 6; const val CLASSIC = 7
+    fun styleOf(ctx: Context) = prefs(ctx).getInt("clockFace", CLEAN).coerceIn(0, STYLES.size - 1)
+    fun setStyle(ctx: Context, i: Int) { prefs(ctx).edit().putInt("clockFace", i).apply() }
 
     private const val X = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 
     /** El texto del reloj según el estilo elegido. [time] = «8:26», [ampm] = «a. m.» (del mismo tamaño). */
     fun text(ctx: Context, time: CharSequence, ampm: String): CharSequence {
         val st = styleOf(ctx)
-        if (st == CLASSIC) return StringBuilder(12).append(time).append(' ').append(ampm)
+        if (st == CLASSIC || st == CLEAN) return StringBuilder(12).append(time).append(' ').append(ampm)
         val sb = android.text.SpannableStringBuilder(time)
         val end = sb.length
         val heavy = st != OUTLINE
@@ -87,6 +90,8 @@ object LiveClock {
         style0(v)
         if (!inGuide) return
         v.background = null; v.elevation = 0f
+        if (styleOf(v.context) == CLEAN) v.setPadding(0, 0, 0, 0)
+        v.translationX = 0f; v.translationY = 0f // en la guía va en la esquina de siempre (el nombre del programa le deja ese lugar)
         v.setShadowLayer(0f, 0f, 0f, 0)
         v.setTextColor(android.graphics.Color.WHITE)
     }
@@ -99,11 +104,21 @@ object LiveClock {
         val st = styleOf(c)
         v.alpha = OPACITY[opacity(c)].second
         v.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END
-        v.letterSpacing = 0f
+        v.letterSpacing = 0f; v.translationX = 0f; v.translationY = 0f
+        v.typeface = if (st == CLEAN) Fonts.interBold(c) else android.graphics.Typeface.DEFAULT
         v.setTextColor(if (st == WHITE) 0xFF0B0D10.toInt() else android.graphics.Color.WHITE)
         v.setCompoundDrawables(null, null, null, null)
         v.compoundDrawablePadding = 0
         if (android.os.Build.VERSION.SDK_INT >= 28) { v.outlineSpotShadowColor = android.graphics.Color.BLACK; v.outlineAmbientShadowColor = android.graphics.Color.BLACK }
+        if (st == CLEAN) {
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * 0.95f)
+            v.letterSpacing = -0.01f
+            v.elevation = 0f; v.background = null
+            val m = (10 * d * k).toInt(); v.setPadding(m, m, m, m) // aire para la sombra: sin él se cortaba bajo la letra
+            v.setShadowLayer(5 * d * k, 0f, d, 0xB3000000.toInt())
+            v.translationX = m - 22 * d; v.translationY = 18 * d - m // márgenes del XML: 10 y 6 dp → 32 y 24
+            return
+        }
         if (st == CLASSIC) {
             v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             v.elevation = 0f

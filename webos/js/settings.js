@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.74';
+  var VERSION = '1.11.75';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -38,12 +38,12 @@ var Settings = (function () {
   }
 
   // ---------- Reloj (LiveClock.kt) ----------
-  var CLOCK_STYLES = ['Cristal', 'Píldora celeste', 'Contorno', 'Píldora blanca', 'Noche azul', 'Isla con ícono', 'Clásico'];
+  var CLOCK_STYLES = ['Limpio', 'Cristal', 'Píldora celeste', 'Contorno', 'Píldora blanca', 'Noche azul', 'Isla con ícono', 'Clásico'];
   var CLOCK_SIZES = [['Chico', 22], ['Normal', 30], ['Mediano', 34], ['Grande', 38], ['Muy grande', 46]];
   var CLOCK_OPACITY = [['Nada', 1], ['Poca', 0.8], ['Media', 0.6], ['Mucha', 0.4]];
   var CLOCK_SHADOWS = ['Suave', 'Fuerte', 'Muy fuerte', 'Con fondo'];
   function clockOn() { return bool('clockOn', true); }
-  function clockStyle() { return Math.max(0, Math.min(6, num('clockLook', 0) | 0)); }
+  function clockStyle() { return Math.max(0, Math.min(7, num('clockFace', 0) | 0)); }
   function clockSize() { var sp = num('clockSp', 30); for (var i = 0; i < CLOCK_SIZES.length; i++) if (CLOCK_SIZES[i][1] === sp) return i; return 1; }
   function clockOpacity() { return Math.max(0, Math.min(3, num('clockAlpha', 0) | 0)); }
   function clockShadow() { return Math.max(0, Math.min(3, num('clockShadow', 0) | 0)); }
@@ -51,15 +51,15 @@ var Settings = (function () {
 
   function applyClock() {
     var v = $('liveClock'); if (!v) return;
-    var st = clockStyle(), sp = CLOCK_SIZES[clockSize()][1], k = sp / 30;
+    var st = clockStyle() - 1 /* -1 = Limpio (27-12, de fábrica); los demás, clk0…clk6 */, sp = CLOCK_SIZES[clockSize()][1], k = sp / 30;
     v.className = v.className.replace(/\bclk\S*/g, '').trim();
-    v.classList.add('clk' + st);
+    v.classList.add(st < 0 ? 'clkL' : 'clk' + st);
     v.classList.toggle('clkHide', !clockOn());
     v.style.setProperty('--clkA', CLOCK_OPACITY[clockOpacity()][1]);
     v.style.setProperty('--k', k);
     // 10-12: lo mismo sin var(--…), para las TV viejas (Samsung 2017)
     v.style.opacity = CLOCK_OPACITY[clockOpacity()][1];
-    var pd = st === 0 ? [5, 13, 5, 13] : st === 5 ? [4, 15, 4, 5] : [4, 15, 4, 15];
+    var pd = st < 0 ? [0, 0, 0, 0] : st === 0 ? [5, 13, 5, 13] : st === 5 ? [4, 15, 4, 5] : [4, 15, 4, 15];
     v.style.padding = pd.map(function (x) { return (x * k) + 'px'; }).join(' ');
     v.style.borderRadius = ((st === 0 ? 10 : 100) * k) + 'px';
     // La hora la escribe live.js en el <span> de texto; el ícono de la isla va antes
@@ -68,7 +68,10 @@ var Settings = (function () {
     ico = v.querySelector('.clkIco');
     if (ico) { ico.style.width = ico.style.height = (31 * k) + 'px'; ico.style.marginRight = (10 * k) + 'px'; }
     if (st !== 5 && ico) ico.parentNode.removeChild(ico);
-    if (st === 6) {
+    if (st < 0) {
+      v.style.fontSize = sp * 0.95 + 'px';
+      v.style.textShadow = '';
+    } else if (st === 6) {
       v.style.fontSize = sp + 'px';
       var sh = clockShadow();
       v.style.textShadow = ['0 2px 8px rgba(0,0,0,.6)', '0 2px 12px rgba(0,0,0,.9)', '0 3px 18px #000', '0 1px 6px rgba(0,0,0,.6)'][sh];
@@ -133,8 +136,8 @@ var Settings = (function () {
         opt('Mostrar el reloj', 'La hora arriba a la derecha en En vivo.', {
           values: function () { return ['Sí', 'No']; }, current: function () { return clockOn() ? 0 : 1; },
           choose: function (i) { set('clockOn', i === 0 ? '1' : '0'); applyClock(); } }),
-        opt('Estilo', 'Cómo se ve la hora en En vivo. «Clásico» es el de antes, sin fondo.', {
-          values: function () { return CLOCK_STYLES; }, current: clockStyle, choose: function (i) { set('clockLook', i); applyClock(); } }),
+        opt('Estilo', 'Cómo se ve la hora en En vivo. «Limpio» va sin caja, con la letra de la guía.', {
+          values: function () { return CLOCK_STYLES; }, current: clockStyle, choose: function (i) { set('clockFace', i); applyClock(); } }),
         opt('Tamaño', 'Qué tan grande se ve la hora.', {
           values: function () { return CLOCK_SIZES.map(function (s) { return s[0]; }); }, current: clockSize,
           choose: function (i) { set('clockSp', CLOCK_SIZES[i][1]); applyClock(); } }),

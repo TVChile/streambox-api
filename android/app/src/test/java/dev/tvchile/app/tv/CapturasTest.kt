@@ -547,7 +547,7 @@ class CapturasTest {
         LiveClock.setSize(ctx, 1); LiveClock.setShadow(ctx, 0)
         var a: Activity? = null
         // Cada estilo (Configuración → Reloj → Estilo); el último que queda es el de fábrica
-        for (n in listOf("celeste", "contorno", "blanca", "noche", "isla", "clasico", "cristal").zip(listOf(1, 2, 3, 4, 5, 6, 0))) {
+        for (n in listOf("celeste", "contorno", "blanca", "noche", "isla", "clasico", "cristal", "limpio").zip(listOf(2, 3, 4, 5, 6, 7, 1, 0))) {
             LiveClock.setStyle(ctx, n.second)
             val b = abrir(LiveActivity::class.java, seg = 3); a = b
             val shade = b.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClock)

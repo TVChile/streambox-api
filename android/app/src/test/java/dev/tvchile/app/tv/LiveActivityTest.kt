@@ -475,9 +475,10 @@ class LiveActivityTest {
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
         loop.idleFor(java.time.Duration.ofSeconds(1))
         fun badge() = act.findViewById<android.view.View>(dev.tvchile.app.R.id.offlineBadge)
-        // El reloj de fábrica (1.9.355: «Cristal») con su tarjeta y el «a. m.» del mismo tamaño que la hora
+        // El reloj de fábrica (1.9.527: «Limpio») sin caja, separado del borde, y el «a. m.» del mismo tamaño que la hora
         val clock = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
-        org.junit.Assert.assertNotNull("el reloj sin su tarjeta", clock.background)
+        org.junit.Assert.assertNull("el reloj con caja", clock.background)
+        org.junit.Assert.assertTrue("el reloj pegado al borde", clock.translationX < 0f && clock.translationY > 0f)
         org.junit.Assert.assertTrue("el a. m. con otro tamaño", (clock.text as? android.text.Spanned)
             ?.getSpans(0, clock.text.length, android.text.style.RelativeSizeSpan::class.java).isNullOrEmpty())
         try {
@@ -521,7 +522,7 @@ class LiveActivityTest {
         c.pause().stop().restart().resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         org.junit.Assert.assertEquals(android.view.View.GONE, clock.visibility)
         LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1); LiveClock.setOpacity(ctx, 0); LiveClock.setShadow(ctx, 0)
-        LiveClock.setStyle(ctx, LiveClock.GLASS)
+        LiveClock.setStyle(ctx, LiveClock.CLEAN)
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
