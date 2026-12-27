@@ -9,12 +9,15 @@
 // todas las de una página se escriben con UNA sola consulta (≤ 32 filas; ~45 escrituras al día en total). 0 subpeticiones.
 // La piden la app 1.9.517+ (HomeMore.kt) y la LG/Samsung 1.11.70+ (catalog.js).
 // La página armada queda 10 min en la memoria de la instancia. La app pide la siguiente solo al ir llegando al final.
-import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf, themeQuery, themesOf, toItems } from './daily.js';
+import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf, themeQuery, themesOf, toItems, withPlus } from './daily.js';
+import { LAND } from './paises.js';
 import { ADULT, NICHE, THEME_KEY, tasteOf } from './recomienda.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { withEdits } from './edits.js';
 
 const KEY = 'mas1:'; // subir si cambia el formato
+// Las filas por país cambiaron de regla el 27-12 (paises.js): su lista va con otra clave
+const keyOf = (t) => `${KEY}${t.id}${LAND[t.id] ? '~p' : ''}`;
 const FRESH = 3 * 24 * 3600 * 1000;
 const KEEP = 365 * 24 * 3600 * 1000; // vencido se sirve igual y se rearma de fondo
 const PER_PAGE = 32; // temas por página (alguno puede quedar corto y no salir: ~30 filas)
@@ -149,7 +152,7 @@ async function build(c, themes) {
     const { match, extra, bind } = themeQuery(t);
     const r = await c.db.prepare(`SELECT ${FTS_COLS} FROM search_fts f ${JOIN_OK} WHERE search_fts MATCH ?${extra} ORDER BY f.rowid DESC LIMIT ${POOL}`)
       .bind(match, ...bind).all().catch((e) => { console.error('[mas]', t.id, e.message); return null; });
-    return r && [`${KEY}${t.id}`, toItems(r.results || [])];
+    return r && [keyOf(t), toItems(await withPlus(c, t, r.results || []))];
   }));
   const ok = got.filter(Boolean); // una consulta que falló no se guarda como «vacía»
   if (ok.length) await c.cache.setMany(ok, FRESH, KEEP).catch((e) => console.error('[mas] guardar', e.message));
@@ -158,12 +161,12 @@ async function build(c, themes) {
 
 // Las listas de estos temas: lo guardado al instante (lo vencido se rearma de fondo, de a 20 como mucho) y lo que falte, ahora
 async function lists(c, themes) {
-  const saved = await c.cache.getMany(themes.map((t) => `${KEY}${t.id}`));
-  const miss = themes.filter((t) => !saved.has(`${KEY}${t.id}`));
-  const old = themes.filter((t) => saved.has(`${KEY}${t.id}`) && Date.now() > saved.get(`${KEY}${t.id}`).fresh);
+  const saved = await c.cache.getMany(themes.map((t) => keyOf(t)));
+  const miss = themes.filter((t) => !saved.has(keyOf(t)));
+  const old = themes.filter((t) => saved.has(keyOf(t)) && Date.now() > saved.get(keyOf(t)).fresh);
   const fresh = miss.length ? await build(c, miss) : new Map();
   if (old.length && !miss.length) c.ctx.waitUntil(build(c, old.slice(0, 20)).catch(() => {}));
-  return themes.map((t) => fresh.get(`${KEY}${t.id}`) || saved.get(`${KEY}${t.id}`)?.value || []);
+  return themes.map((t) => fresh.get(keyOf(t)) || saved.get(keyOf(t))?.value || []);
 }
 
 // Qué se puede ver ahora (REGLA 2), con UNA consulta por clave primaria para todos los títulos de la página

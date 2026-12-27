@@ -37,6 +37,7 @@
 // claves en un SELECT) + hasta 7 consultas al índice (≤ 60 filas; iguales entre perfiles con los mismos gustos, en
 // memoria de la instancia por día) + el estado de los candidatos (con memoria) + 1 escritura. Si nada cambió: 1–2
 // lecturas y 304. 0 subpeticiones.
+import { onlyLand } from './paises.js';
 import { COMEDY, JOIN_OK, ANIM, toItems, dailyMix, chileDay, THEMES, nameOf, themeById, themeQuery } from './daily.js';
 import { playable } from './verify.js';
 import { normalize } from './text.js';
@@ -49,7 +50,7 @@ const ROW = 30; // títulos por fila personal
 const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Sigue la saga» y «Volver a ver»)
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 5; // (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 6; // (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const IMP_MAX = 320; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
@@ -454,7 +455,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     }
   }
   const [byKey, byCombo, byPerson, fresh, byMicro] = await Promise.all([
-    Promise.all(topKeys.map(([k]) => ftsItems(c, day, `tags : (${Q[k]})` + noAnim(k)))),
+    Promise.all(topKeys.map(([k]) => ftsItems(c, day, `tags : (${Q[k]})` + noAnim(k) + onlyLand(k)))),
     combo ? ftsItems(c, day, `tags : ((${Q[combo[0]]}) AND (${Q[combo[1]]}))` + (combo.some((k) => !noAnim(k)) ? '' : ` NOT tags : (${ANIM})`)) : Promise.resolve([]),
     person ? ftsItems(c, day, `people : "${person.name.replace(/"/g, '')}"`) : Promise.resolve([]),
     freshQ ? ftsItems(c, day, `tags : (${freshQ})`, ' AND CAST(f.year AS INTEGER) >= ?', [year]) : Promise.resolve([]),

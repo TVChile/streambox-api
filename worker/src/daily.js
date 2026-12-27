@@ -14,10 +14,11 @@
 // titles, ≤ 90 filas cada una, salvo «Nuevos lanzamientos», que recorre por popularidad hasta juntar 90; 1 escritura);
 // 0 subpeticiones (Cinemeta: 4 páginas más, guardadas como todas, al renovar las filas cada 30 min). Mezclar es cálculo
 // en memoria. El inicio sigue con huella (ETag): cambia una vez al día, el resto del día la app recibe 304.
+import { LAND, onlyLand, plusOf } from './paises.js';
 import { cleanTitle } from './text.js';
 
 // Clave de lo guardado por día (subir el número si cambian los temas: si no, se ve lo de antes hasta mañana)
-export const DAILY_KEY = 'daily6:'; // 6 (14-12): nombres con gancho y micro-géneros
+export const DAILY_KEY = 'daily7:'; // 7 (27-12): filas por país sin coproducciones ajenas; 6 (14-12): nombres con gancho y micro-géneros
 const POOL = 90; // candidatos por fila del día
 export const MIN_ROW = 12; // una fila con menos no se muestra (Netflix no muestra filas de 3 títulos)
 
@@ -186,12 +187,19 @@ export function toItems(results) {
 export function themeQuery(t) {
   const cols = t.cols || 'tags'; // Navidad: solo por el nombre (por etiqueta traía películas que solo pasan en Navidad)
   const nots = [t.live ? ANIM : '', t.not || ''].filter(Boolean).join(' OR ');
-  const match = `${cols} : (${t.q})` + (nots ? ` NOT tags : (${nots})` : '');
+  const match = `${cols} : (${t.q})` + (nots ? ` NOT tags : (${nots})` : '') + onlyLand(LAND[t.id]); // por país: solo lo de ese país (paises.js)
   let extra = '';
   const bind = [];
   if (t.type) { extra += ' AND f.type = ?'; bind.push(t.type); }
   if (t.years) { extra += ' AND CAST(f.year AS INTEGER) BETWEEN ? AND ?'; bind.push(t.years[0], t.years[1]); }
   return { match, extra, bind };
+}
+// Las filas de películas de un país, con sus coproducciones conocidas adelante (sin repetir)
+export async function withPlus(c, t, results) {
+  if (t.type !== 'movie' || !LAND[t.id]) return results;
+  const plus = await plusOf(c.db, LAND[t.id]);
+  const ids = new Set(plus.map((r) => r.id));
+  return [...plus, ...results.filter((r) => !ids.has(r.id))];
 }
 async function themeItems(c, t, day) {
   const { match, extra, bind } = themeQuery(t);
@@ -200,7 +208,7 @@ async function themeItems(c, t, day) {
     console.error('[temas]', t.id, err.message);
     return { results: [] };
   });
-  return dailyMix(toItems(results), `${day}|${t.id}`);
+  return dailyMix(toItems(await withPlus(c, t, results)), `${day}|${t.id}`);
 }
 
 // «Nuevos lanzamientos»: lo más popular de este año y el anterior que se puede ver (películas y series). 1 consulta que
