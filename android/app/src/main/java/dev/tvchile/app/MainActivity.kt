@@ -91,9 +91,9 @@ class MainActivity : ComponentActivity() {
     }
 
     // 10-12: la portada avanza y prepara destacados solo con el inicio a la vista (HomeAdapter.pause)
-    override fun onStart() { super.onStart(); stopped = false; adapter.resume() }
+    override fun onStart() { super.onStart(); stopped = false; adapter.resume(); ahead?.resume() }
     override fun onStop() {
-        adapter.pause(); super.onStop()
+        adapter.pause(); ahead?.pause(); super.onStop()
         stopped = true
         // 17-12: lo que llegó de fondo mientras se deslizaba se pone ahora, con la pantalla tapada (al volver ya está, en el mismo lugar)
         if (pendingBg && home.isNotEmpty()) render()
@@ -136,9 +136,26 @@ class MainActivity : ComponentActivity() {
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 val off = rv.computeVerticalScrollOffset()
+                posterAhead()
                 bg.alpha = (255 * (off / (resources.displayMetrics.density * 160f)).coerceIn(0f, 1f)).toInt()
             }
         })
+    }
+
+    // 1.9.514 (el usuario: «como Netflix, que las carátulas ya estén cargadas»): antes el celular no adelantaba nada y cada
+    // carátula se pedía al asomarse. PosterAhead deja listas las filas que siguen mientras se desliza
+    private var ahead: dev.tvchile.app.tv.PosterAhead? = null
+    private var aheadRow = -1
+    private fun posterAhead(force: Boolean = false) {
+        if (isFinishing || isDestroyed || stopped || home.isEmpty()) return
+        val last = (rows.layoutManager as LinearLayoutManager).findLastVisibleItemPosition().coerceAtLeast(0)
+        if (last == aheadRow && !force) return
+        aheadRow = last
+        val d = resources.displayMetrics.density
+        val w = (dev.tvchile.app.phone.CardsAdapter.POSTER_W * d).toInt(); val h = (dev.tvchile.app.phone.CardsAdapter.POSTER_W * 3 / 2 * d).toInt()
+        val a = ahead ?: dev.tvchile.app.tv.PosterAhead(this, w, h).also { ahead = it }
+        val seen = (resources.displayMetrics.widthPixels / w.coerceAtLeast(1) + 2).coerceIn(5, 12)
+        a.update(adapter.allCards(), last, seen - 1, seen)
     }
 
     private fun openDetail(type: String, id: String) {
@@ -222,6 +239,7 @@ class MainActivity : ComponentActivity() {
         pendingBg = false
         shownKey = key
         adapter.submit(list)
+        rows.postDelayed({ posterAhead(force = true) }, 1200)
         // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
         findViewById<View>(R.id.homeTop).let { t -> t.post { val top = if (heroes.isEmpty()) t.height else 0; if (rows.paddingTop != top) rows.setPadding(0, top, 0, rows.paddingBottom) } }
     }

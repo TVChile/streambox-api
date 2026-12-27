@@ -116,13 +116,36 @@ var Catalog = (function () {
   // enfocada (antes se pedían los pósters de TODAS las filas al abrir el Catálogo: cientos de imágenes peleando la red
   // y el decodificador de la TV mientras se navegaba)
   function loadNear() {
-    for (var i = Math.max(0, rowIdx - 2); i <= Math.min(rows.length - 1, rowIdx + 2); i++) {
+    for (var i = Math.max(0, rowIdx - 2); i <= Math.min(rows.length - 1, rowIdx + 3); i++) {
       var r = rows[i], upto = Math.min(r.cards.length, r.idx + 11);
       for (var j = r.loaded; j < upto; j++) {
         var c = r.cards[j]; if (!c.pending) continue; c.pending = false;
         loadImg(c.el.querySelector(c.wide ? '.cwCover' : '.cpImg'), c.image, c.alt);
       }
       if (upto > r.loaded) r.loaded = upto;
+    }
+  }
+
+  // 1.11.67 (Android 1.9.514, el usuario: «como Netflix, que las carátulas ya estén cargadas»): con el Catálogo a la vista
+  // se deja bajado de a poco (de a 2) el comienzo de TODAS las filas: al llegar salen del disco de la TV. Con otra
+  // pantalla encima se detiene (no le quita internet al video). 0 peticiones a la API
+  var farSeen = {}, farOn = 0, farT = null;
+  function farNext() {
+    if (!built || App.section() !== 'catalog' || farOn >= 2) return;
+    for (var k = 0; k < rows.length; k++) {
+      var i = (rowIdx + 1 + k) % rows.length, cs = rows[i].cards;
+      for (var j = 0; j < Math.min(8, cs.length); j++) {
+        var c = cs[j], u = c.image || c.alt;
+        if (!c.pending || c.wide || !u || farSeen[u]) continue;
+        farSeen[u] = 1; farOn++;
+        (function (im) {
+          var t = null, end = function () { if (!im) return; clearTimeout(t); im.onload = im.onerror = null; im = null; farOn--; setTimeout(farNext, 30); };
+          t = setTimeout(end, 15000); im.onload = im.onerror = end;
+          try { im.fetchPriority = 'low'; } catch (e) {}
+          im.src = u;
+        })(new Image());
+        if (farOn >= 2) return;
+      }
     }
   }
 
@@ -146,6 +169,7 @@ var Catalog = (function () {
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
     loadNear();
+    clearTimeout(farT); farT = setTimeout(farNext, 1200);
     onCardFocus(c, first);
   }
 

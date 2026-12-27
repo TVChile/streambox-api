@@ -475,30 +475,9 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
             }
         })
     }
-    /**
-     * 16-12 (el usuario: «los pósters se demoran en cargar»): con la pantalla quieta, deja bajados y ya achicados en el disco
-     * del equipo los pósters que vienen (los de las filas de abajo y los de más a la derecha en la fila): al llegar a ellos
-     * salen del disco en milisegundos en vez de pedirse por internet en ese momento. MISMA receta que bindPoster (tamaño,
-     * recorte, formato): si no, Glide no los encuentra. Prioridad baja (primero lo que se ve) y, en los equipos de poca
-     * memoria, sin entrar a la memoria. Cada póster una sola vez por apertura del Catálogo. Consumo: los mismos pósters que
-     * se iban a ver (~40 KB cada uno, de los servidores de imágenes), antes; 0 peticiones a la API
-     */
-    private val preloaded = HashSet<String>()
-    fun preloadPosters(ctx: android.content.Context, cards: List<Card>) {
-        val hp = ctx.dp(cardTall); val w = ctx.dp(cardTall * 2 / 3)
-        val g = com.bumptech.glide.Glide.with(ctx.applicationContext)
-        for (c in cards) {
-            if (c.wide || c.id.isEmpty()) continue
-            val url = dev.tvchile.app.phone.posterFit(c.image, hp)?.takeIf { it.isNotBlank() } ?: continue
-            if (!preloaded.add(url)) continue
-            // 16-12: por el carril de lo de antemano (de a 2), así no les quitan cupo a los pósters que están a la vista
-            ImgLane.run { r ->
-                g.load(url).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).centerCrop().override(w, hp)
-                    .priority(com.bumptech.glide.Priority.LOW).let { if (BackSize.tight) it.skipMemoryCache(true) else it }
-                    .addListener(ImgLane.listener(r)).preload(w, hp)
-            }
-        }
-    }
+    /** Las tarjetas de todas las filas y la medida de un póster (PosterAhead: carátulas listas antes de llegar, 1.9.514). */
+    fun allCards(): List<List<Card>> = rows.map { it.cards }
+    fun posterSize(ctx: android.content.Context) = ctx.dp(cardTall * 2 / 3) to ctx.dp(cardTall)
 
     fun titleAt(pos: Int): String? = rows.getOrNull(pos)?.title
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }

@@ -253,6 +253,8 @@ class HomeAdapter(
         if (!HomeDiff.comparable(old, list)) { notifyDataSetChanged(); return }
         HomeDiff.rows(old, list).dispatchUpdatesTo(this)
     }
+    /** Las tarjetas de todas las filas (PosterAhead: carátulas listas antes de llegar, 1.9.514). */
+    fun allCards(): List<List<Card>> = rows.map { it.cards }
     // 15-12: ningún destacado tiene carátula vertical: el inicio se rearma sin carrusel (lo pone MainActivity)
     var onNoHeroes: () -> Unit = {}
 

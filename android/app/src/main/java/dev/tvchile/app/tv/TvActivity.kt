@@ -113,6 +113,8 @@ class TvActivity : FragmentActivity() {
                 if (!rv.isInTouchMode) return
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
+                val last = (rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
+                if (last >= 0 && last != touchRow) { touchRow = last; posterAhead(last) } // con el dedo no hay foco que avise
             }
         })
         sidebar = TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
@@ -154,14 +156,14 @@ class TvActivity : FragmentActivity() {
         Api.prefetchDetails((here + below).map { it.type to it.id })
         posterAhead(row)
     }
-    // 16-12: pósters que vienen, al disco de antemano (TvRowsAdapter.preloadPosters): los de más a la derecha en esta fila y
-    // los primeros de las 2 filas de abajo
+    // 1.9.514 (el usuario: «como Netflix, que las carátulas ya estén cargadas»): PosterAhead deja en memoria las 3 filas que
+    // siguen y lo que viene a la derecha, y en el disco el comienzo de todas las demás
+    private var ahead: PosterAhead? = null
+    private var touchRow = -1
     private fun posterAhead(row: Int) {
-        if (gone() || row < 0) return
-        // Los de la fila que ya están armados (a la vista) no: Glide ya los tiene
-        val out = ArrayList<Card>(adapter.cardsAt(row).drop(spotCardPos.coerceAtLeast(0) + 8).take(8))
-        for (r in row + 1..row + 3) if (rows.findViewHolderForAdapterPosition(r) == null) out += adapter.cardsAt(r).take(8)
-        adapter.preloadPosters(rows.context, out)
+        if (gone() || row < 0 || stopped) return
+        val a = ahead ?: adapter.posterSize(rows.context).let { (w, h) -> PosterAhead(this, w, h) }.also { ahead = it }
+        a.update(adapter.allCards(), row, spotCardPos.coerceAtLeast(0) + 7, 8)
     }
     private fun prefetchRows() { ui.removeCallbacks(prefetchRun); ui.postDelayed(prefetchRun, 300) }
 
@@ -292,7 +294,7 @@ class TvActivity : FragmentActivity() {
     // vuelve a la tarjeta en que estaba y el menú se cierra al instante (al volver no se ve cerrarse; como En vivo)
     override fun onStop() {
         super.onStop()
-        stopped = true
+        stopped = true; ahead?.pause()
         CatalogPics.report(this) // 16-12: lo medido hasta aquí (se sale antes de los 15 s)
         if (!::sidebar.isInitialized) return
         var f = window.decorView.findFocus()
@@ -307,7 +309,7 @@ class TvActivity : FragmentActivity() {
         used = false
     }
 
-    override fun onStart() { super.onStart(); stopped = false }
+    override fun onStart() { super.onStart(); stopped = false; ahead?.resume() }
 
     override fun onResume() {
         super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
@@ -462,7 +464,7 @@ class TvActivity : FragmentActivity() {
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         adapter.submit(list)
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
-        if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 3000) // 16-12: lo de abajo, cuando lo de la pantalla ya llegó
+        if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 1200) // lo de abajo, cuando lo de la pantalla ya se pidió
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
         if (quiet) return
         // La 1.ª vez parte arriba (o, si Android rearmó la pantalla, en la tarjeta recordada)
