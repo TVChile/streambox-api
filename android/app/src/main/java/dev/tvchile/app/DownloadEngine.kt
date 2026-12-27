@@ -109,6 +109,7 @@ internal class Downloader(
             is javax.net.ssl.SSLException -> "falló la conexión segura con el servidor del video"
             else -> if (e.message?.let { it.contains("ENOSPC") || it.contains("No space left", true) } == true)
                 "no queda espacio en el equipo para el video. Libera espacio y vuelve a intentarlo"
+            else if (e.message?.contains("ENOENT") == true) "se borró el archivo a medias. Vuelve a tocar Descargar"
             else e.message?.takeIf { it.isNotBlank() } ?: "error desconocido"
         }
     }
@@ -192,9 +193,11 @@ internal class Downloader(
     // ---------- Todo ----------
     /** Hace la descarga (y la subida / copia) y devuelve el mensaje final. Lanza Cancelled o el error. */
     fun run(): String {
-        dir = File(ctx.cacheDir, "dl_${job.jobId}")
+        // 27-12: en una carpeta de la app que Android no toca. Antes iba en la caché, que el sistema borra solo cuando queda
+        // poco espacio: la descarga a medias desaparecía («open failed: ENOENT»)
+        dir = File(ctx.noBackupFilesDir, "dl_${job.jobId}")
         // Lo que dejó una descarga anterior que se cortó (la app se cerró): se borra (una descarga a la vez)
-        ctx.cacheDir.listFiles()?.forEach { f -> if (f.name.startsWith("dl_") && f != dir) f.deleteRecursively() }
+        for (d in listOf(ctx.noBackupFilesDir, ctx.cacheDir)) d.listFiles()?.forEach { f -> if (f.name.startsWith("dl_") && f != dir) f.deleteRecursively() }
         dir.deleteRecursively(); dir.mkdirs()
         tmp = File(dir, "video")
         val ticker = Thread({ tick() }, "descarga-aviso").apply { isDaemon = true; start() }
@@ -280,6 +283,7 @@ internal class Downloader(
                 single(null, null)
                 return
             }
+            try { room(total) } catch (e: IOException) { r.close(); calls.remove(call); throw e }
             hint(total); totalGuess = total
             ready(ext.ifEmpty { ".mp4" })
             calls.remove(call); chunkCalls.add(call)
@@ -379,6 +383,16 @@ internal class Downloader(
         @Synchronized fun release(c: Chunk) { c.busy = false }
         @Synchronized fun contiguous(): Long { for (c in list) if (c.pos < c.end) return c.pos; return total }
         @Synchronized fun complete(): Boolean = list.all { it.pos >= it.end }
+    }
+
+    /** ¿Cabe? El archivo a medias y, si se guarda en el teléfono, su copia. Si falta, primero se suelta el caché de video. */
+    private fun room(total: Long) {
+        val need = total * (if (job.toPhone) 2 else 1) + 100_000_000L
+        fun free() = runCatching { ctx.noBackupFilesDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        if (free() < need) dev.tvchile.app.tv.LiveRewind.freeSpace(ctx)
+        if (free() < need) runCatching { VideoStart.cache(ctx).let { c -> c.keys.toList().forEach { k -> runCatching { c.removeResource(k) } } } }
+        val f = free()
+        if (f < need) throw IOException("no queda espacio en el equipo: se necesitan ${need / 1_000_000} MB y hay ${f / 1_000_000} MB libres. Libera espacio y vuelve a intentarlo")
     }
 
     private fun parallel(total: Long, firstResp: Response, firstCall: Call) {

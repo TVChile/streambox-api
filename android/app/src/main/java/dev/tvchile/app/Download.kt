@@ -34,6 +34,11 @@ class DownloadService : Service() {
         @Volatile private var active: DownloadJob? = null
         @Volatile private var running: Downloader? = null
         @Volatile private var cancelActive = false
+        // 27-12 (el usuario con foto: «No se pudo descargar… open failed: ENOENT»): UN solo hilo de descargas en toda la
+        // app. Antes era uno por servicio: si se encolaba otra justo al terminar una, el servicio se cerraba con la nueva
+        // andando y la siguiente partía un segundo hilo, que borraba la carpeta de la que iba a medias
+        private val workLock = Any()
+        private var worker: Thread? = null
 
         // ¿Se puede encolar una de Nuve+? Solo si no hay nada en marcha (de a uno, sin apilar: REGLA 4)
         fun canQueueNuve(): Boolean = active == null && queue.isEmpty()
@@ -48,7 +53,6 @@ class DownloadService : Service() {
     }
 
     private val ui = Handler(Looper.getMainLooper())
-    private var worker: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -60,9 +64,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         startForegroundNote("Preparando la descarga…", 0, true)
-        if (worker?.isAlive != true) {
-            worker = Thread { run() }.also { it.start() }
-        }
+        synchronized(workLock) { if (worker == null) worker = Thread({ run() }, "descargas").also { it.start() } }
         return START_NOT_STICKY
     }
 
@@ -80,7 +82,7 @@ class DownloadService : Service() {
         }.getOrNull()
         try {
             while (true) {
-                val job = queue.poll() ?: break
+                val job = synchronized(workLock) { queue.poll() ?: run { worker = null; null } } ?: break
                 active = job
                 cancelActive = false
                 try {
@@ -94,6 +96,7 @@ class DownloadService : Service() {
                     toast("Descarga cancelada")
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTE_ID)
                 } catch (e: Throwable) {
+                    dev.tvchile.app.tv.LiveSearch.diagPublic(applicationContext, "descarga", "${job.label} · ${job.url.substringAfter("//").substringBefore('/')} · ${e.javaClass.simpleName} ${e.message?.take(140)} · libres ${filesDir.usableSpace / 1_000_000} MB")
                     toast("No se pudo descargar: ${Downloader.why(e)}")
                     note("No se pudo descargar ${job.label}: ${Downloader.why(e)}", 0, false, ongoing = false)
                 } finally {
@@ -104,7 +107,8 @@ class DownloadService : Service() {
         } finally {
             runCatching { if (wake?.isHeld == true) wake.release() }
             runCatching { if (wifi?.isHeld == true) wifi.release() }
-            ui.post { stopForegroundCompat(); stopSelf() }
+            // Si mientras tanto se encoló otra (hilo nuevo), el servicio sigue y lo cierra ella
+            ui.post { if (synchronized(workLock) { worker == null }) { stopForegroundCompat(); stopSelf() } }
         }
     }
 

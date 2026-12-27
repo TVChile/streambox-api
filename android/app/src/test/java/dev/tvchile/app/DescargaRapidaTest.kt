@@ -192,6 +192,18 @@ class DescargaRapidaTest {
         assertArrayEquals(file, saved.readBytes())
     }
 
+    // 27-12: con poco espacio Android vacía la caché de la app a mitad de la descarga; antes fallaba con «ENOENT»
+    @Test fun aunqueElSistemaVacieLaCache() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        var fin = false
+        val t = Thread { while (!fin) { ctx.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; Thread.sleep(100) } }.apply { start() }
+        try {
+            val (msg, _) = runJob(job("$base/video.mkv", hls = false, toPhone = true, toBucket = true))
+            assertTrue(msg, msg.startsWith("Listo"))
+        } finally { fin = true; t.join() }
+        assertTrue("quedó la carpeta de trabajo", ctx.noBackupFilesDir.listFiles().orEmpty().none { it.name.startsWith("dl_") })
+    }
+
     @Test fun nuvePorUnaSolaConexion() {
         bytesPerSec = 8L * 1024 * 1024
         val (msg, _) = runJob(job("$base/video.mkv", hls = false, toPhone = false, toBucket = true, nuve = true))
