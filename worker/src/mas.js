@@ -7,6 +7,7 @@
 // Consumo: los títulos de cada fila (60) quedan 3 días en kv para todos (`mas1:<id>`): una página son 1 lectura de sus
 // claves + 1 consulta que comprueba qué se puede ver (REGLA 2); cada fila se arma cada 3 días (1 consulta al índice) y
 // todas las de una página se escriben con UNA sola consulta (≤ 32 filas; ~45 escrituras al día en total). 0 subpeticiones.
+// La piden la app 1.9.517+ (HomeMore.kt) y la LG/Samsung 1.11.70+ (catalog.js).
 // La página armada queda 10 min en la memoria de la instancia. La app pide la siguiente solo al ir llegando al final.
 import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf, themeQuery, themesOf, toItems } from './daily.js';
 import { ADULT, NICHE, THEME_KEY, tasteOf } from './recomienda.js';
