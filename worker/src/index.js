@@ -3,6 +3,7 @@ import { epgmanAdmin, epgmanList, epgmanFile, epgmanImage } from './epgman.js';
 import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
 import { getPools } from './accounts.js';
+import { morePage } from './mas.js';
 import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } from './daily.js';
 import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus, keyArtOld } from './catalog.js';
 import { search } from './search.js';
@@ -636,6 +637,20 @@ async function route(req, c) {
     homeMemo.set(memoKey, memo);
     const own = await personal(memo);
     return own ? tagged(req, own.text, 0, own.etag) : tagged(req, text, 300, memo.etag);
+  }
+
+  // «30 filas más» al ir llegando al final del Catálogo (27-12, mas.js); con perfil o equipo, según sus gustos
+  if (path === '/v1/home/more') {
+    const page = Math.min(20, Math.max(1, Number(q.get('page')) || 1));
+    const opts = { disabled, edits: await editsVersion(c).catch(() => '') };
+    const pid = q.get('p');
+    const dev = pid ? await deviceOf(c, req).catch(() => null) : null;
+    const prof = dev ? await profileFor(c, dev, pid, q.get('t')).catch(() => null) : null;
+    if (prof && !prof.locked) {
+      const st = await famReadState(c, prof.id).catch(() => null);
+      if (st) Object.assign(opts, { state: st.s, ver: st.ver, pid: prof.id });
+    }
+    return tagged(req, await morePage(c, page, opts), opts.pid ? 0 : 300);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);

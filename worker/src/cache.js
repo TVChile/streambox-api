@@ -93,7 +93,18 @@ export function createCache(db, ctx, { lean = false } = {}) {
     return out;
   }
 
-  return { get, set, del, swr, getMany };
+  // Varias claves con UNA consulta (27-12, mas.js): [[clave, valor], …]
+  async function setMany(list, freshMs, keepMs = freshMs) {
+    const now = Date.now();
+    const fresh = now + freshMs, expires = now + Math.max(freshMs, keepMs);
+    for (const [key, value] of list) memSet(key, { value, fresh, expires });
+    await db
+      .prepare("INSERT OR REPLACE INTO kv (key, value, fresh, expires) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?, ? FROM json_each(?)")
+      .bind(fresh, expires, JSON.stringify(list.map(([key, value]) => [key, JSON.stringify(value)])))
+      .run();
+  }
+
+  return { get, set, del, swr, getMany, setMany };
 }
 
 // Hash corto y estable (para claves y para no exponer tokens)

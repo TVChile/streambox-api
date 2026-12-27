@@ -147,7 +147,7 @@ function pick(list, n, seed) {
 
 // Los temas de hoy: 6 de películas y 4 de series. Cada lista va en un orden fijo (mezclado una vez) y cada día se toma
 // el tramo siguiente, así dos días seguidos nunca repiten un tema y todos van pasando
-function themesOf(day) {
+export function themesOf(day) {
   const n = Math.floor(Date.parse(`${day}T12:00:00Z`) / 86400000);
   const take = (list, k, seed) => {
     const order = pick(list, list.length, seed);

@@ -74,7 +74,7 @@ const TAG_CO = [
   [/\bargentina\b/, /\b(espanol|spanish)\b/, 'argentina'], [/\bchile\b/, /\b(espanol|spanish)\b/, 'chile'],
   [/\bindia\b/, /\bhindi\b/, 'india'],
 ];
-const ADULT = new Set(['terror', 'suspenso', 'crimen', 'belicas']);
+export const ADULT = new Set(['terror', 'suspenso', 'crimen', 'belicas']);
 const KIDS = new Set(['infantiles', 'animadas']);
 
 // Consulta al índice (search_fts, columna tags) de cada gusto; los de país piden también el idioma (como daily.js)
@@ -100,7 +100,7 @@ const LABEL = {
   espana: 'Cine español', colombia: 'Cine colombiano', argentina: 'Cine argentino', chile: 'Cine chileno', india: 'Cine de la India',
 };
 // Las filas por tema del inicio (daily.js) y el gusto que representan
-const THEME_KEY = {
+export const THEME_KEY = {
   accion: 'accion', comedia: 'comedia', terror: 'terror', animadas: 'animadas', romance: 'romance', suspenso: 'suspenso',
   scifi: 'scifi', aventura: 'aventura', drama: 'drama', crimen: 'crimen', fantasia: 'fantasia', belicas: 'belicas',
   documentales: 'documentales', mexicanas: 'mexico', coreanas: 'corea', zombis: 'terror', western: 'western',
@@ -164,7 +164,7 @@ const QUERY_KEY = [
 const ROW_KEY = { 'videoapi~wwe': 'lucha', 'videoapi~anime': 'anime', 'videoapi~novel': 'telenovela' };
 const ROW_KEY_RE = [[/lucha|wwe/, 'lucha'], [/\banime\b/, 'anime'], [/telenovela|novelas/, 'telenovela'], [/zombi|terror/, 'terror'], [/reality/, 'reality'], [/western/, 'western']];
 // Temas de nicho: si no le gustan, la fila va al final del inicio (como Netflix: lo que no calza queda muy abajo)
-const NICHE = new Set(['lucha', 'anime', 'telenovela', 'reality', 'western', 'terror', 'belicas', 'turquia', 'india', 'corea', 'japon']);
+export const NICHE = new Set(['lucha', 'anime', 'telenovela', 'reality', 'western', 'terror', 'belicas', 'turquia', 'india', 'corea', 'japon']);
 // Géneros que casi todo tiene (drama, aventura…) pesan menos: si no, todo perfil sería «de drama»
 const DAMP = { drama: 0.55, aventura: 0.8, accion: 0.9, comedia: 0.9, suspenso: 0.9 };
 
