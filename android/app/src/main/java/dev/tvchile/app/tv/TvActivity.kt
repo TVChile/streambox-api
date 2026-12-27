@@ -116,7 +116,7 @@ class TvActivity : FragmentActivity() {
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
                 val last = (rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
-                if (last >= 0 && last != touchRow) { touchRow = last; posterAhead(last) } // con el dedo no hay foco que avise
+                if (last >= 0 && last != touchRow) { touchRow = last; posterAhead(last); moreRows(last) } // con el dedo no hay foco que avise
             }
         })
         sidebar = TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
@@ -162,6 +162,14 @@ class TvActivity : FragmentActivity() {
     // siguen y lo que viene a la derecha, y en el disco el comienzo de todas las demás
     private var ahead: PosterAhead? = null
     private var touchRow = -1
+    // 27-12: 30 filas más al ir llegando al final (HomeMore); se agregan abajo aunque se esté navegando: nada se mueve
+    private val more by lazy { HomeMore(applicationContext, lifecycleScope, { gone() }) { fresh ->
+        val list = HomeMore.without(fresh, base)
+        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); posterAhead(spotRowPos.coerceAtLeast(touchRow)) }
+    } }
+    private var base: List<RowModel> = emptyList() // las filas del inicio que se ven (sin las de más)
+    private fun moreRows(row: Int) { if (home.isNotEmpty() && shownKey.isNotEmpty()) more.near(row, adapter.itemCount) }
+
     private fun posterAhead(row: Int) {
         if (gone() || row < 0 || stopped) return
         val a = ahead ?: adapter.posterSize(rows.context).let { (w, h) -> PosterAhead(this, w, h) }.also { ahead = it }
@@ -320,7 +328,7 @@ class TvActivity : FragmentActivity() {
         if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render(bg = true) } } }
-        lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) load() }
+        lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) { load(); more.refresh { render(bg = true) } } }
     }
 
     // ---------- La portada se va al bajar (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso») ----------
@@ -337,6 +345,7 @@ class TvActivity : FragmentActivity() {
         prefetchRows()
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
         // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
+        moreRows(row)
         setHeroAway(row > 0 || TvRowsAdapter.look != "A") // 13-12: también en la 1.ª fila (se veía cortada bajo el banner)
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
@@ -450,7 +459,7 @@ class TvActivity : FragmentActivity() {
         home.filterNot { Api.isBillboard(it) }.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode()
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + more.version
         if (key == shownKey) { if (!bg) pendingBg = false; return }
         if (bg && shownKey.isNotEmpty() && used && !stopped) { pendingBg = true; return }
         pendingBg = false
@@ -464,7 +473,8 @@ class TvActivity : FragmentActivity() {
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)
         (home.firstOrNull { Api.isBillboard(it) } ?: home.firstOrNull())
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
-        adapter.submit(list)
+        base = list
+        adapter.submit(list + HomeMore.without(more.rows, list))
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 1200) // lo de abajo, cuando lo de la pantalla ya se pidió
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
@@ -507,7 +517,7 @@ class TvActivity : FragmentActivity() {
         if (!gone()) {
             val p = Family.activeId(this)
             // 17-12: otro perfil = otro inicio entero (se arma desde arriba, como al abrir)
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; spotCard = ""; load() } else if (home.isNotEmpty()) render(bg = true)
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; spotCard = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 

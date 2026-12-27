@@ -600,6 +600,40 @@ class CatalogoTest {
         assertEquals("se rearmó mientras se usaba", n, rows.adapter!!.itemCount)
     }
 
+    // 27-12 («30 filas más»): al ir llegando al final se agregan solas; el foco y la fila enfocada no se mueven, y sigue
+    // página a página hasta que no hay más, sin pedir de más
+    @Test fun tvTreintaFilasMas() {
+        api.paginas = 2
+        abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+            val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+            fun tecla() { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN)); repeat(3) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(15) } }
+            fun fila() = a.window.decorView.findFocus()?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: -1
+            assertEquals("pidió más sin bajar", null, api.pedidos["/v1/home/more"])
+            val base = rows.adapter!!.itemCount
+            for (i in 0 until base) { tecla(); assertEquals("el foco saltó", i, fila()) }
+            assertTrue("no llegaron las filas", rows.adapter!!.itemCount >= base + 30)
+            for (i in base until base + 60) { tecla(); assertEquals("el foco saltó", i, fila()) }
+            assertEquals(base + 60, rows.adapter!!.itemCount)
+            assertEquals("pidió de más", 2, api.pedidos["/v1/home/more"]!!.get())
+            // Al redibujar (p. ej. al volver de una ficha con «Continuar viendo» cambiado) siguen ahí y el foco también
+            TvActivity::class.java.getDeclaredField("shownKey").apply { isAccessible = true }.set(a, "x")
+            TvActivity::class.java.getDeclaredMethod("render", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, false)
+            loop.idleFor(java.time.Duration.ofMillis(500))
+            assertEquals(base + 60, rows.adapter!!.itemCount); assertEquals(base + 59, fila())
+        }
+    }
+
+    @Test fun celTreintaFilasMas() {
+        api.paginas = 2
+        abrir(MainActivity::class.java) { a ->
+            val rows = a.findViewById<RecyclerView>(R.id.rows)
+            repeat(120) { rows.scrollBy(0, a.resources.displayMetrics.heightPixels / 2); loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(10) }
+            assertTrue("no llegaron las filas (${rows.adapter!!.itemCount})", rows.adapter!!.itemCount >= 60)
+            assertEquals(2, api.pedidos["/v1/home/more"]!!.get())
+            assertEquals("Más 2-30", titulos(rows).last())
+        }
+    }
+
     // Sin internet: el inicio no se cierra ni falla (queda vacío con su aviso)
     @Test fun inicioSinRed() {
         api.stop(); SinRed.aplicar()

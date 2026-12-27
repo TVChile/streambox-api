@@ -38,18 +38,13 @@ var Catalog = (function () {
     list.push({ title: bc.title, cards: bc.items.map(Cat.card) });
     // 1.11.31: la portada del día es el banner; no se repite como fila (Android 1.9.449)
     LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
+    more.rows.forEach(function (r) { list.push(r); });
+    list = uniqueRows(list, {});
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
     var old = {}; rows.forEach(function (r) { old[r.title] = r.idx; });
-    rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.loaded = 0; return r; });
+    rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.x = 0; return r; });
     rowsIn.innerHTML = '';
-    rows.forEach(function (r, i) {
-      var el = document.createElement('div'); el.className = 'cRow';
-      el.innerHTML = '<div class="cRowT">' + Cat.esc(r.title) + '</div><div class="cStrip"><div class="cTrack"></div></div>';
-      var track = el.querySelector('.cTrack');
-      r.cards.forEach(function (c, j) { track.appendChild(cardEl(c, r)); });
-      r.el = el; r.track = track;
-      rowsIn.appendChild(el);
-    });
+    rows.forEach(addRow);
     // Vuelve a la misma fila y tarjeta (rememberSpot, 1.9.283)
     var ri = keepTitle ? rows.map(function (r) { return r.title; }).indexOf(keepTitle) : -1;
     rowIdx = ri >= 0 ? ri : Math.min(rowIdx, Math.max(0, rows.length - 1));
@@ -58,6 +53,58 @@ var Catalog = (function () {
     bSet(bannerItems());
     built = true; shownSig = rowsSig(); pending = false;
     if (rows.length) focusCard(true, true);
+  }
+
+  // La fila entra vacía (su título y su alto) y sus tarjetas se arman al acercarse (fillRow, 27-12: con 30 filas más
+  // por página, armar todas de una serían miles de piezas en la TV)
+  function addRow(r) {
+    var el = document.createElement('div'); el.className = 'cRow';
+    el.innerHTML = '<div class="cRowT">' + Cat.esc(r.title) + '</div><div class="cStrip"><div class="cTrack"></div></div>';
+    r.el = el; r.track = el.querySelector('.cTrack'); r.filled = false; r.loaded = 0;
+    r.cards.forEach(function (c) { c.el = null; c.pending = true; });
+    rowsIn.appendChild(el);
+  }
+  function fillRow(r) {
+    if (!r || r.filled) return;
+    r.filled = true;
+    var f = document.createDocumentFragment();
+    r.cards.forEach(function (c) { f.appendChild(cardEl(c, r)); });
+    r.track.appendChild(f);
+  }
+  // Una fila se reconoce por su nombre: si se repite, queda la primera
+  function uniqueRows(list, seen) { return list.filter(function (r) { if (seen[r.title]) return false; seen[r.title] = 1; return true; }); }
+
+  // ---------- «30 filas más» (27-12, pedidos del usuario: «después de casi llegar al final cargue unas 30 más», «tipo
+  // Netflix»; Android 1.9.517, HomeMore.kt) ----------
+  // Con 12 filas o menos por debajo se pide la página siguiente y sus filas se agregan al final sin tocar las que ya
+  // están. Sigue hasta que la API dice que no hay más. 1 petición por cada ~30 filas, solo si se baja hasta allá
+  var more = { rows: [], page: 0, done: false, busy: false, failedAt: 0, gen: 0 };
+  function moreReset() { more = { rows: [], page: 0, done: false, busy: false, failedAt: 0, gen: more.gen + 1 }; }
+  function toRow(r) { return { title: r.title, cards: r.items.map(Cat.card) }; }
+  function moreNear() {
+    if (!home || !built || more.done || more.busy || rows.length - 1 - rowIdx > 12 || (more.failedAt && Date.now() - more.failedAt < 4000)) return;
+    var gen = more.gen; more.busy = true;
+    Cat.homeMore(more.page + 1).then(function (p) {
+      if (gen !== more.gen) return;
+      more.busy = false; more.failedAt = 0; more.page++; more.done = !p.more;
+      var seen = {}; rows.concat(more.rows).forEach(function (r) { seen[r.title] = 1; });
+      var fresh = uniqueRows(p.rows.map(toRow), seen);
+      more.rows = more.rows.concat(fresh);
+      if (!built) return; // se rearma entero al volver (render ya las trae)
+      fresh.forEach(function (r) { r.idx = 0; r.x = 0; rows.push(r); addRow(r); });
+      loadNear();
+      if (zone === 'rows') placeRows(false);
+    }, function () { if (gen === more.gen) { more.busy = false; more.failedAt = Date.now(); } });
+  }
+  // Cambió un nombre o póster en /mifuente: se vuelve a pedir lo ya traído (se ve en el próximo redibujado)
+  function moreRefresh() {
+    var n = more.page, gen, all = [], i = 1; if (!n) return;
+    more.gen++; gen = more.gen; more.busy = true;
+    (function next() {
+      if (gen !== more.gen) return;
+      if (i > n) { more.busy = false; more.rows = uniqueRows(all, {}); if (App.section() !== 'catalog') built = false; else if (used) pending = true; else render(); return; }
+      Cat.homeMore(i++).then(function (p) { all = all.concat(p.rows.map(toRow)); next(); }, function () { if (gen === more.gen) more.busy = false; });
+    })();
   }
 
   function cardEl(c, r) {
@@ -118,6 +165,7 @@ var Catalog = (function () {
   function loadNear() {
     for (var i = Math.max(0, rowIdx - 2); i <= Math.min(rows.length - 1, rowIdx + 3); i++) {
       var r = rows[i], upto = Math.min(r.cards.length, r.idx + 11);
+      fillRow(r);
       for (var j = r.loaded; j < upto; j++) {
         var c = r.cards[j]; if (!c.pending) continue; c.pending = false;
         loadImg(c.el.querySelector(c.wide ? '.cwCover' : '.cpImg'), c.image, c.alt);
@@ -157,6 +205,7 @@ var Catalog = (function () {
   function focusCard(first, instant) {
     var r = curRow(); if (!r) return;
     var now = Date.now(), rapid = !first && now - lastStep < 150; lastStep = now;
+    fillRow(r);
     var c = r.cards[r.idx];
     if (focusedEl) focusedEl.classList.remove('focus');
     focusedEl = null;
@@ -169,6 +218,7 @@ var Catalog = (function () {
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
     loadNear();
+    moreNear();
     clearTimeout(farT); farT = setTimeout(farNext, 1200);
     onCardFocus(c, first);
   }
@@ -533,7 +583,7 @@ var Catalog = (function () {
   // ---------- carga ----------
   function load() {
     // 14-12: si la API ocultó o devolvió títulos, Continuar viendo se vuelve a pintar (editsCheck es de fondo y compartido)
-    Cat.editsCheck().then(function (ch) { if (ch.length && home) bgRender(); });
+    Cat.editsCheck().then(function (ch) { if (ch.length && home) { bgRender(); moreRefresh(); } });
     // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas
     var t0 = Date.now(), rep = { guardado: null, internet: null }, sendRep = function () { rep.filas = rows.length; Report.add('catalogo', rep); Report.shown('catalogo'); };
     var cached = Cat.homeCached();
@@ -550,7 +600,7 @@ var Catalog = (function () {
   var famPid = Fam.activeId();
   Fam.listen(function () {
     var p = Fam.activeId();
-    if (p !== famPid) { famPid = p; home = null; built = false; used = false; load(); return; } // otro perfil: otro inicio entero
+    if (p !== famPid) { famPid = p; home = null; built = false; used = false; moreReset(); load(); return; } // otro perfil: otro inicio entero
     bgRender();
   });
 

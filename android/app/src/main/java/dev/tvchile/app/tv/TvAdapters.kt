@@ -457,6 +457,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         if (!dev.tvchile.app.phone.HomeDiff.comparable(old, list)) { scrolls.clear(); notifyDataSetChanged(); return }
         dev.tvchile.app.phone.HomeDiff.rows(old, list).dispatchUpdatesTo(this)
     }
+    /** Filas nuevas al final (HomeMore): lo que ya está no se toca. */
+    fun append(more: List<RowModel>) { val at = rows.size; rows = rows + more; notifyItemRangeInserted(at, more.size) }
     /** 08-12: deja tarjetas de póster armadas de antemano en el depósito, de a 2 y solo con la pantalla libre (sin
      *  teclas ni dibujo pendiente): las filas de arriba no se desarman al bajar, así que el depósito empezaba vacío y cada
      *  fila nueva inflaba ~10 tarjetas en el momento de bajar. 0 peticiones; ~24 vistas vacías en memoria. */

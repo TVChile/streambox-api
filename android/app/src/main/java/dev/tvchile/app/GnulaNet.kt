@@ -40,11 +40,34 @@ object GnulaNet {
 
     fun applies(url: String): Boolean = runCatching { URL(url).host.lowercase().let { it == "gnulahd.nu" || it.endsWith(".gnulahd.nu") } }.getOrDefault(false)
 
-    /** La conexión para una dirección de GnulaHD: con Cronet si anda en esta red; si no, la de siempre. */
-    fun open(url: String): HttpURLConnection {
-        val m = pick() ?: "okhttp"
-        val e = if (m == "okhttp") null else app?.let { build(it, m) }
-        return if (e != null) e.openConnection(URL(url)) as HttpURLConnection else URL(url).openConnection() as HttpURLConnection
+    /**
+     * Hace un pedido a GnulaHD ([use] lo arma y lee la respuesta) por la forma que anda en esta red. 27-12 (el usuario con
+     * foto: «Harry Potter» 1x1, que solo tenía GnulaHD, no se pudo reproducir): el proveedor corta a ratos la forma
+     * recordada (net::ERR_ECH_FALLBACK_CERTIFICATE_INVALID) y la app se rendía aunque la otra forma anduviera. Ahora, si la
+     * conexión falla, se prueba con las demás en el momento y la que anduvo queda recordada.
+     */
+    fun <T> run(url: String, use: (HttpURLConnection) -> T): T {
+        val first = pick() ?: "okhttp"
+        try { return use(opener(url, first) ?: plain(url)) } catch (e: java.io.IOException) {
+            for (m in MODES) {
+                if (m == first) continue
+                val c = opener(url, m) ?: continue // sin Cronet en este equipo
+                val r = try { use(c) } catch (x: java.io.IOException) { Log.w(TAG, "GnulaHD por $m tampoco: ${x.message}"); continue }
+                mode = m
+                app?.let { ctx ->
+                    ctx.getSharedPreferences("net", Context.MODE_PRIVATE).edit().putString("gnulaMode", m).putLong("gnulaModeAt", System.currentTimeMillis()).apply()
+                    dev.tvchile.app.tv.LiveSearch.diagPublic(ctx, "gnula-red", "cambió de $first a $m · ${e.message?.take(80)}")
+                }
+                return r
+            }
+            throw e
+        }
+    }
+    private val MODES = listOf("ech", "map", "okhttp")
+    private fun plain(url: String) = URL(url).openConnection() as HttpURLConnection
+    /** Abre la conexión por esa forma; null si este equipo no la tiene (las pruebas lo cambian). */
+    @Volatile internal var opener: (String, String) -> HttpURLConnection? = { url, m ->
+        if (m == "okhttp") plain(url) else app?.let { build(it, m) }?.openConnection(URL(url)) as HttpURLConnection?
     }
 
     @Synchronized private fun pick(): String? {
@@ -105,6 +128,7 @@ object GnulaNet {
                 out["map"] = engine(opts)
             }
         }.onFailure { Log.w(TAG, "sin Cronet (map): ${it.message}") }
+        if (out[which] == null && which == "map") tried.remove(which) // sin la dirección (DNS caído un momento): se puede volver a probar
         return out[which]
     }
 }

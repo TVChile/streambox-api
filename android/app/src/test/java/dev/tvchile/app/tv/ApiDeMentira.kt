@@ -13,6 +13,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
     /** Cuántas veces se pidió cada dirección (para comprobar que no se pide de más) y cuánto tarda en responder */
     val pedidos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     @Volatile var demoraMs = 0L
+    /** 27-12: cuántas páginas de «30 filas más» tiene (/v1/home/more); 0 = no las tiene (404) */
+    @Volatile var paginas = 0
     /** 12-12: fichas que la API todavía está traduciendo (salen con «pend» y la sinopsis en inglés) */
     @Volatile var pendientes: Set<String> = emptySet()
 
@@ -51,6 +53,11 @@ class ApiDeMentira(private val sinRed: Boolean) {
                                     JSONObject().put("items", out).toString()
                                 }
                                 path == "/v1/home" -> home
+                                path == "/v1/home/more" -> if (paginas == 0) null else {
+                                    val n = query.split('&').first { it.startsWith("page=") }.substringAfter('=').toInt()
+                                    val src = rows.getJSONObject(rows.length() - 1).getJSONArray("items")
+                                    JSONObject().put("page", n).put("more", n < paginas).put("rows", JSONArray((1..30).map { i -> JSONObject().put("id", "mas~$n-$i").put("type", "movie").put("title", "Más $n-$i").put("items", src) })).toString()
+                                }
                                 // 14-12 (familias): el QR y el código de «Unirme a una familia» (capturas)
                                 path == "/v1/fam" -> """{"code":"482913","nonce":"AbCdEfGhIjKlMnOpQrSt","qr":"https://tvchile.pages.dev/f/#p=AbCdEfGhIjKlMnOpQrSt","state":"waiting"}"""
                                 path == "/v1/fam/avatars" -> """{"groups":[]}"""

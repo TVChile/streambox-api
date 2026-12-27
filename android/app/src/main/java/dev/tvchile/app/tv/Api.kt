@@ -283,6 +283,13 @@ object Api {
         rows
     }
 
+    /** Una página de «30 filas más» (27-12, HomeMore): sus filas y si quedan más. Con el mismo perfil o equipo que el inicio. */
+    suspend fun homeMore(ctx: Context, page: Int): Pair<List<Row>, Boolean> = withContext(Dispatchers.IO) {
+        val prof = Family.activeId(ctx)?.let { "&p=$it&t=${enc(Family.ticket(ctx, it))}" } ?: "&p=${Family.DEV}"
+        val text = getCond(url("/v1/home/more", "page=$page$prof"), null, quick = false, dev = Family.devHeader(ctx)).text
+        parseHomeRaw(text) to JSONObject(text).optBoolean("more")
+    }
+
     suspend fun search(q: String, type: String? = null): List<Item> = withContext(Dispatchers.IO) {
         if (q.trim().length < 2) return@withContext emptyList()
         val extra = "q=${enc(q)}&limit=40" + (type?.let { "&type=$it" } ?: "")

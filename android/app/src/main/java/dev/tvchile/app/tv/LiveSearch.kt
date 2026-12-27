@@ -395,12 +395,14 @@ object LiveSearch {
 
     // Sin disconnect(): leído entero, la conexión vuelve a la reserva y la siguiente búsqueda la reusa
     private fun get(u: String, timeout: Int): String {
-        val c = if (!offline && dev.tvchile.app.GnulaNet.applies(u)) dev.tvchile.app.GnulaNet.open(u) else URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = timeout; c.readTimeout = timeout
-        c.setRequestProperty("User-Agent", UA)
-        c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
-        val code = c.responseCode
-        val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val read = { c: HttpURLConnection ->
+            c.connectTimeout = timeout; c.readTimeout = timeout
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
+            val code = c.responseCode
+            code to ((if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        }
+        val (code, s) = if (!offline && dev.tvchile.app.GnulaNet.applies(u)) dev.tvchile.app.GnulaNet.run(u, read) else read(URL(u).openConnection() as HttpURLConnection)
         if (code !in 200..299) throw java.io.IOException("HTTP $code")
         return s
     }

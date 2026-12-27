@@ -115,6 +115,23 @@ var Cat = (function () {
       });
     });
   }
+  // 27-12 (Android 1.9.517, HomeMore): una página de «30 filas más», con el mismo perfil o TV que el inicio
+  function homeMore(page) {
+    return Api.ready.then(function () {
+      return new Promise(function (ok, fail) {
+        var x = new XMLHttpRequest(), pid = Fam.activeId();
+        x.open('GET', Api.url('/v1/home/more?page=' + page + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '&p=' + Fam.DEV)), true);
+        x.setRequestHeader('X-Dev', Fam.dev());
+        x.timeout = 25000;
+        x.onload = function () {
+          if (x.status !== 200) return fail(new Error('HTTP ' + x.status));
+          try { ok({ rows: parseHomeRaw(x.responseText), more: !!JSON.parse(x.responseText).more }); } catch (e) { fail(e); }
+        };
+        x.onerror = x.ontimeout = function () { fail(new Error('red')); };
+        x.send();
+      });
+    });
+  }
   function isMine(type, id) { homeCached(); return !!mineIds[type + ':' + id]; }
 
   // ---------- fichas ----------
@@ -395,7 +412,7 @@ var Cat = (function () {
 
   return {
     isImdb: isImdb, isBillboard: isBillboard, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
-    remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
+    remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, homeMore: homeMore, isMine: isMine,
     detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card, mirrorBroken: mirrorBroken,
     profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home3_etag' + Fam.suffix()) || null; homePersonal = false; },
     cwLoad: cwLoad, cwVisible: cwVisible, cwHidden: cwHidden, cwTrim: cwTrim, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,

@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
         if (!isFinishing && !isDestroyed) {
             val p = dev.tvchile.app.tv.Family.activeId(this)
             // 17-12: otro perfil = otro inicio entero; lo del mismo perfil que llega de otro equipo, como todo lo de fondo
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; load() } else if (home.isNotEmpty()) render(bg = true)
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 
@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
         // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@MainActivity).let { b -> if (b?.id != because?.id && !(isFinishing || isDestroyed)) { because = b; if (home.isNotEmpty()) render(bg = true) } } }
-        lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) load() }
+        lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) { load(); more.refresh { render(bg = true) } } }
     }
 
     // 15-12 (demo «B · portada a pantalla completa», como el Netflix clásico): la portada empieza detrás de la hora; arriba
@@ -146,11 +146,19 @@ class MainActivity : ComponentActivity() {
     // carátula se pedía al asomarse. PosterAhead deja listas las filas que siguen mientras se desliza
     private var ahead: dev.tvchile.app.tv.PosterAhead? = null
     private var aheadRow = -1
+    // 27-12: 30 filas más al ir llegando al final (HomeMore); se agregan abajo sin mover lo que se ve
+    private val more by lazy { dev.tvchile.app.tv.HomeMore(applicationContext, lifecycleScope, { isFinishing || isDestroyed }) { fresh ->
+        val list = dev.tvchile.app.tv.HomeMore.without(fresh, base)
+        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); posterAhead(force = true) }
+    } }
+    private var base: List<RowModel> = emptyList() // las filas del inicio que se ven (sin las de más)
+
     private fun posterAhead(force: Boolean = false) {
         if (isFinishing || isDestroyed || stopped || home.isEmpty()) return
         val last = (rows.layoutManager as LinearLayoutManager).findLastVisibleItemPosition().coerceAtLeast(0)
         if (last == aheadRow && !force) return
         aheadRow = last
+        if (shownKey.isNotEmpty()) more.near(last, adapter.itemCount)
         val d = resources.displayMetrics.density
         val w = (dev.tvchile.app.phone.CardsAdapter.POSTER_W * d).toInt(); val h = (dev.tvchile.app.phone.CardsAdapter.POSTER_W * 3 / 2 * d).toInt()
         val a = ahead ?: dev.tvchile.app.tv.PosterAhead(this, w, h).also { ahead = it }
@@ -233,12 +241,13 @@ class MainActivity : ComponentActivity() {
         list.addAll(shown)
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: las filas quedan donde estaban
         // 17-12: por el contenido del inicio (antes por el objeto: el mismo inicio vuelto a leer lo rearmaba entero)
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + noHeroes
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + noHeroes + "|" + more.version
         if (key == shownKey) { if (!bg) pendingBg = false; return }
         if (bg && shownKey.isNotEmpty() && used && !stopped) { pendingBg = true; return }
         pendingBg = false
         shownKey = key
-        adapter.submit(list)
+        base = list
+        adapter.submit(list + dev.tvchile.app.tv.HomeMore.without(more.rows, list))
         rows.postDelayed({ posterAhead(force = true) }, 1200)
         // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
         findViewById<View>(R.id.homeTop).let { t -> t.post { val top = if (heroes.isEmpty()) t.height else 0; if (rows.paddingTop != top) rows.setPadding(0, top, 0, rows.paddingBottom) } }

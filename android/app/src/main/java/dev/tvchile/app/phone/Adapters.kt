@@ -253,6 +253,8 @@ class HomeAdapter(
         if (!HomeDiff.comparable(old, list)) { notifyDataSetChanged(); return }
         HomeDiff.rows(old, list).dispatchUpdatesTo(this)
     }
+    /** Filas nuevas al final (HomeMore): lo que ya está no se toca. */
+    fun append(more: List<RowModel>) { val at = rows.size; rows = rows + more; notifyItemRangeInserted(at, more.size) }
     /** Las tarjetas de todas las filas (PosterAhead: carátulas listas antes de llegar, 1.9.514). */
     fun allCards(): List<List<Card>> = rows.map { it.cards }
     // 15-12: ningún destacado tiene carátula vertical: el inicio se rearma sin carrusel (lo pone MainActivity)
