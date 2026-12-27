@@ -216,12 +216,15 @@ img { border: 0; }
 #liveClock.clk6.clkBox { padding: 5px 12px; border-radius: 10px; background: rgba(0,0,0,.6); }
 /* «Limpio» (27-12, de fábrica): sin caja, la letra de la guía, separado del borde */
 #liveClock.clkL { top: 24px; right: 32px; font-family: Inter; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45); }
-#liveClock.clkL.plain { text-shadow: none; }
 #liveClock.clkHide { display: none; }
 #liveClock.off { opacity: 0; }
-#liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; color: #fff; /* con la guía abierta: sin fondo ni contorno (08-12) */
+#liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; /* con la guía abierta: sin fondo ni contorno (08-12) */
   /* 27-12 (pedido del usuario): en la línea de «EN VIVO» (34 de alto desde los 16) y terminando donde las filas de canales */
-  top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; }
+  top: 16px !important; right: 16px !important; height: 34px; padding: 0 !important; border: none !important; text-shadow: none !important;
+  /* más sutil, como un dato más de la línea: la letra de la descripción y el gris de «EN VIVO» («Tamaño» la agranda: settings.js) */
+  font-family: Inter; font-weight: 400; letter-spacing: 0; color: #D6D6DA; }
+#liveClock.plain .clkT { font-weight: 400; font-size: .667em; }
+#liveClock.plain .clkIco { display: none; }
 
 /* «Sin internet · Reconectando» (OfflineBadge.kt 1.9.355): píldora negra abajo al centro (28 dp del borde), entra
    subiendo 28 dp en 280 ms y sale bajando 24 dp en 200 ms */

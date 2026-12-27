@@ -84,7 +84,7 @@ object LiveClock {
 
     /**
      * Aplica estilo, tamaño y transparencia al reloj. [inGuide]: con la guía abierta el reloj va sin fondo ni contorno
-     * (solo la hora en blanco, sin sombra), sea cual sea el estilo (08-12, pedido del usuario).
+     * (solo la hora, sin sombra), sea cual sea el estilo (08-12, pedido del usuario).
      */
     fun style(v: TextView, inGuide: Boolean = false) {
         style0(v)
@@ -92,13 +92,18 @@ object LiveClock {
         v.background = null; v.elevation = 0f
         // 1.9.528 (27-12, pedido del usuario: «en la guía que se alinee en la fila de EN VIVO»): centrado en alto con la línea
         // «EN VIVO» / «ESTÁS VIENDO» (34 dp de alto desde los 16) y terminando donde terminan las filas de canales (16 dp)
+        // y más sutil («acorde al diseño de la guía»): letra Inter normal de 19 sp (como la descripción) y el gris de «EN VIVO»;
+        // «Tamaño» la sigue agrandando
         v.setPadding(0, 0, 0, 0)
+        v.setCompoundDrawables(null, null, null, null)
+        v.typeface = Fonts.interRegular(v.context); v.letterSpacing = 0f
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, SIZES[size(v.context)].second * 19f / 30f)
         val d = v.resources.displayMetrics.density
         val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         v.measure(any, any)
         v.translationX = -6 * d; v.translationY = (33 - 6) * d - v.measuredHeight / 2f // márgenes del XML: 10 y 6 dp
         v.setShadowLayer(0f, 0f, 0f, 0)
-        v.setTextColor(android.graphics.Color.WHITE)
+        v.setTextColor(0xFFD6D6DA.toInt())
     }
 
     private fun style0(v: TextView) {
