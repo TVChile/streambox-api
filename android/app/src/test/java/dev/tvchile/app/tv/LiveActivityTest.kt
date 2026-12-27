@@ -502,6 +502,29 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.528: con la guía abierta la hora va centrada con la línea «EN VIVO» y termina donde las filas de canales
+    @Test @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi") fun relojEnLaLineaDeEnVivo() {
+        val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 5).putString("lastCh", Api.channelJson(ch)).commit()
+        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1)
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.declaredMethods.first { it.name == "showGuide" && it.parameterTypes.size == 1 }.apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        val root = act.window.decorView
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(root.width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(root.height, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, root.width, root.height)
+        fun at(v: android.view.View) = IntArray(2).also { v.getLocationInWindow(it) }
+        val clock = act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClock); val label = act.findViewById<android.view.View>(dev.tvchile.app.R.id.heroLabel)
+        val list = act.findViewById<android.view.View>(dev.tvchile.app.R.id.list)
+        org.junit.Assert.assertEquals("no quedó en la línea de EN VIVO", at(label)[1] + label.height / 2f, at(clock)[1] + clock.height / 2f, 3f)
+        org.junit.Assert.assertEquals("no termina donde las filas", (at(list)[0] + list.width - list.paddingRight).toFloat(), (at(clock)[0] + clock.width).toFloat(), 2f)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.183: el reloj sale como se eligió en Configuración (escondido, o más grande y transparente)
     @Test fun relojAGusto() {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)

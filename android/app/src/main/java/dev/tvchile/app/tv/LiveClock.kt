@@ -90,8 +90,13 @@ object LiveClock {
         style0(v)
         if (!inGuide) return
         v.background = null; v.elevation = 0f
-        if (styleOf(v.context) == CLEAN) v.setPadding(0, 0, 0, 0)
-        v.translationX = 0f; v.translationY = 0f // en la guía va en la esquina de siempre (el nombre del programa le deja ese lugar)
+        // 1.9.528 (27-12, pedido del usuario: «en la guía que se alinee en la fila de EN VIVO»): centrado en alto con la línea
+        // «EN VIVO» / «ESTÁS VIENDO» (34 dp de alto desde los 16) y terminando donde terminan las filas de canales (16 dp)
+        v.setPadding(0, 0, 0, 0)
+        val d = v.resources.displayMetrics.density
+        val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        v.measure(any, any)
+        v.translationX = -6 * d; v.translationY = (33 - 6) * d - v.measuredHeight / 2f // márgenes del XML: 10 y 6 dp
         v.setShadowLayer(0f, 0f, 0f, 0)
         v.setTextColor(android.graphics.Color.WHITE)
     }
