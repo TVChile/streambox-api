@@ -202,9 +202,8 @@ var SubSync = (function () {
         function turn() {
           if (!o.alive()) return null;
           if (k >= plan.length || fails > 2) return null;
-          return hear(o, segs, plan[k++], len).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
+          return hear(o, segs, plan[k++], len, function (f) { var h = k - 1 + f; o.progress(Math.min(95, h < 4 ? h * 20 : 80 + (h - 4) * 4)); }).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
             if (!o.alive()) return null;
-            o.progress(Math.min(95, k * 100 / plan.length));
             var sec = 0; wins.forEach(function (w) { sec += w.sec; });
             if (sec < 220) return turn();
             var good = [], i = 0;
@@ -234,15 +233,19 @@ var SubSync = (function () {
       return segments(t, u || o.url);
     }).catch(function () { return []; });
   }
-  function hear(o, segs, from, len) {
-    var use = segs.filter(function (s) { return s.t + s.d > from && s.t < from + len; }), v = [], i = 0, maps = {};
+  function hear(o, segs, from, len, part) {
+    var use = segs.filter(function (s) { return s.t + s.d > from && s.t < from + len; }), v = [], i = 0, maps = {}, got = [];
     if (!use.length) return Promise.reject(new Error('sin trozos'));
     function free() { return o.alive() && !o.allow() ? wait(400).then(free) : Promise.resolve(); }
+    // El trozo siguiente se va bajando mientras se lee este (dos conexiones)
+    function load(j) { if (use[j] && !got[j]) { got[j] = o.bytes(use[j].u); got[j].catch(function () {}); } return got[j]; }
     function next() {
+      part(i / use.length);
       if (i >= use.length || !o.alive()) return Promise.resolve();
-      var s = use[i++];
+      var at = i, s = use[i++];
       return free().then(function () { return s.map ? (maps[s.map] = maps[s.map] || o.bytes(s.map)) : null; }).then(function (m) {
-        return o.bytes(s.u).then(function (b) { return decrypt(s, new Uint8Array(b), o.bytes); }).then(function (b) { return sound(b, m && new Uint8Array(m)); });
+        var mine = load(at); load(at + 1); got[at] = 1;
+        return mine.then(function (b) { return decrypt(s, new Uint8Array(b), o.bytes); }).then(function (b) { return sound(b, m && new Uint8Array(m)); });
       }).then(function (a) {
         var l = a.getChannelData(a.numberOfChannels >= 6 ? 2 : 0), r = a.numberOfChannels === 2 ? a.getChannelData(1) : l, x = voice(l, r, a.sampleRate);
         // Cada trozo en su lugar exacto (lo que sobra o falta por el cambio de trozo no corre a los demás)

@@ -24,7 +24,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private var scout: VoiceScout? = null
     private var makeScout: ((Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?)? = null
     private var scoutDone = false
-    private var total = 8
+    private var told = false // ya se avisó que van a tardar
     private var key: String? = null
     private var copy = ""
     private var gen = 0
@@ -42,17 +42,17 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     val showing get() = cues != null
 
     /** Se abrió otro video: [copyId] lo identifica (misma copia = mismo calce). [scoutOf] arma el que escucha aparte, o null. */
-    fun onVideo(key: String?, copyId: String, durMs: Long, parts: Int, scoutOf: (Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?) {
+    fun onVideo(key: String?, copyId: String, durMs: Long, scoutOf: (Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?) {
         if (this.key == key && copy == copyId && durMs / 1000 == durSec.toLong()) return
         stop(); tap.takeIf { this.key != key }?.forget()
         wins.clear(); scoutDone = false
-        this.key = key; copy = copyId; durSec = durMs / 1000.0; makeScout = scoutOf; total = parts.coerceAtLeast(1)
+        this.key = key; copy = copyId; durSec = durMs / 1000.0; makeScout = scoutOf
     }
     /** Se cerró el enlace: lo escuchado era de esa copia. */
     fun onLinkClosed() { stop(); copy = ""; tap.forget(); wins.clear() }
 
     fun choose(l: String) {
-        stop(); lang = l
+        stop(); lang = l; told = false
         val k = key ?: return
         val g = ++gen
         asked = System.currentTimeMillis()
@@ -74,7 +74,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
                 if (use.isEmpty()) { none(); return@post }
                 cands = use
                 if (!scoutDone && scout == null) {
-                    scout = makeScout?.invoke(wins.size, { w -> wins += w; status(Status.WORKING, (wins.size * 100 / total).coerceAtMost(95)); attempt() }, { scoutDone = true; scout = null; attempt() })
+                    scout = makeScout?.invoke(wins.size, { w -> wins += w; attempt() }, { scoutDone = true; scout = null; attempt() })
                     if (scout == null) scoutDone = true else scout!!.start()
                 }
                 attempt()
@@ -107,6 +107,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         if (!scoutDone) return
         // Con el sonido aparte ya escuchado entero no va a mejorar; si solo se cuenta con lo que va sonando, hasta 15 min
         if (wins.sumOf { it.sec } >= 300 || sec > 900) none()
+        else if (!told) { told = true; status(Status.WORKING, -1) }
     }
     private fun none() { val l = lang; stop(); status(Status.NONE, if (l == "en") 1 else 0) }
 
@@ -137,6 +138,12 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
             if (id != shown) { shown = id; view.setCues(live.map { Cue.Builder().setText(c[it].text).build() }) }
             ui.postDelayed(this, 80)
         }
+    }
+
+    /** Cuánto va lo que se escucha aparte: casi siempre bastan 3 o 4 tramos, así que hasta ahí avanza parejo y después lento. */
+    fun progress() {
+        val h = scout?.heard ?: return; if (cues != null) return
+        status(Status.WORKING, (if (h < 4) h * 20 else 80 + (h - 4) * 4).toInt().coerceIn(1, 95))
     }
 
     /** Cada ~0,5 s con el video andando. */

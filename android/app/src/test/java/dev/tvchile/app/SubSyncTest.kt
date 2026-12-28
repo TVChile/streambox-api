@@ -93,7 +93,7 @@ class SubSyncTest {
         val view = androidx.media3.ui.SubtitleView(ctx); var pos = 0L; val seen = ArrayList<ExtSubs.Status>()
         val ext = ExtSubs(ctx, view, VoiceTap(), { pos }) { s, _ -> seen += s }
         var scouts = 0
-        fun open() = ext.onVideo("movie/tt0000001", "prueba", 1_190_000L, 8) { skip, w, e -> scouts++
+        fun open() = ext.onVideo("movie/tt0000001", "prueba", 1_190_000L) { skip, w, e -> scouts++
             VoiceScout(ctx, MediaItem.fromUri("${h.url}/a.wav"), DefaultMediaSourceFactory(ctx).setDataSourceFactory(DefaultHttpDataSource.Factory()), VoiceScout.spread(1_190_000L).drop(skip), false, w, e) }
         fun until(ms: Long = 30_000, ok: () -> Boolean) { val t0 = System.currentTimeMillis(); while (!ok() && System.currentTimeMillis() - t0 < ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) } }
         fun shown(): String { val f = androidx.media3.ui.SubtitleView::class.java.getDeclaredField("cues").apply { isAccessible = true }; return (f.get(view) as List<*>).joinToString { (it as androidx.media3.common.text.Cue).text.toString() } }

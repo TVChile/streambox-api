@@ -4628,7 +4628,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
     private fun extOn(l: String, silent: Boolean = false) {
         if (!silent) saveTrackPrefs("subs" to "on", "subsLang" to l, "subsName" to if (l == "es") "Español" else "Inglés")
-        extSilent = silent; extAskedAt = SystemClock.elapsedRealtime()
+        extSilent = silent; pillPct = -1; pillQuiet = false; extAskedAt = SystemClock.elapsedRealtime()
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
         ext.choose(l)
     }
@@ -4638,15 +4638,19 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
-            ext.onVideo(extKey(), sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty(), duration, 8) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
+            ext.onVideo(extKey(), sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty(), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
         }
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
+        ext.progress()
         if (p.isPlaying) ext.tick()
     }
 
     // Quién escucha el video por adelantado. Nunca en Nuve+ (REGLA 4), torrents ni Telegram: ahí basta con lo que va sonando.
     // Con el sonido en lista aparte o una calidad liviana, 8 tramos repartidos por la película (4–40 MB, una vez por copia).
-    // Si solo hay una calidad pesada o es un archivo, lo que el adelanto ya dejó en el disco (0 de más)
+    // Una sola calidad pesada o un archivo (28-12, el usuario con Bambi, 1,4 Mb/s: «queda preparando, no avanza, luego se cierra
+    // solo»: esperaba que el adelanto dejara en el disco 8 tramos seguidos, varios minutos). Con wifi o cable se escuchan
+    // igual tramos repartidos (casi siempre bastan 3), por varias conexiones y dejándolos en el disco: el adelanto igual iba a
+    // bajar la película entera, así que no se baja nada dos veces. Con datos móviles o poco espacio, lo del disco como antes
     private fun scoutFor(l: Link, p: ExoPlayer, duration: Long, skip: Int, w: (SubSync.Win) -> Unit, e: () -> Unit): VoiceScout? {
         if (l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null || !l.url.startsWith("http")) return null
         val http = OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers)
@@ -4660,6 +4664,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
             return VoiceScout(this, item, sources(http) { extCalm }, VoiceScout.spread(duration).drop(skip), false, w, e)
         }
+        if (VideoStart.unmetered(this) && VideoStart.freeBytes(this) > 1_000_000_000L) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-baja")); val pf = HlsPrefetcher().apply { this.skip = { true } }
+            val up = if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, pool, pf, http.createDataSource(), prio = 1) } else http
+            val keep = androidx.media3.datasource.cache.CacheDataSource.Factory().setCache(VideoStart.cache(this)).setUpstreamDataSourceFactory(up)
+                .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            val item = MediaItem.Builder().setUri((if (l.hls) low?.url else null) ?: android.net.Uri.parse(l.url)).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            return VoiceScout(this, item, DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(keep) { extCalm }),
+                VoiceScout.spread(duration).take(5).drop(skip), false, w, e) { pool.shutdownNow(); pf.shutdown() }
+        }
         val ra = readAhead ?: return null
         val from = p.currentPosition + 5_000 + skip * 75_000L
         val plan = (0 until 8 - skip).map { from + it * 75_000L to 75_000L }.filter { it.first + it.second < duration }
@@ -4671,21 +4684,27 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private var pill: LinearLayout? = null
     private val pillHide = Runnable { hidePill() }
-    private fun hidePill() { ui.removeCallbacks(pillHide); pill?.visibility = View.GONE }
+    private var pillPct = -1
+    private var pillQuiet = false // ya se dijo que van a tardar: no vuelve a aparecer hasta que estén
+    private val pillLate = Runnable { if (!pillQuiet && ext.on) { pillQuiet = true; showPill("Los subtítulos aparecerán en unos minutos", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 6_000) } }
+    private fun hidePill() { ui.removeCallbacks(pillHide); ui.removeCallbacks(pillLate); pill?.visibility = View.GONE }
     private fun extStatus(s: ExtSubs.Status, pct: Int) {
         when (s) {
-            // Al ir bajando, el aviso con su barra; si depende de lo que va sonando (varios minutos), se va solo
+            // Al ir bajando, el aviso con su barra; si va a tardar (depende de lo que va sonando), se dice antes de irse
             ExtSubs.Status.WORKING -> if (!extSilent) {
-                showPill("Preparando subtítulos…", pct)
-                ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, if (pct == 0) 12_000 else 45_000)
+                if (pct < 0) pillLate.run()
+                else if (pct != pillPct && !pillQuiet) {
+                    pillPct = pct; showPill("Preparando subtítulos…", pct)
+                    ui.removeCallbacks(pillHide); ui.removeCallbacks(pillLate); ui.postDelayed(pillLate, 40_000)
+                }
             }
             ExtSubs.Status.READY, ExtSubs.Status.NONE -> {
-                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
+                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { ui.removeCallbacks(pillLate); showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
                 TimingReport.add(this, "subtitulos", JSONObject().put("ok", s == ExtSubs.Status.READY).put("lang", ext.lang ?: if (pct == 1) "en" else "es").put("ms", TimingReport.since(extAskedAt))
                     .put("solos", extSilent).put("fuente", source).put("titulo", req.optString("title").take(80)))
             }
         }
-        if (panel.visibility == View.VISIBLE) buildPanel()
+        if (panel.visibility == View.VISIBLE && s != ExtSubs.Status.WORKING) buildPanel()
     }
     private fun showPill(text: String, pct: Int) {
         val box = pill ?: LinearLayout(this).apply {
