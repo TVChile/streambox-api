@@ -21,7 +21,7 @@ import java.net.URL
  * (parte en calidad media, 1.9.206), bota ese trozo y pide otro (`HlsSampleStreamWrapper.selectTracks`).
  *
  * (07-12: NetMirror ya no pierde audios: ver `nm` en `plan`.) Aquí la lista queda con: el audio latino y el idioma original (los demás fuera; el latino marcado por defecto), los
- * subtítulos en español e inglés, y primero la calidad con que va a partir el reproductor (la misma que deja en el disco
+ * subtítulos todos (28-12), y primero la calidad con que va a partir el reproductor (la misma que deja en el disco
  * `VideoStart`). Lo que se ve y se oye no cambia: solo desaparecen idiomas que la app nunca elige. Si algo no calza
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
  */
@@ -84,7 +84,6 @@ object MasterTrim {
         fun spanish(i: Int) = lang(i).let { it.startsWith("es") || it.startsWith("spa") }
         val media = lines.indices.filter { lines[it].startsWith("#EXT-X-MEDIA:") }
         val aud = media.filter { attr(it, TYPE) == "AUDIO" && attr(it, URI_) != null }
-        val subs = media.filter { attr(it, TYPE) == "SUBTITLES" }
         val drop = HashSet<Int>()
         val edit = HashMap<Int, String>()
 
@@ -130,11 +129,9 @@ object MasterTrim {
                 }
             }
         }
-        // Subtítulos: español, inglés y los sin idioma (empiezan apagados; si se encienden, son los que se eligen)
-        if (!nm && subs.size > 4) {
-            fun useful(i: Int) = lang(i).let { it.isEmpty() || it.startsWith("es") || it.startsWith("spa") || ENGLISH.matches(it) }
-            for ((_, g) in subs.groupBy { attr(it, GROUP) }) if (g.any(::useful)) drop += g.filterNot(::useful)
-        }
+        // 28-12 (el usuario: «NetMirror no aparece con todos los subtítulos»): los subtítulos NO se recortan nunca. Antes, si
+        // el título traía un solo audio (o la fuente no era NetMirror), quedaban 2 de 36. No cuesta nada: el reproductor
+        // solo baja la lista de un subtítulo cuando se elige
 
         // Las listas de audio que el reproductor baja al prepararse: con CODECS (un audio) solo la elegida; sin CODECS,
         // una por cada nombre que quedó (si son pocas: con más, solo la latina, como antes)

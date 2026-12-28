@@ -49,7 +49,7 @@ class MasterTrimTest {
         assertTrue(audio.any { it.contains("NAME=\"2. Spanish\"") && it.contains("DEFAULT=YES") })
         assertTrue(audio.any { it.contains("NAME=\"1. English\"") && it.contains("DEFAULT=NO") })
         val subs = p.text.lines().filter { it.contains("TYPE=SUBTITLES") }.map { Regex("NAME=\"([^\"]*)\"").find(it)!!.groupValues[1] }
-        assertEquals(listOf("English", "Spanish", "European Spanish"), subs)
+        assertEquals(listOf("English", "Spanish", "European Spanish", "French", "German", "Japanese", "Korean"), subs) // 28-12: todos
         // Primero la calidad con que parte (≤ 2,8 Mb/s): 720p; las demás siguen ahí
         val variants = p.text.lines().filter { it.endsWith(".m3u8") && it.startsWith("v") }
         assertEquals(listOf("v720.m3u8", "v1080.m3u8", "v480.m3u8"), variants)
@@ -178,5 +178,63 @@ class MasterTrimTest {
         assertFalse("preparó con 1080p · $ahora", "/v1080.m3u8" in ahora)
         assertEquals(audio, 6, audio.split(", ").size)
         assertTrue(audio, audio.contains("2. Spanish/es/def=true"))
+    }
+
+    // 28-12 (el usuario: «NetMirror no aparece con todos los subtítulos»): con la lista REAL de Shrek (36 subtítulos, 30
+    // audios), un reproductor de verdad debe entregar todas las pistas
+    private fun real() = javaClass.classLoader!!.getResourceAsStream("trim/netmirror-shrek.m3u8")!!.readBytes().toString(Charsets.UTF_8)
+
+    private fun formats(master: String, latino: String?): List<androidx.media3.common.Format> {
+        val res = { n: String -> javaClass.classLoader!!.getResourceAsStream("trim/$n")!!.readBytes() }
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val path = s.getInputStream().bufferedReader().readLine().orEmpty().split(' ')[1]
+                    val k = if (path.contains("/a/")) "a" else "v"
+                    val body = when {
+                        path == "/master.m3u8" -> master.toByteArray()
+                        path.endsWith(".m3u8") -> ("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n" + (0..2).joinToString("") { "#EXTINF:2.0,\n$k$it.ts\n" } + "#EXT-X-ENDLIST\n").toByteArray()
+                        else -> res(path.substringAfterLast('/'))
+                    }
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val url = "http://127.0.0.1:${srv.localPort}/master.m3u8"
+        val p = ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(MasterTrim.wrap(DefaultHttpDataSource.Factory(), url, latino, 1080))).build()
+        try {
+            p.setMediaItem(MediaItem.fromUri(url)); p.prepare()
+            val loop = shadowOf(Looper.getMainLooper())
+            val end = System.currentTimeMillis() + 15_000
+            while (p.currentTracks.groups.isEmpty() && p.playerError == null && System.currentTimeMillis() < end) { loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(20) }
+            assertNull("error: ${p.playerError?.cause}", p.playerError)
+            return p.currentTracks.groups.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
+        } finally { p.release(); srv.close() }
+    }
+
+    @Test fun listaRealDeNetmirrorEntregaTodo() {
+        val f = formats(real(), "7. Spanish")
+        val text = f.filter { it.sampleMimeType?.startsWith("text/") == true || it.sampleMimeType == "application/x-media3-cues" }
+        // Y con el nombre que muestra el panel del reproductor
+        val a = org.robolectric.Robolectric.buildActivity(PlayerActivity::class.java).get()
+        val groups = text.map { androidx.media3.common.Tracks.Group(androidx.media3.common.TrackGroup(it), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)) }
+        val m = PlayerActivity::class.java.declaredMethods.first { it.name.startsWith("trackName") && it.parameterTypes.size == 2 }.apply { isAccessible = true }
+        val names = text.map { it.label to m.invoke(a, it, groups) as String? }.toMap()
+        println("SUBS $names")
+        assertEquals("Español (Latinoamérica)", names["Spanish"])
+        assertEquals("Español (España)", names["European Spanish"])
+        assertEquals("Inglés · CC", names["English [CC]"])
+        assertEquals("Indonesio", names["Indonesian"])
+        assertFalse("sin nombre: $names", names.values.any { it == null })
+        assertEquals("nombres repetidos: $names", 36, names.values.toSet().size)
+        assertEquals(36, text.size)
+        assertEquals(30, f.count { it.sampleMimeType?.startsWith("audio/") == true })
+    }
+
+    @Test fun conUnSoloAudioTambienQuedanTodosLosSubtitulos() {
+        val lines = real().lines()
+        val one = lines.filter { !it.contains("TYPE=AUDIO") || it.contains("NAME=\"7. Spanish\"") }.joinToString("\n")
+        assertEquals(36, MasterTrim.plan(one, "https://x/m.m3u8", "7. Spanish", 1080).text.lines().count { it.contains("TYPE=SUBTITLES") })
     }
 }

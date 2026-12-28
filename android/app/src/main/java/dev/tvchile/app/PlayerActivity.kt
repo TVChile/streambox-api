@@ -4572,14 +4572,17 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val subsOff = params?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
             text.none { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
         addRow(subsList, "Desactivados", null, subsOff, true) { subsOff() }
+        // 28-12: con ~35 subtítulos (NetMirror), primero español (latino, España), después inglés y el resto por orden alfabético
+        val rows = text.flatMap { g -> (0 until g.length).map { g to it } }
+            .filterNot { (g, i) -> isForced(g.getTrackFormat(i)) }
+            .map { (g, i) -> Triple(g, i, trackName(g.getTrackFormat(i), text)) }
+            .sortedWith(compareBy({ (_, _, name) -> TrackNames.order(name) }, { (_, _, name) -> TrackNames.sortKey(name) }))
         val subNames = Uniq()
         n = 0
-        for (g in text) for (i in 0 until g.length) {
-            val f = g.getTrackFormat(i)
-            if (isForced(f)) continue
+        for ((g, i, title) in rows) {
             n++
             val ok = g.isTrackSupported(i)
-            val name = subNames.of(trackName(f) ?: "Subtítulos $n")
+            val name = subNames.of(title ?: "Subtítulos $n")
             addRow(subsList, name, if (ok) null else "No compatible", !subsOff && g.isTrackSelected(i), ok) { subsOn(g, i) }
         }
     }
@@ -4608,10 +4611,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private val RX_CC = Regex("""\b(cc|sdh)\b""")
     private val RX_COMM = Regex("comentario|commentary")
     private val RX_AD = Regex("descrip|audio description")
-    private fun trackName(f: Format): String? {
+    // subs: los grupos de subtítulos del video si [f] es un subtítulo (para saber si el «Spanish» a secas es el latino)
+    private fun trackName(f: Format, subs: List<Tracks.Group>? = null): String? {
         val label = f.label.orEmpty().replace(BRACKETS, " ").replace(SOURCE_TAGS, " ").lowercase(Locale.ROOT)
         val all = f.label.orEmpty().lowercase(Locale.ROOT)
-        val lang = f.language?.lowercase(Locale.ROOT)?.takeUnless { it.isBlank() || it == "und" || it == C.LANGUAGE_UNDETERMINED }
+        val lang = (f.language?.lowercase(Locale.ROOT)?.takeUnless { it.isBlank() || it == "und" || it == C.LANGUAGE_UNDETERMINED }
             ?: when {
                 SPANISH.containsMatchIn(label) -> "es"
                 ENGLISH.containsMatchIn(label) -> "en"
@@ -4620,8 +4624,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 RX_IT.containsMatchIn(label) -> "it"
                 RX_JA.containsMatchIn(label) -> "ja"
                 else -> null
-            }
-            ?: return null
+            })?.let(TrackNames::code) ?: return null
         val iso = Locale.forLanguageTag(lang).language.ifEmpty { lang.substringBefore('-') }
         val base = Locale(iso).getDisplayLanguage(ES)
             .takeIf { it.isNotBlank() && !it.equals(iso, true) && !it.equals(lang, true) }
@@ -4629,7 +4632,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val code = "$lang $label"
         // NetMirror dijo cuál es la latina: esa es Latinoamérica y la otra "Spanish" sin más datos, España
         val hint = latHint()
-        val region = when {
+        val region = if (subs != null) TrackNames.subRegion(iso, code, subs.any { g -> (0 until g.length).any { TrackNames.isEuropean(g.getTrackFormat(it)) } }) else when {
             iso == "es" && hint != null && (f.label == hint || f.label?.endsWith(hint) == true) -> "Latinoamérica"
             iso == "es" && hint != null && !LATINO.containsMatchIn(code) -> "España"
             iso == "es" && CASTILIAN.containsMatchIn(code) -> "España"
@@ -4698,15 +4701,20 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // de idioma, 1 mismo idioma (otra región), 0 nada o nunca se eligió
     private fun savedScore(f: Format, kind: String): Int {
         val lang = trackPref("${kind}Lang") ?: return 0
-        val name = trackPref("${kind}Name", "").orEmpty()
+        var name = trackPref("${kind}Name", "").orEmpty()
+        val subs = if (kind == "subs") textGroups() else null
+        // Hasta la 1.9.531 el subtítulo latino de NetMirror («es» a secas) se guardaba con el nombre «Español (España)»
+        if (subs != null && lang.equals("es", true) && name == "Español (España)") name = "Español (Latinoamérica)"
         val fl = f.language.orEmpty()
         return when {
-            name.isNotEmpty() && (trackName(f) ?: f.label.orEmpty()) == name -> 3
+            name.isNotEmpty() && (trackName(f, subs) ?: f.label.orEmpty()) == name -> 3
             lang.isNotEmpty() && fl.equals(lang, true) -> 2
             lang.isNotEmpty() && fl.substringBefore('-').equals(lang.substringBefore('-'), true) -> 1
             else -> 0
         }
     }
+
+    private fun textGroups(): List<Tracks.Group> = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }
 
     private fun subsOff() {
         saveTrackPrefs("subs" to "off")
@@ -4715,7 +4723,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun subsOn(g: Tracks.Group, i: Int) {
         val f = g.getTrackFormat(i)
-        saveTrackPrefs("subs" to "on", "subsLang" to f.language.orEmpty(), "subsName" to (trackName(f) ?: f.label.orEmpty()))
+        saveTrackPrefs("subs" to "on", "subsLang" to f.language.orEmpty(), "subsName" to (trackName(f, textGroups()) ?: f.label.orEmpty()))
         select(g, i)
     }
 
@@ -4753,7 +4761,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         val (g, i) = bestSub(text, any = true) ?: return showHint("Sin subtítulos", 1200)
         subsOn(g, i)
-        showHint("Subtítulos: " + (trackName(g.getTrackFormat(i)) ?: "sí"), 1200)
+        showHint("Subtítulos: " + (trackName(g.getTrackFormat(i), text) ?: "sí"), 1200)
     }
 
     // 3 Latino, 2 español sin más datos, 1 castellano (España), 0 otro idioma

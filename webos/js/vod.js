@@ -993,11 +993,14 @@ var Vod = (function () {
       : [{ label: 'Español (Latinoamérica)', sel: true, fn: function () {} }];
     var p = $('vPanel');
     p.className = 'vTracks';
-    p.innerHTML = '<div class="vtCol"><div class="vtHead">Audio</div><div class="vtList" id="vtA"></div></div>' +
-      '<div class="vtCol"><div class="vtHead">Subtítulos</div><div class="vtList" id="vtS"></div></div>';
+    p.innerHTML = '<div class="vtCol"><div class="vtHead">Audio</div><div class="vtView"><div class="vtList" id="vtA"></div></div></div>' +
+      '<div class="vtCol"><div class="vtHead">Subtítulos</div><div class="vtView"><div class="vtList" id="vtS"></div></div></div>';
     var on = Subs.active(), list = (cur && cur.subs) || [], names = list.map(subName), subs = [{ label: 'Desactivados', sel: !on, fn: function () { pickSubs(null); } }];
-    list.forEach(function (t, i) {
-      var label = names[i], twice = names.filter(function (n) { return n === label; }).length > 1;
+    // Primero español (latino, España), después inglés y el resto por orden alfabético (como TrackNames.kt)
+    list.map(function (t, i) { return i; }).sort(function (a, b) {
+      return subOrder(names[a]) - subOrder(names[b]) || plain(names[a]).localeCompare(plain(names[b])) || a - b;
+    }).forEach(function (i) {
+      var t = list[i], label = names[i], twice = names.filter(function (n) { return n === label; }).length > 1;
       if (twice && t.name && t.name !== label) label += ' (' + t.name.replace(/^\d+\.\s*/, '') + ')';
       subs.push({ label: label, sel: !!on && on.url === t.url, fn: function () { pickSubs(t); } });
     });
@@ -1005,15 +1008,23 @@ var Vod = (function () {
     panel.cols.forEach(function (col, ci) { col.forEach(function (r, ri) { if (r.sel && ci === 0) panel.i = ri; }); });
     showPanel();
   }
-  // Nombre de una pista de subtítulos
+  function plain(n) { return String(n).toLowerCase().replace(/[áàâ]/g, 'a').replace(/[éè]/g, 'e').replace(/í/g, 'i').replace(/ó/g, 'o').replace(/ú/g, 'u'); }
+  function subOrder(n) { return /^Español \(Lat/.test(n) ? 0 : /^Español \(Esp/.test(n) ? 2 : /^Español/.test(n) ? 1 : /^Inglés/.test(n) ? 3 : 4; }
+  var SUB_LANGS = { ar: 'Árabe', ca: 'Catalán', cs: 'Checo', da: 'Danés', el: 'Griego', eu: 'Vasco', fi: 'Finés', fil: 'Filipino', gl: 'Gallego', he: 'Hebreo',
+    hr: 'Croata', hu: 'Húngaro', id: 'Indonesio', is: 'Islandés', ms: 'Malayo', nb: 'Noruego', no: 'Noruego', nl: 'Neerlandés', pl: 'Polaco', ro: 'Rumano',
+    ru: 'Ruso', sv: 'Sueco', ta: 'Tamil', te: 'Telugu', th: 'Tailandés', uk: 'Ucraniano', vi: 'Vietnamita', bg: 'Búlgaro', sr: 'Serbio', sk: 'Eslovaco', sl: 'Esloveno' };
+  // Nombre de una pista de subtítulos (28-12: el «Spanish» a secas es el latino si además viene uno de España, como NetMirror)
   function subName(t) {
-    var sc = Subs.spanishScore(t);
+    var sc = Subs.spanishScore(t), n = String(t.name || ''), lang = String(t.lang || '').toLowerCase().split('.[')[0];
     if (sc === 3) return 'Español (Latinoamérica)';
     if (sc === 1) return 'Español (España)';
-    if (sc === 2) return 'Español';
-    var l = String(t.lang || '').toLowerCase().split('-')[0];
-    if (/english|ingl/i.test(t.name)) return 'Inglés';
-    return LANGS[l] || String(t.name || '').replace(/^\d+\.\s*/, '') || (t.lang ? t.lang.toUpperCase() : 'Subtítulos');
+    if (sc === 2) return ((cur && cur.subs) || []).some(function (o) { return Subs.spanishScore(o) === 1; }) ? 'Español (Latinoamérica)' : 'Español';
+    var cc = /\b(cc|sdh)\b/i.test(n) ? ' · CC' : '', l = lang.split('-')[0];
+    if (l === 'en' || l === 'eng' || /english|ingl/i.test(n)) return 'Inglés' + (lang === 'en-gb' || /british/i.test(n) ? ' (Reino Unido)' : '') + cc;
+    if (l === 'pt') return 'Portugués' + (lang === 'pt-br' ? ' (Brasil)' : '') + cc;
+    if (l === 'zh') return 'Chino' + (/hant|traditional/i.test(lang + n) ? ' (tradicional)' : /hans|simplified/i.test(lang + n) ? ' (simplificado)' : '') + cc;
+    var name = SUB_LANGS[l] || LANGS[l];
+    return name ? name + cc : n.replace(/^\d+\.\s*/, '') || (t.lang ? t.lang.toUpperCase() : 'Subtítulos');
   }
   // Elegir a mano (t = null: desactivar): se recuerda (en una serie, solo para esa serie)
   function pickSubs(t) {
@@ -1136,6 +1147,15 @@ var Vod = (function () {
     if (!panel) return;
     panel.cols.forEach(function (col, ci) { col.forEach(function (r, ri) { r.el && r.el.classList.toggle('focus', ci === panel.c && ri === panel.i); }); });
     var f = panel.cols[panel.c] && panel.cols[panel.c][panel.i];
+    // Audio y subtítulos: la columna se desliza para que la fila enfocada (o la elegida, al abrir) quede a la vista
+    if (panel.kind === 'tracks') panel.cols.forEach(function (col, ci) {
+      var r = ci === panel.c ? col[panel.i] : panel.placed ? null : col.filter(function (x) { return x.sel; })[0];
+      if (!r || !r.el) return;
+      var box = r.el.parentNode, vh = box.parentNode.clientHeight, y = r.el.offsetTop, h = r.el.offsetHeight, at = box._y || 0;
+      if (y < at) at = y; else if (y + h > at + vh) at = y + h - vh;
+      box._y = at; box.style.transform = 'translateY(' + (-at) + 'px)';
+    });
+    if (panel.kind === 'tracks') panel.placed = true;
     // La tira de capítulos se corre para que la tarjeta enfocada quede a la vista (como Netflix: las anteriores salen por la izquierda)
     if (panel.kind === 'eps' && panel.c === 1 && f && f.el) {
       var strip = $('veList'), view = strip.parentNode.clientWidth, x = f.el.offsetLeft, w = f.el.offsetWidth;
