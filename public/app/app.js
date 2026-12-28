@@ -829,7 +829,7 @@ async function startPlayback(s, r) {
     const res = await extractWithExtension(r.extract.player);
     if (session !== s) return;
     if (!res.url) return fallback('No se pudo abrir el video de videoapi.la');
-    r = { ...r, url: res.url, contentType: 'application/vnd.apple.mpegurl', extract: null };
+    r = { ...r, url: res.url, sideSubs: res.subs || r.sideSubs, contentType: 'application/vnd.apple.mpegurl', extract: null };
     s.lastR = r;
   }
   // NasriPlay: el servidor no alcanza nsrplay; se saca aquí, desde el navegador (su API permite CORS). El enlace
@@ -883,8 +883,12 @@ async function startPlayback(s, r) {
           chosen = true;
           ui.renderTracks();
         });
+        // Subtítulos de la lista: al menú, desactivados hasta elegir uno
+        hlsPlayer.subtitleDisplay = false;
+        hlsPlayer.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => { hlsPlayer.subtitleTrack = -1; ui.renderTracks(); });
         hlsPlayer.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => ui.renderTracks());
         ui.setHls(hlsPlayer);
+        ui.setSideSubs(r.sideSubs);
         // Un corte de red o un trozo que no se decodifica no hace cambiar de servidor: se reintenta 2 veces
         let recovers = 0;
         hlsPlayer.on(Hls.Events.ERROR, (_, d) => {
@@ -906,6 +910,7 @@ async function startPlayback(s, r) {
   // Con <video> el navegador pide el proxy de corrido (pocas peticiones al Worker, no una por bloque)
   // MP4/MOV y otros: primero el <video> del navegador (lo más liviano). Si no decodifica su audio (AC3/EAC3/DTS:
   // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
+  ui.setSideSubs(r.sideSubs);
   s.engineLater = !hls && !mkv && !r.engineFailed && canUseMkvPlayer() ? r : null;
   // Chrome no informa las pistas del <video>: el menú muestra las que leyó la API; elegir otra pasa al motor
   if (!hls && canUseMkvPlayer() && !r.engineFailed && r.audioTracks?.length) {

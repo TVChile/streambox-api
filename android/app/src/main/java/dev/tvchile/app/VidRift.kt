@@ -89,6 +89,7 @@ object VidRift {
             ?: throw IOException("respuesta rara del servidor: " + body.take(80).replace(Regex("\\s+"), " "))
         val abs = { u: String -> if (u.startsWith("/")) embed + u else u }
 
+        val subs = SideSubs.fromJson(meta, embed) // los que traiga aparte (28-12); los de la lista van solos
         var heard = emptyList<String>() // audios que traía (para el aviso si no hay latino)
         // 2) Maestros BigBang y Vexon, a la vez (solo la lista: unos KB)
         val masters = listOf(meta.optString("bigbangUrl"), meta.optString("vexonUrl")).filter { it.isNotEmpty() }.map(abs)
@@ -99,7 +100,7 @@ object VidRift {
                     .mapIndexedNotNull { i, f -> runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { masters[i] to it } }
                 read.filter { it.second.latino }
                     .maxWithOrNull(compareBy<Pair<String, Master>>({ it.second.english }, { it.second.height }))
-                    ?.let { (u, m) -> return Video(u, emptyMap(), m.english, m.height) }
+                    ?.let { (u, m) -> SideSubs.put(u, subs); return Video(u, emptyMap(), m.english, m.height) }
                 heard = read.flatMap { it.second.audios }.distinct()
             } finally {
                 pool.shutdownNow()
@@ -107,7 +108,7 @@ object VidRift {
         }
 
         // 3) Doblaje latino de Orion (ya viene en el boot)
-        latinoFrom(meta.optJSONArray("orionStreams"), abs, play)?.let { return it }
+        latinoFrom(meta.optJSONArray("orionStreams"), abs, play)?.let { SideSubs.put(it.url, subs + SideSubs.of(it.url)); return it }
 
         // 3b) Los demás servidores, hasta encontrar latino
         val token = meta.optString("playbackToken")
@@ -121,7 +122,7 @@ object VidRift {
             val q = "$embed/api/source/$path?token=${enc(token)}&provider=$server&parent=${enc(parent.substringAfter("://"))}"
             val (c, t) = runCatching { http(q, mapOf("Accept" to "application/json, text/plain, */*", "x-embed-parent" to parent) + play) }.getOrNull() ?: return null
             if (c != 200) return null
-            return latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)
+            return latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)?.also { SideSubs.put(it.url, SideSubs.of(it.url) + SideSubs.fromJsonText(t, embed) + subs) }
         }
         try {
             for (f in SERVERS.map { s -> pool.submit(Callable { ask(s) }) }) {
@@ -143,6 +144,7 @@ object VidRift {
             val provider = s.optString("provider").ifEmpty { server }
             if (!isLatinoLabel(s.optString("name").ifEmpty { provider })) continue
             val u = abs(url)
+            SideSubs.put(u, SideSubs.fromJson(s, u))
             // Orion exige el Referer de su reproductor también para el video
             return Video(u, if (u.contains("/api/orion/")) play else emptyMap(), false, 0)
         }

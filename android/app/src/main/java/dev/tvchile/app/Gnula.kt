@@ -255,6 +255,7 @@ object Gnula {
         if (status == 404) throw NotFound("Vidara: ya no está")
         if (status != 200) throw IOException("Vidara HTTP $status")
         val url = runCatching { JSONObject(text).optString("streaming_url") }.getOrDefault("")
+        SideSubs.put(url, SideSubs.fromJsonText(text, page))
         return if (url.startsWith("http")) Video(url, mapOf("Referer" to page), UA) else null
     }
 
@@ -265,6 +266,7 @@ object Gnula {
         if (status == 404) throw NotFound("Savefiles: ya no está")
         if (status != 200) throw IOException("Savefiles HTTP $status")
         val url = M3U8.find(text)?.value ?: return null
+        SideSubs.put(url, SideSubs.inPage(text, page))
         return Video(url, mapOf("Referer" to page), UA)
     }
 

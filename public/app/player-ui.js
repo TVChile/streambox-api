@@ -58,6 +58,29 @@ const KEY = {
   rwCodes: [412, 227],
 };
 
+// Subtítulos VTT o SRT → [{ start, end, text }]
+export function parseCues(text) {
+  const secs = (x) => { const m = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})/.exec(x || ''); return m ? (m[1] || 0) * 3600 + m[2] * 60 + +m[3] + `${m[4]}00`.slice(0, 3) / 1000 : null; };
+  return String(text || '').replace(/\r/g, '').split(/\n{2,}/).flatMap((b) => {
+    const lines = b.split('\n');
+    const i = lines.findIndex((l) => l.includes('-->'));
+    if (i < 0) return [];
+    const [a, z] = lines[i].split('-->');
+    const [start, end] = [secs(a), secs(z)];
+    const t = lines.slice(i + 1).join('\n').replace(/\{[^}]*\}|<[^>]+>/g, '').trim();
+    return start === null || end === null || !t ? [] : [{ start, end, text: t }];
+  });
+}
+// Nombre en español de un subtítulo
+function subLabel(name, lang) {
+  const x = `${lang || ''} ${name || ''}`;
+  if (/^(es|spa)|spanish|español/i.test(x.trim())) return /latin|419|mx/i.test(x) ? 'Español (Latinoamérica)' : /europ|castil|castell|es-es|spain|españa/i.test(x) ? 'Español (España)' : 'Español';
+  let n = '';
+  try { n = lang ? new Intl.DisplayNames(['es'], { type: 'language' }).of(lang) : ''; } catch { /* código raro */ }
+  if (!n || n === lang) return name || lang || 'Subtítulos';
+  return n[0].toUpperCase() + n.slice(1) + (/\b(cc|sdh)\b/i.test(name || '') ? ' · CC' : '');
+}
+
 export class PlayerUI {
   constructor(root, { mode, onClose, onVideoError, onQuality, onAudio, onPickDeclared }) {
     this.root = root;
@@ -184,7 +207,40 @@ export class PlayerUI {
   // hls.js activo (sus pistas de audio van al menú); null al cerrar
   setHls(hls) {
     this.hls = hls;
+    if (!hls) this.setSideSubs([]);
     this.renderTracks();
+  }
+
+  // 28-12 (pedido del usuario: «todas las fuentes, todos sus subtítulos»): los que la fuente entrega aparte del video
+  // ([{ url, lang, label }]). Se baja solo el que se elige y los dibuja la página (renderSubtitle)
+  setSideSubs(list) {
+    this.sideList = (list || []).filter((x) => /^https:/.test(x.url || ''));
+    this.side = null;
+    this.renderTracks();
+  }
+
+  async pickSide(t) {
+    this.side = t;
+    this.startSubtitles();
+    if (!t || t.cues) return;
+    t.cues = [];
+    const text = await fetch(t.url).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+    t.cues = parseCues(text);
+  }
+
+  // Subtítulos sin el motor: los de la lista HLS (los dibuja hls.js o el navegador) y los que vienen aparte
+  plainSubs() {
+    const out = [];
+    const native = this.video.textTracks ? [...this.video.textTracks].filter((t) => /^(subtitles|captions)$/.test(t.kind)) : [];
+    if (this.hls) (this.hls.subtitleTracks || []).forEach((t, i) => out.push({ label: subLabel(t.name, t.lang), active: this.hls.subtitleTrack === i && this.hls.subtitleDisplay, pick: () => { this.hls.subtitleDisplay = true; this.hls.subtitleTrack = i; } }));
+    else native.forEach((t) => out.push({ label: subLabel(t.label, t.language), active: t.mode === 'showing', pick: () => { t.mode = 'showing'; } }));
+    (this.sideList || []).forEach((t) => out.push({ label: subLabel(t.label, t.lang), active: this.side === t, pick: () => this.pickSide(t) }));
+    this.plainOff = () => {
+      if (this.hls) { this.hls.subtitleTrack = -1; this.hls.subtitleDisplay = false; }
+      native.forEach((t) => (t.mode = 'disabled'));
+      this.side = null;
+    };
+    return out;
   }
 
   // Pistas que la API leyó del archivo, para el <video> nativo (Chrome no informa las suyas)
@@ -381,16 +437,18 @@ export class PlayerUI {
     };
     const list = this.tracks();
     const subs = this.engine?.subtitleTracks || [];
-    this.el.audioBtn.hidden = !list.length && !subs.length && this.qualities.length < 2;
+    const plain = this.engine ? [] : this.plainSubs();
+    this.el.audioBtn.hidden = !list.length && !subs.length && !plain.length && this.qualities.length < 2;
     this.el.qualityCol.hidden = this.qualities.length < 2;
     this.el.qualityList.replaceChildren(
       ...this.qualities.map((o) => item(o.label, o.q === this.quality, () => this.selectQuality(o.q))),
     );
     this.el.menuList.replaceChildren(...list.map((t) => item(t.label, t.active, () => this.selectTrack(t.id))));
-    this.el.subsCol.hidden = !subs.length;
+    this.el.subsCol.hidden = !subs.length && !plain.length;
     const current = this.engine?.subtitle;
     this.el.subsList.replaceChildren(
-      item('Desactivados', !current, () => this.selectSubtitle(null)),
+      item('Desactivados', !current && !plain.some((t) => t.active), () => (this.engine ? this.selectSubtitle(null) : this.selectPlain(null))),
+      ...plain.map((t) => item(t.label, t.active, () => this.selectPlain(t))),
       ...subs.map((t) => item(t.label, t === current, () => this.selectSubtitle(t.index))),
     );
   }
@@ -410,6 +468,15 @@ export class PlayerUI {
     this.onQuality(q);
   }
 
+  selectPlain(t) {
+    this.plainOff?.();
+    t?.pick();
+    this.lastSub = null;
+    this.renderSubtitle();
+    this.renderTracks();
+    this.closeMenu();
+  }
+
   selectSubtitle(index) {
     this.engine?.setSubtitle(index);
     this.lastSub = null; // fuerza a redibujar
@@ -423,14 +490,16 @@ export class PlayerUI {
     cancelAnimationFrame(this.subRaf);
     const tick = () => {
       this.renderSubtitle();
-      if (this.engine && !this.root.hidden) this.subRaf = requestAnimationFrame(tick);
+      if ((this.engine || this.side) && !this.root.hidden) this.subRaf = requestAnimationFrame(tick);
     };
     tick();
   }
 
   // También se llama en timeupdate/seeked: respaldo si el navegador frena requestAnimationFrame (TVs, segundo plano)
   renderSubtitle() {
-    const text = this.engine?.subtitle ? this.engine.subtitleAt(this.video.currentTime) : '';
+    const now = this.video.currentTime;
+    const text = this.engine?.subtitle ? this.engine.subtitleAt(now)
+      : this.side && !this.engine ? (this.side.cues || []).filter((q) => q.start <= now && q.end > now).map((q) => q.text).join('\n') : '';
     if (text === this.lastSub) return;
     this.lastSub = text;
     this.el.subs.textContent = text;

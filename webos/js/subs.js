@@ -29,7 +29,7 @@ var Subs = (function () {
     }
     (extra || []).forEach(function (s) {
       if (!s || !s.url || seen[s.url]) return; seen[s.url] = 1;
-      out.push({ name: s.label || s.name || '', lang: s.lang || '', url: s.url, headers: null, kind: 'file' });
+      out.push({ name: s.label || s.name || '', lang: s.lang || '', url: s.url, headers: headers || null, kind: 'file' });
     });
     return out;
   }

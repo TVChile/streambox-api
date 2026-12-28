@@ -50,7 +50,7 @@ object Nuve {
         else -> 0
     }
 
-    private class Cand(val url: String, val headers: Map<String, String>, val q: Int, val score: Int)
+    private class Cand(val url: String, val headers: Map<String, String>, val q: Int, val score: Int, val subs: List<SideSubs.Sub> = emptyList())
 
     class Rejected(message: String) : Exception(message)
 
@@ -88,7 +88,7 @@ object Nuve {
             val p = picks[ck] ?: return null
             (p.cands.firstOrNull { it.url != p.chosen && !bad(it.url) } ?: return null) to p
         }
-        val v = Video(resolve(next.url, next.headers), next.headers, next.url.contains(".m3u8"))
+        val v = Video(resolve(next.url, next.headers).also { SideSubs.put(it, next.subs) }, next.headers, next.url.contains(".m3u8"))
         synchronized(this) { p.chosen = next.url; cache[ck] = Cached(v, System.currentTimeMillis()) }
         return v
     }
@@ -165,14 +165,15 @@ object Nuve {
             s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h ->
                 h.keys().forEach { k -> headers[k] = h.getString(k) }
             }
-            cands += Cand(url, headers, q, score)
+            // 28-12: sus subtítulos aparte vienen en la misma lista (0 pedidos más a la cuenta)
+            cands += Cand(url, headers, q, score, s.optJSONArray("subtitles")?.let { SideSubs.fromJson(it, base) }.orEmpty())
         }
         if (cands.isEmpty() && paused > 0) throw Rejected("Nuve+: acceso gratuito en pausa")
         if (cands.isEmpty()) throw NotFound("Nuve+ no lo tiene")
         val sorted = cands.sortedByDescending { it.score }
         val best = sorted.first()
         synchronized(this) { picks[ck(base, type, id)] = Pick(sorted, best.url) }
-        return Video(resolve(best.url, best.headers), best.headers, best.url.contains(".m3u8"))
+        return Video(resolve(best.url, best.headers).also { SideSubs.put(it, best.subs) }, best.headers, best.url.contains(".m3u8"))
     }
 
     // Sigue las redirecciones a mano hasta salir del servidor de Nuve+ (como la API: health.js, modo "quick"). Pide 1

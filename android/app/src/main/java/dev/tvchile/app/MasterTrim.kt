@@ -20,9 +20,9 @@ import java.net.URL
  * Además prepara el video con la PRIMERA calidad de la lista (`InitializationTrackSelection`) y, si después elige otra
  * (parte en calidad media, 1.9.206), bota ese trozo y pide otro (`HlsSampleStreamWrapper.selectTracks`).
  *
- * (07-12: NetMirror ya no pierde audios: ver `nm` en `plan`.) Aquí la lista queda con: el audio latino y el idioma original (los demás fuera; el latino marcado por defecto), los
- * subtítulos todos (28-12), y primero la calidad con que va a partir el reproductor (la misma que deja en el disco
- * `VideoStart`). Lo que se ve y se oye no cambia: solo desaparecen idiomas que la app nunca elige. Si algo no calza
+ * (07-12: NetMirror ya no pierde audios: ver `nm` en `plan`.) Aquí la lista queda con todos los audios (28-12; el latino marcado por defecto), los
+ * subtítulos todos, y primero la calidad con que va a partir el reproductor (la misma que deja en el disco
+ * `VideoStart`). Lo que se ve y se oye no cambia: no desaparece nada. Si algo no calza
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
  */
 object MasterTrim {
@@ -31,7 +31,6 @@ object MasterTrim {
     private fun pickBps(base: String) = (HostSpeed.startBps(base, PlayerActivity.START_BPS) * 0.7).toLong()
     private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
     private val SPAIN = Regex("""castell|españa|espana|spain|castilian|european|es[-_]es\b|ib[eé]ric""", RegexOption.IGNORE_CASE)
-    private val ENGLISH = Regex("""^(en|eng)([-_].*)?$""", RegexOption.IGNORE_CASE)
     private val AUDIO_CODEC = Regex("""^(mp4a|ac-3|ec-3|ac-4|opus|flac|mp3|\.mp3|mhm1|mha1|dts|alac|vorbis)""", RegexOption.IGNORE_CASE)
     private val NAME = Regex("""[:,]NAME="([^"]*)"""")
     private val LANGUAGE = Regex("""[:,]LANGUAGE="([^"]*)"""")
@@ -84,7 +83,6 @@ object MasterTrim {
         fun spanish(i: Int) = lang(i).let { it.startsWith("es") || it.startsWith("spa") }
         val media = lines.indices.filter { lines[it].startsWith("#EXT-X-MEDIA:") }
         val aud = media.filter { attr(it, TYPE) == "AUDIO" && attr(it, URI_) != null }
-        val drop = HashSet<Int>()
         val edit = HashMap<Int, String>()
 
         // Audio: el latino (el que dijo la fuente, o el que se llama latino) y el idioma original
@@ -107,26 +105,15 @@ object MasterTrim {
                 if (l != lines[i]) edit[i] = l
             }
         } else if (latName != null && aud.size > 2) {
-            val orig = aud.firstOrNull { name(it) != latName && !spanish(it) && DEFAULT_YES.containsMatchIn(lines[it]) }
-                ?: aud.firstOrNull { name(it) != latName && ENGLISH.matches(lang(it)) }
-            val origName = orig?.let { name(it) }
-            val groups = aud.groupBy { attr(it, GROUP) }
-            val keep = HashSet<Int>()
-            for ((_, g) in groups) {
-                g.firstOrNull { name(it) == latName }?.let { keep += it }
-                if (origName != null) g.firstOrNull { name(it) == origName }?.let { keep += it }
-            }
-            // Solo si a ningún grupo le falta su latino (si no, el audio queda como venía)
-            if (groups.values.all { g -> g.any { it in keep && name(it) == latName } }) {
-                drop += aud.filter { it !in keep }
-                for (i in keep) {
-                    var l = lines[i]
-                    if (name(i) == latName) {
-                        l = if (DEFAULT_NO.containsMatchIn(l)) l.replace(DEFAULT_NO, "$1DEFAULT=YES") else if (!DEFAULT_YES.containsMatchIn(l)) "$l,DEFAULT=YES" else l
-                        l = if (AUTOSELECT_NO.containsMatchIn(l)) l.replace(AUTOSELECT_NO, "$1AUTOSELECT=YES") else l
-                    } else l = l.replace(DEFAULT_YES, "$1DEFAULT=NO")
-                    if (l != lines[i]) edit[i] = l
-                }
+            // 28-12 (el usuario: «todas las fuentes, todas sus pistas de audio»): antes quedaban solo el latino y el
+            // original (VidRift); ahora quedan todas y solo se marca el latino por defecto
+            for (i in aud) {
+                var l = lines[i]
+                if (name(i) == latName) {
+                    l = if (DEFAULT_NO.containsMatchIn(l)) l.replace(DEFAULT_NO, "$1DEFAULT=YES") else if (!DEFAULT_YES.containsMatchIn(l)) "$l,DEFAULT=YES" else l
+                    l = if (AUTOSELECT_NO.containsMatchIn(l)) l.replace(AUTOSELECT_NO, "$1AUTOSELECT=YES") else l
+                } else l = l.replace(DEFAULT_YES, "$1DEFAULT=NO")
+                if (l != lines[i]) edit[i] = l
             }
         }
         // 28-12 (el usuario: «NetMirror no aparece con todos los subtítulos»): los subtítulos NO se recortan nunca. Antes, si
@@ -135,7 +122,7 @@ object MasterTrim {
 
         // Las listas de audio que el reproductor baja al prepararse: con CODECS (un audio) solo la elegida; sin CODECS,
         // una por cada nombre que quedó (si son pocas: con más, solo la latina, como antes)
-        val gAud = aud.filter { it !in drop && attr(it, GROUP) == v.audio }
+        val gAud = aud.filter { attr(it, GROUP) == v.audio }
         val first = gAud.firstOrNull { latName != null && name(it) == latName }
             ?: gAud.firstOrNull { spanish(it) } ?: gAud.firstOrNull { DEFAULT_YES.containsMatchIn(lines[it]) }
         val chunkless = nm || v.codecs?.split(',')?.count { AUDIO_CODEC.containsMatchIn(it.trim()) } == 1
@@ -147,14 +134,14 @@ object MasterTrim {
         val variant = abs(base, lines[v.uri])
 
         val first0 = vs.first()
-        if (drop.isEmpty() && edit.isEmpty() && v === first0) return Plan(master, variant, audios)
+        if (edit.isEmpty() && v === first0) return Plan(master, variant, audios)
         val out = ArrayList<String>(lines.size)
         var i = 0
         while (i < lines.size) {
             // La calidad con que parte, primero (con su dirección)
             if (i == first0.tag && v !== first0) for (k in v.tag..v.uri) out += edit[k] ?: lines[k]
             if (v !== first0 && i == v.tag) { i = v.uri + 1; continue }
-            if (i !in drop) out += edit[i] ?: lines[i]
+            out += edit[i] ?: lines[i]
             i++
         }
         return Plan(out.joinToString("\n"), variant, audios)

@@ -55,6 +55,7 @@ object Dropload {
             val html = c.inputStream.bufferedReader().use { it.readText() }
             if (GONE.containsMatchIn(html)) throw Gnula.NotFound("$host: ya no está")
             val url = masterOf(html) ?: return null
+            SideSubs.put(url, SideSubs.inPage(html, "$origin/"))
             return Video(url, mapOf("Referer" to "$origin/"))
         } finally {
             c.disconnect()

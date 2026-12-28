@@ -125,12 +125,13 @@ object Videoapi {
         // 15-12 («Valor sentimental»: «File is no longer available as it expired or has been deleted»): el video ya no
         // existe en Vimeos. Es definitivo: no lo tiene (así la API puede ocultar el título si nadie más lo tiene)
         if (GONE.containsMatchIn(page)) throw NotFound("vimeos: el video fue borrado")
-        m3u8In(page)?.let { return it } // por si vuelve el formato viejo (m3u8 en el HTML)
+        m3u8In(page)?.let { SideSubs.put(it, SideSubs.inPage(page, player)); return it } // por si vuelve el formato viejo (m3u8 en el HTML)
         val action = formActionIn(page) ?: return null
         val url = URL(URL(player), action).toString()
         val (c2, html) = post(url, player, formBodyIn(page))
         if (c2 != 200) { if (c2 in 400..499) return null; throw IOException("videoapi.la: autorización HTTP $c2") }
-        return m3u8In(html)?.also { rememberGrant(it, html) }
+        // 28-12: sus subtítulos vienen en esta misma página, aparte del video (SideSubs)
+        return m3u8In(html)?.also { rememberGrant(it, html); SideSubs.put(it, SideSubs.inPage(html, player)) }
     }
 
     private val GONE = Regex("no longer available|expired or has been deleted|file (?:was|has been) deleted|File not found", RegexOption.IGNORE_CASE)

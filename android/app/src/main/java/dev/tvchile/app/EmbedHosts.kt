@@ -68,6 +68,7 @@ object EmbedHosts {
                 if (status == 404 || (status == 200 && GONE.containsMatchIn(html))) { gone++; continue }
                 if (status != 200) continue
                 val urls = streamwishLinks(html, origin).ifEmpty { null } ?: continue
+                SideSubs.inPage(html, page).let { subs -> urls.forEach { SideSubs.put(it, subs) } }
                 return Video(urls[0], mapOf("Referer" to "$origin/", "Origin" to origin), ua, urls)
             } catch (e: Exception) { lastErr = e }
         }
@@ -107,6 +108,7 @@ object EmbedHosts {
                     else {
                         val fin = c.url.toString().takeIf { it.startsWith("https") || !u.startsWith("https") } ?: u
                         MasterMemo.put(fin, text.trimStart())
+                        if (fin != u) SideSubs.put(fin, SideSubs.of(u))
                         fin to "$name: bien"
                     }
                 }
@@ -155,7 +157,7 @@ object EmbedHosts {
             val shifted = step1.map { (it.code - 3).toChar() }.joinToString("").reversed()
             val json = org.json.JSONObject(String(android.util.Base64.decode(pad(shifted), android.util.Base64.DEFAULT), Charsets.UTF_8))
             val src = json.optString("source").ifEmpty { json.optString("direct_access_url") }
-            if (src.startsWith("http")) return src
+            if (src.startsWith("http")) { SideSubs.put(src, SideSubs.fromJson(json, null)); return src }
         }
         return Regex("""["'](https?://[^"']+?\.m3u8[^"']*?)["']""").find(html)?.groupValues?.get(1)
     }
@@ -203,11 +205,12 @@ object EmbedHosts {
         val opts = runCatching { org.json.JSONObject(unescape(raw)) }.getOrNull() ?: return null
         val fv = opts.optJSONObject("flashvars") ?: return null
         val md = fv.optJSONObject("metadata") ?: runCatching { org.json.JSONObject(fv.optString("metadata")) }.getOrNull() ?: return null
-        md.optString("ondemandHls").takeIf { it.startsWith("http") }?.let { return it to true }
-        md.optString("hlsManifestUrl").takeIf { it.startsWith("http") }?.let { return it to true }
+        val subs = SideSubs.fromJson(md, "https://ok.ru/")
+        md.optString("ondemandHls").takeIf { it.startsWith("http") }?.let { SideSubs.put(it, subs); return it to true }
+        md.optString("hlsManifestUrl").takeIf { it.startsWith("http") }?.let { SideSubs.put(it, subs); return it to true }
         val vids = md.optJSONArray("videos") ?: return null
         val list = (0 until vids.length()).mapNotNull { vids.optJSONObject(it) }.filter { it.optString("url").startsWith("http") }
-        return list.minByOrNull { OK_ORDER.indexOf(it.optString("name")).let { i -> if (i < 0) 99 else i } }?.optString("url")?.let { it to false }
+        return list.minByOrNull { OK_ORDER.indexOf(it.optString("name")).let { i -> if (i < 0) 99 else i } }?.optString("url")?.let { SideSubs.put(it, subs); it to false }
     }
     private fun unescape(s: String) = s.replace("&quot;", "\"").replace("&#34;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
@@ -277,6 +280,7 @@ object EmbedHosts {
             // Sendvid entrega un video de relleno de 36 KB cuando no quiere dar el de verdad (visto el 26-12 en 3 de 3): nunca
             // se reproduce algo falso
             if (host == "sendvid" && (size(v.first, headers, ua) ?: Long.MAX_VALUE) < 2_000_000) throw IOException("sendvid: entregó un video de relleno")
+            SideSubs.put(v.first, SideSubs.inPage(html, fin.toString()))
             return OkVideo(v.first, v.second, headers)
         } finally { c.disconnect() }
     }

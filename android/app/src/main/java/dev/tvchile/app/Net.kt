@@ -288,6 +288,7 @@ object Net {
     /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
     fun install(ctx: Context) {
         prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
+        runCatching { SideSubs.init(ctx) } // subtítulos aparte de los enlaces guardados (28-12)
         runCatching { Videoapi.init(ctx) } // credenciales de Vimeos guardadas (antes de que se pida cualquier video)
         prefs?.getString("blockIps", null)?.split(',')?.filter { it.isNotBlank() }?.let { blockIps.addAll(it) }
         // Se aprende de fondo cuál es el servidor de bloqueo (1 consulta DNS normal y 1 cifrada, una vez por apertura)

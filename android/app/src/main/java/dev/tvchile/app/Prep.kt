@@ -460,6 +460,7 @@ object Prep {
         // videoapi.la elegida con enlaces atados: el teléfono la saca de su reproductor (como en la carrera)
         r.optJSONObject("extract")?.let { x -> r.put("videoapi", JSONObject().put("player", x.optString("player"))) }
             ?: r.optString("videoapiPlayer").takeIf { it.isNotEmpty() }?.let { pl -> r.put("videoapi", JSONObject().put("url", r.optString("url")).put("player", pl)) }
+        SideSubs.notePlay(r)
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))

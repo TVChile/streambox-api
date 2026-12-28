@@ -224,6 +224,7 @@ object CineCalidad {
                 if (st == 404) refused++
                 if (st != 200) continue
                 val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
+                SideSubs.put(url, SideSubs.of(url) + SideSubs.fromJsonText(body, host))
                 answered = true
                 fastWorks()
                 val title = runCatching { JSONObject(body).optString("title") }.getOrDefault("")
@@ -263,7 +264,8 @@ object CineCalidad {
                 val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
                 c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
                 val txt = String(c.doFinal(blob), Charsets.UTF_8).removePrefix("\uFEFF")
-                JSONObject(txt).getJSONArray("sources").getJSONObject(0).getString("url")
+                val o = JSONObject(txt)
+                o.getJSONArray("sources").getJSONObject(0).getString("url").also { SideSubs.put(it, SideSubs.fromJson(o, filemoonBase)) }
             }.getOrNull()
             if (!url.isNullOrEmpty()) return url
         }
@@ -412,10 +414,13 @@ object CineCalidad {
                 ui.postDelayed(this, 1200)
             }
         }
+        val sideSubs = ArrayList<String>()
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
+                if (SideSubs.isSubUrl(u)) synchronized(sideSubs) { sideSubs += u } // los que pide su reproductor (28-12)
                 if (!isJunk(u) && isVideo(u)) {
+                    SideSubs.put(u, SideSubs.fromJson(synchronized(sideSubs) { org.json.JSONArray(sideSubs) }, null))
                     val h = HashMap<String, String>()
                     request.requestHeaders?.forEach { (k, v) -> if (k.equals("Referer", true) || k.equals("Origin", true)) h[k] = v }
                     if (h.keys.none { it.equals("Origin", true) }) h["Referer"]?.let { r -> h["Origin"] = r.trimEnd('/') }

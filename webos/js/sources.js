@@ -41,16 +41,19 @@ var Src = (function () {
     }
     return out.join('&');
   }
+  // Los subtítulos de la página de donde salió el video (y de su script empaquetado)
+  function note(url, html, base) { try { SideSubs.put(url, SideSubs.inPage(html, unpackPacker(html), base)); } catch (e) {} }
   function vimeosOnce(player) {
     return get(player, { 'User-Agent': VA_UA, Referer: 'https://videoapp.zip/' }, 8000).then(function (r) {
       if (r.status !== 200) { if (r.status >= 400 && r.status < 500) throw nf('Vimeos no lo tiene'); throw new Error('Vimeos HTTP ' + r.status); }
-      var direct = m3u8In(r.text); if (direct) return { url: direct, guard: null };
+      var direct = m3u8In(r.text); if (direct) { note(direct, r.text, player); return { url: direct, guard: null }; }
       var action = (/<form[^>]*\baction="([^"]+)"/i.exec(r.text) || [])[1];
       if (!action) throw nf('Vimeos: sin video');
       return post(abs(player, action), formBody(r.text), 'application/x-www-form-urlencoded',
         { 'User-Agent': VA_UA, Referer: player, Origin: 'https://vimeos.net' }, 9000).then(function (r2) {
         if (r2.status !== 200) { if (r2.status >= 400 && r2.status < 500) throw nf('Vimeos rechazó'); throw new Error('Vimeos HTTP ' + r2.status); }
         var u = m3u8In(r2.text); if (!u) throw nf('Vimeos: sin video');
+        note(u, r2.text, player); // sus subtítulos vienen aquí, aparte del video (28-12)
         return { url: u, guard: (/"credential"\s*:\s*"([0-9a-f]{64})"/.exec(r2.text) || [])[1] || null };
       });
     });
@@ -102,7 +105,7 @@ var Src = (function () {
         return subtle.decrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, k, blob);
       }).then(function (buf) {
         var txt = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
-        return JSON.parse(txt).sources[0].url || next();
+        var o = JSON.parse(txt), u = o.sources[0].url; if (u) SideSubs.put(u, SideSubs.inJson(o, FM_HOSTS[0])); return u || next();
       }, next);
     }
     return Promise.resolve().then(next);
@@ -140,6 +143,7 @@ var Src = (function () {
           fmRefused = null;
           return decrypt(o.playback || {}).then(function (url) {
             if (!url) return host();
+            SideSubs.put(url, SideSubs.inJson(o, h));
             var headers = { Referer: h + '/', Origin: h, 'User-Agent': CHROME }, tries = 0;
             function master() {
               return get(url, headers, 8000).then(function (m) {
@@ -166,7 +170,7 @@ var Src = (function () {
       { Referer: page, Origin: 'https://vidara.to', Accept: 'application/json', 'User-Agent': CHROME }).then(function (r) {
       if (r.status === 404) throw nf('Vidara: ya no está');
       if (r.status !== 200) throw new Error('Vidara HTTP ' + r.status);
-      var u = ''; try { u = JSON.parse(r.text).streaming_url || ''; } catch (e) {}
+      var u = ''; try { var vo = JSON.parse(r.text); u = vo.streaming_url || ''; SideSubs.put(u, SideSubs.inJson(vo, page)); } catch (e) {}
       if (!/^http/.test(u)) throw nf('Vidara: sin video');
       return { url: u, headers: { Referer: page, 'User-Agent': CHROME } };
     });
@@ -178,6 +182,7 @@ var Src = (function () {
       if (r.status === 404) throw nf('Savefiles: ya no está');
       if (r.status !== 200) throw new Error('Savefiles HTTP ' + r.status);
       var u = m3u8In(r.text); if (!u) throw nf('Savefiles: sin video');
+      note(u, r.text, page);
       return { url: u, headers: { Referer: page, 'User-Agent': CHROME } };
     });
   }
@@ -204,6 +209,7 @@ var Src = (function () {
       if (/no longer available|expired or has been deleted/i.test(r.text)) throw nf(host + ': ya no está');
       var u = (/file\s*:\s*"(https:\/\/[^"]+\.m3u8[^"]*)"/.exec(unpackPacker(r.text) || r.text) || [])[1];
       if (!u) throw nf(host + ': sin video');
+      note(u, r.text, origin + '/');
       return { url: u, headers: { Referer: origin + '/', 'User-Agent': CHROME } };
     });
   }
@@ -254,7 +260,7 @@ var Src = (function () {
         var urls = r.status === 200 ? swLinks(r.text, origin) : [];
         if (!urls.length) return next();
         var h = { Referer: origin + '/', Origin: origin, 'User-Agent': CHROME };
-        return swPick(urls, h).then(function (u) { return { url: u, headers: h, contentType: 'application/vnd.apple.mpegurl' }; });
+        return swPick(urls, h).then(function (u) { note(u, r.text, page); return { url: u, headers: h, contentType: 'application/vnd.apple.mpegurl' }; });
       }, function () { return next(); });
     }
     return next();
@@ -271,7 +277,7 @@ var Src = (function () {
         for (var j = 0; j < b1.length; j++) sh += String.fromCharCode(b1.charCodeAt(j) - 3);
         var d = JSON.parse(atob(sh.split('').reverse().join('')));
         var src = d.source || d.direct_access_url;
-        if (/^https?:/.test(src || '')) return src;
+        if (/^https?:/.test(src || '')) { SideSubs.put(src, SideSubs.inJson(d)); return src; }
       } catch (e) {}
     }
     var a = /["'](https?:\/\/[^"']+?\.m3u8[^"']*?)["']/.exec(html);
@@ -302,6 +308,7 @@ var Src = (function () {
     try {
       var fv = JSON.parse(raw).flashvars || {}, md = typeof fv.metadata === 'string' ? JSON.parse(fv.metadata) : fv.metadata;
       if (!md) return null;
+      var ss = SideSubs.inJson(md, 'https://ok.ru/'); SideSubs.put(md.ondemandHls, ss); SideSubs.put(md.hlsManifestUrl, ss); (md.videos || []).forEach(function (v) { SideSubs.put(v.url, ss); });
       if (/^https?:/.test(md.ondemandHls || '')) return { url: md.ondemandHls, hls: true };
       if (/^https?:/.test(md.hlsManifestUrl || '')) return { url: md.hlsManifestUrl, hls: true };
       var best = null, bi = 99;
@@ -351,6 +358,7 @@ var Src = (function () {
       if (r.status !== 200) throw new Error(host + ' HTTP ' + r.status);
       var v = pageVideo(host, r.text);
       if (!v || /novideo/.test(v.url)) throw PAGE_GONE.test(r.text) ? nf(host + ': ya no está') : new Error(host + ': sin video');
+      note(v.url, r.text, page);
       return { url: v.url, headers: { Referer: origin + '/', 'User-Agent': CHROME }, contentType: v.hls ? 'application/vnd.apple.mpegurl' : 'video/mp4', file: !v.hls };
     });
   }
@@ -540,10 +548,12 @@ var Src = (function () {
         return get(u, vrh({}), 12000).then(function (m) { return m.status === 200 ? { u: u, t: m.text, m: vrMaster(m.text) } : null; }, function () { return null; });
       })).then(function (read) {
         var best = read.filter(function (x) { return x && x.m.latino; }).sort(function (a, b) { return (b.m.english - a.m.english) || (b.m.height - a.m.height); })[0];
+        var vs = SideSubs.inJson(meta, embed); // los que traiga aparte
+        if (best) SideSubs.put(best.u, vs);
         if (best) return { url: best.u, headers: { 'User-Agent': VR_UA }, latino: best.m.latino, master: best.t };
         // El doblaje latino de Orion (un solo idioma)
         var or = (meta.orionStreams || []).filter(function (s) { return s.url && VR_LAT.test(String(s.name || s.provider || '').split('·').pop()); })[0];
-        if (or) { var u = A(or.url); return { url: u, headers: u.indexOf('/api/orion/') >= 0 ? vrh(play) : { 'User-Agent': VR_UA } }; }
+        if (or) { var u = A(or.url); SideSubs.put(u, vs); return { url: u, headers: u.indexOf('/api/orion/') >= 0 ? vrh(play) : { 'User-Agent': VR_UA } }; }
         throw nf('VidRift no lo tiene en latino');
       });
     });
@@ -560,8 +570,9 @@ var Src = (function () {
         var id = (/const configId = "([0-9a-f]{16,64})"/.exec(r.text) || [])[1]; if (!id) throw nf('MovieDays: sin video');
         return get(base + '/get_video_config.php?id=' + id + '&r=' + Date.now(), { 'User-Agent': MD_UA, Accept: '*/*', Referer: e }, 7000);
       }).then(function (r) {
-        var src = (JSON.parse(r.text).sources || []).filter(function (s) { return /^https:/.test(s.file || ''); })[0];
+        var mc = JSON.parse(r.text), src = (mc.sources || []).filter(function (s) { return /^https:/.test(s.file || ''); })[0];
         if (!src) throw nf('MovieDays: sin MP4');
+        SideSubs.put(src.file, SideSubs.inJson(mc, e));
         return { url: src.file, headers: null };
       }).catch(function (e) { last = e; return next(); });
     }
@@ -649,13 +660,14 @@ var Src = (function () {
         var plays = !(hevc && !DEV.hevc) && !(av1 && !DEV.av1) && !(dv && !DEV.dv);
         var limit = q > 1080 && (!hevc || DEV.hevc) ? Math.max(DEV.maxq, 1080) : 1080;
         var hh = (st.behaviorHints && st.behaviorHints.proxyHeaders && st.behaviorHints.proxyHeaders.request) || {};
-        cands.push({ url: u, headers: hh, score: (nvBad(u) ? -1e6 : 0) + (plays ? 1e5 : 0) + (q <= limit ? 1e4 : 0) + q });
+        cands.push({ url: u, headers: hh, subs: SideSubs.inJson(st.subtitles || null, base), score: (nvBad(u) ? -1e6 : 0) + (plays ? 1e5 : 0) + (q <= limit ? 1e4 : 0) + q });
       });
       if (!cands.length && paused) throw nvErr('Nuve+: acceso gratuito en pausa', 'rejected');
       if (!cands.length) throw nvErr('Nuve+ no lo tiene', 'notFound');
       cands.sort(function (a, b) { return b.score - a.score; });
       nvPicks[ck] = { cands: cands, chosen: cands[0].url };
       return nvResolve(cands[0].url, cands[0].headers).then(function (fin) {
+        SideSubs.put(fin, cands[0].subs);
         var h = { 'User-Agent': NV_UA }; for (var k in cands[0].headers) h[k] = cands[0].headers[k];
         var v = { url: fin, headers: h, contentType: cands[0].url.indexOf('.m3u8') >= 0 ? 'application/vnd.apple.mpegurl' : null, nuve: base };
         nvCache[ck] = { v: v, at: Date.now() };
@@ -675,6 +687,7 @@ var Src = (function () {
     if (!next) return Promise.resolve(null);
     p.chosen = next.url;
     return nvResolve(next.url, next.headers).then(function (fin) {
+      SideSubs.put(fin, next.subs);
       var h = { 'User-Agent': NV_UA }; for (var k in next.headers) h[k] = next.headers[k];
       var v = { url: fin, headers: h, contentType: next.url.indexOf('.m3u8') >= 0 ? 'application/vnd.apple.mpegurl' : null, nuve: base };
       nvCache[ck] = { v: v, at: Date.now() }; return v;
@@ -809,6 +822,7 @@ var Src = (function () {
     if (o.videoapi) return videoapi(o.videoapi);
     if (o.extract && o.extract.player) return videoapi({ player: o.extract.player });
     if (o.videoapiPlayer) return videoapi({ url: o.url, player: o.videoapiPlayer });
+    if (o.url) SideSubs.put(o.url, SideSubs.inJson(o.sideSubs || null));
     if (o.url) return Promise.resolve({ url: o.url, headers: o.headers || null, contentType: o.contentType || null });
     return Promise.reject(nf('sin datos'));
   }

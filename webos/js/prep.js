@@ -62,7 +62,6 @@ var Prep = (function () {
     var st = into || { total: 0, tried: {}, opts: [], unsure: false };
     return Api.get(Api.url(playPath(d) + '/play' + epPath(d, s, e) + query(attempt)), 30000).then(function (t) {
       var r = JSON.parse(t);
-      if (r.subtitles && r.subtitles.length && !st.subs) st.subs = r.subtitles; // los del título (addons), para el panel
       st.total = Math.max(st.total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       [r].concat(r.race || []).forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;

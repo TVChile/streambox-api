@@ -49,7 +49,7 @@ var Vod = (function () {
   function esc(t) { return Cat.esc(t == null ? '' : String(t)); }
 
   var root, ui, video, req, d, eps = [], my = 0;
-  var opts = [], tried = {}, total = 0, failures = [], unsure = false, cur = null, seenSent = null, subsExtra = null;
+  var opts = [], tried = {}, total = 0, failures = [], unsure = false, cur = null, seenSent = null;
   var loaded = false, failed = false, started = false, fill = 0, fillShown = 0, startAt = 0, lastNet = 0, lastTime = -1, lastMove = 0;
   var zone = 'hidden', bIdx = 0, buttons = [], hideTimer = 0, tapTarget = null, tapTimer = 0, seekTarget = null;
   var nextPrepped = false, pauseTimer = 0, pauseShown = false, speed = 1, autoEpisodes = 0, nextDismissed = false, nextShown = false;
@@ -159,7 +159,7 @@ var Vod = (function () {
     Prep.check(g).then(function (l) {
       if (me !== my) return;
       if (!l) { Prep.forget(d, req.season, req.episode); return fromPrep(me); }
-      l.good = true; stage(0.35); subsExtra = l.subsExtra || null;
+      l.good = true; stage(0.35); SideSubs.put(l.url, l.subsExtra);
       play(l, req.start || 0);
     });
   }
@@ -171,7 +171,6 @@ var Vod = (function () {
       if (me !== my) return;
       if (r.failed || (!r.opts.length && !r.total)) return loadPlay(0);
       total = r.total; tried = r.tried; opts = r.opts; unsure = r.unsure;
-      if (r.subs) subsExtra = r.subs;
       stage(0.15); pickNext(me);
     });
   }
@@ -206,7 +205,7 @@ var Vod = (function () {
     stopVideo();
     try { Subs.stop(); } catch (e) {}
     raceEnd();
-    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null; slowBack = null;
+    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; slowBack = null;
     skipInfo = null; skipAsked = false; hideSkip();
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
     startAt = Date.now();
@@ -269,7 +268,6 @@ var Vod = (function () {
       if (me !== my) return;
       var r = JSON.parse(t); stage(0.15);
       if (tm && tm.api == null) tm.api = Date.now() - tm.t0;
-      if (r.subtitles && r.subtitles.length && !subsExtra) subsExtra = r.subtitles;
       // 12-12: una fuente no alcanzó a responder a tiempo (API, capWait): si nada reproduce, no se sabe si lo tiene (nunca /dead)
       if (r.late && r.late.length) unsure = true;
       total = Math.max(total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
@@ -428,7 +426,7 @@ var Vod = (function () {
       // Subtítulos: los de la lista y los del play; al abrir, solo si se dejaron activados (empiezan desactivados)
       if (!cur.subsPicked) {
         cur.subsPicked = true;
-        cur.subs = Subs.list(hls ? l.master : '', l.masterUrl || l.url, l.headers, subsExtra);
+        cur.subs = Subs.list(hls ? l.master : '', l.masterUrl || l.url, l.headers, SideSubs.of(l.url)); // 28-12: también los que la fuente entrega aparte
         Subs.show(Subs.auto(cur.subs, showKey()), video, $('vSubsHolder'));
       }
       if (!cur.audio) cur.audio = pickAudio(tracks, l.latino);
@@ -540,7 +538,7 @@ var Vod = (function () {
       timing(true);
       setTimeout(function () { showLoad(false); art(false); }, 120);
       reportSeen();
-      cur.subsExtra = subsExtra; // los subtítulos de los addons van con el enlace guardado
+      cur.subsExtra = SideSubs.of(cur.url); // los subtítulos aparte van con el enlace guardado
       if (!isHls(cur) && !cur.direct) embTracks(cur, my);
       if (cur.nuve) Src.nuveRecovered(cur.nuve); // reprodujo: el próximo límite vuelve a empezar en 2 h
       else Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h; nunca Nuve+)
@@ -986,10 +984,22 @@ var Vod = (function () {
     if (/english|ingl/i.test(n)) return 'Inglés';
     return LANGS[l] || n.replace(/^\d+\.\s*/, '') || 'Idioma original';
   }
+  function fileAudio(at) {
+    var out = [], seen = {}, i;
+    function row(j) {
+      var t = at[j], n = langName({ name: t.label || '', lang: t.language || '' });
+      seen[n] = (seen[n] || 0) + 1; if (seen[n] > 1) n += ' ' + seen[n];
+      out.push({ label: n, sel: !!t.enabled, fn: function () { saveAudioPref(t.language, t.label); for (var k = 0; k < at.length; k++) at[k].enabled = k === j; } });
+    }
+    for (i = 0; i < at.length; i++) row(i);
+    return out;
+  }
   function openTracks() {
     clearTimeout(hideTimer);
     var tracks = (cur && cur.tracks) || [];
-    var audio = tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
+    // 28-12: un archivo (MKV/MP4) con varios audios también los muestra, si la TV deja elegirlos
+    var at = !tracks.length && video.audioTracks && video.audioTracks.length > 1 ? video.audioTracks : null;
+    var audio = at ? fileAudio(at) : tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
       : [{ label: 'Español (Latinoamérica)', sel: true, fn: function () {} }];
     var p = $('vPanel');
     p.className = 'vTracks';

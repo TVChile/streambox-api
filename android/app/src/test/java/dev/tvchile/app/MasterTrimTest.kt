@@ -42,10 +42,10 @@ class MasterTrimTest {
         append("#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=854x480,AUDIO=\"aac\",SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n${base}v480.m3u8\n")
     }
 
-    @Test fun netmirrorQuedaConLatinoYOriginal() {
+    @Test fun quedanTodosLosAudiosConElLatinoPorDefecto() {
         val p = MasterTrim.plan(netmirror(), "https://cdn.x/hls/master.m3u8", "2. Spanish", 1080)
         val audio = p.text.lines().filter { it.contains("TYPE=AUDIO") }
-        assertEquals(p.text, 2, audio.size)
+        assertEquals(p.text, 6, audio.size) // 28-12: antes 2
         assertTrue(audio.any { it.contains("NAME=\"2. Spanish\"") && it.contains("DEFAULT=YES") })
         assertTrue(audio.any { it.contains("NAME=\"1. English\"") && it.contains("DEFAULT=NO") })
         val subs = p.text.lines().filter { it.contains("TYPE=SUBTITLES") }.map { Regex("NAME=\"([^\"]*)\"").find(it)!!.groupValues[1] }
@@ -55,15 +55,16 @@ class MasterTrimTest {
         assertEquals(listOf("v720.m3u8", "v1080.m3u8", "v480.m3u8"), variants)
         assertTrue(p.text.lines()[p.text.lines().indexOfFirst { it.startsWith("#EXT-X-STREAM-INF") } + 1] == "v720.m3u8")
         assertEquals("https://cdn.x/hls/v720.m3u8", p.variant)
-        // Sin CODECS el reproductor prepara los dos audios: los dos quedan en el disco (latino primero)
-        assertEquals(listOf("https://cdn.x/hls/a2.m3u8", "https://cdn.x/hls/a1.m3u8"), p.audios)
+        assertEquals(listOf("https://cdn.x/hls/a2.m3u8"), p.audios) // al disco, de antemano, solo el latino
     }
 
     @Test fun sinPistaDeLaFuenteBuscaElLatinoPorNombre() {
         val m = netmirror().replace("NAME=\"2. Spanish\"", "NAME=\"Latin American Spanish\"")
         val p = MasterTrim.plan(m, "https://cdn.x/m.m3u8", null, 720)
-        assertEquals(listOf("1. English", "Latin American Spanish"),
-            p.text.lines().filter { it.contains("TYPE=AUDIO") }.map { Regex("NAME=\"([^\"]*)\"").find(it)!!.groupValues[1] })
+        // 28-12: todas las pistas de audio (antes solo el latino y el original); el latino, por defecto
+        val aud = p.text.lines().filter { it.contains("TYPE=AUDIO") }
+        assertEquals(6, aud.size)
+        assertEquals(listOf("Latin American Spanish"), aud.filter { it.contains("DEFAULT=YES") }.map { Regex("NAME=\"([^\"]*)\"").find(it)!!.groupValues[1] })
         assertEquals("https://cdn.x/v720.m3u8", p.variant)
     }
 
@@ -139,21 +140,19 @@ class MasterTrimTest {
         } finally { srv.close() }
     }
 
-    @Test fun reproductorYaNoBajaLosAudiosQueNoSeUsan() {
+    @Test fun reproductorParteConSuCalidadYTodosLosAudios() {
         // Sin el arreglo (lo de antes): una lista y un trozo de CADA audio antes de partir, y la 1.ª calidad (1080p)
         val (antes, _) = run(trim = false)
         val audiosAntes = antes.filter { Regex("^/a\\d\\.m3u8$").matches(it) }.toSet()
         assertEquals("antes debería pedir los 6 audios · $antes", 6, audiosAntes.size)
         assertTrue("antes preparaba con 1080p · $antes", "/v1080.m3u8" in antes)
-        // Con el arreglo: solo el latino y el original, y la calidad con que parte (720p) sin pasar por 1080p
+        // Con el arreglo: todos los audios (28-12) y la calidad con que parte (720p) sin pasar por 1080p
         val (ahora, audio) = run(trim = true)
-        val audiosAhora = ahora.filter { Regex("^/a\\d\\.m3u8$").matches(it) }.toSet()
-        assertEquals("pidió otros audios · $ahora", setOf("/a1.m3u8", "/a2.m3u8"), audiosAhora)
         assertFalse("preparó con 1080p · $ahora", "/v1080.m3u8" in ahora)
         assertTrue("no usó la calidad de partida · $ahora", "/v720.m3u8" in ahora)
-        // (en las pruebas no hay decodificador de audio: se comprueba que queden 2 y el latino marcado por defecto)
-        assertEquals("1. English/en/def=false, 2. Spanish/es/def=true", audio)
-        assertTrue("pidió más cosas que antes · antes=${antes.size} ahora=${ahora.size}", ahora.size < antes.size)
+        assertEquals(audio, 6, audio.split(", ").size)
+        assertTrue(audio, audio.contains("2. Spanish/es/def=true"))
+        assertTrue("pidió más cosas que antes · antes=${antes.size} ahora=${ahora.size}", ahora.size <= antes.size)
     }
 
     // 07-12 (el usuario: «NetMirror debe mostrar todas sus pistas, lo importante es que tengan latino»): con las

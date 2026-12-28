@@ -31,7 +31,7 @@ object MovieDays {
         val base = URL(embed).let { "${it.protocol}://${it.host}" }
         val cfg = JSONObject(get("$base/get_video_config.php?id=$id&r=${System.currentTimeMillis()}", embed))
         val src = cfg.optJSONArray("sources") ?: throw NotFound("sin fuentes")
-        for (i in 0 until src.length()) src.optJSONObject(i)?.optString("file")?.takeIf { it.startsWith("https://") }?.let { return it }
+        for (i in 0 until src.length()) src.optJSONObject(i)?.optString("file")?.takeIf { it.startsWith("https://") }?.let { SideSubs.put(it, SideSubs.fromJson(cfg, embed)); return it }
         throw NotFound("sin MP4")
     }
 

@@ -12,7 +12,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     return;
   }
   extract(msg.player).then(
-    (url) => reply(url ? { url } : { error: 'sin video' }),
+    (url) => reply(url ? { url, subs } : { error: 'sin video' }),
     (err) => reply({ error: err.message }),
   );
   return true; // la respuesta llega después
@@ -45,6 +45,25 @@ function ensureVimeosOrigin() {
 
 const m3u8In = (html) => html.replace(/\\\//g, '/').match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0] || null;
 
+// 28-12: los subtítulos vienen en la misma página, aparte del video, dentro de su script empaquetado (se decodifica como
+// texto, nunca se ejecuta): tracks:[{file:"…_spa.vtt",label:"Spanish",kind:"captions"}]
+let subs = [];
+function unpack(html) {
+  const m = /\}\('([\s\S]*)',(\d+),(\d+),'([\s\S]*?)'\.split\('\|'\)/.exec(html);
+  if (!m) return '';
+  const [a, n, k] = [+m[2], +m[3], m[4].split('|')];
+  if (a < 2 || a > 62 || n > 20000) return '';
+  const D = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const b = (x) => (x >= a ? b(Math.floor(x / a)) : '') + D[x % a];
+  const dic = new Map();
+  for (let i = 0; i < n; i++) dic.set(b(i), k[i] || b(i));
+  return m[1].replace(/\b\w+\b/g, (w) => dic.get(w) ?? w);
+}
+function subsIn(html) {
+  return [...`${html}\n${unpack(html)}`.matchAll(/\{file:"(https:[^"]+\.(?:vtt|srt)[^"]*)",label:"([^"]*)",kind:"captions"/g)]
+    .map((m) => ({ url: m[1], label: m[2], lang: { spanish: 'es', english: 'en' }[m[2].toLowerCase()] || null }));
+}
+
 // Un intento: GET el reproductor → (m3u8 directo, formato viejo | formulario de desafío → POST con Origin) → m3u8
 async function solveOnce(player) {
   const res = await fetch(player, { credentials: 'omit', cache: 'no-store' });
@@ -64,7 +83,10 @@ async function solveOnce(player) {
   if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
   const html = await res2.text();
   const url = m3u8In(html);
-  if (url) await setPlaybackGrant(url, html);
+  if (url) {
+    await setPlaybackGrant(url, html);
+    subs = subsIn(html);
+  }
   return url;
 }
 

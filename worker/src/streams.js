@@ -1,3 +1,4 @@
+import { sideSubs } from './sidesubs.js';
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
 import { langFilter } from './audiolang.js';
@@ -429,7 +430,8 @@ function raceEntries(usable, attempt, va = false) {
     else if (!s.extract && !s.needsExtension && !s.nvExtract && !s.npExtract && !s.tpExtract && !s.pfExtract && !s.lmExtract &&
       s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok !== false && (s.check?.ok || DIRECT_MEDIA.test(s.check?.finalUrl || s.stream.url))) {
       out.push({ ...base, url: s.check?.finalUrl || s.stream.url, contentType: s.check?.contentType || null, verified: Boolean(s.check?.ok),
-        headers: s.stream.behaviorHints?.proxyHeaders?.request || s.headers || null });
+        headers: s.stream.behaviorHints?.proxyHeaders?.request || s.headers || null,
+        ...(s.stream.subtitles?.length ? { sideSubs: sideSubs(s.stream.subtitles) } : {}) });
     }
   }
   return out;
@@ -836,6 +838,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         video: media?.video ?? null,
         audioTracks: media?.audio ?? [],
         subtitles: media?.subtitles ?? [],
+        sideSubs: sideSubs(chosen.stream.subtitles), // los que la fuente entrega aparte del video (sidesubs.js)
         // videoapi.la sin enlace libre: la web le pide a su extensión que saque el m3u8 de este reproductor
         extract: chosen.extract ? { player: chosen.stream.url } : null,
         // NetMirror: su CDN exige un Referer que la web no puede poner; lo pone la extensión (extension/rules.json)

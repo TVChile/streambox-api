@@ -749,6 +749,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
             j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (e.optJSONObject("nuve") != null) standby[e.optInt("attempt")] = e } }
             noteSources(j)
+            SideSubs.notePlay(j)
             // Qué fuentes entraron en esta pasada (para no repetirlas en la última) y cuántas saltó la API por memoria
             if (!freshPass) {
                 j.optString("sourceId").ifEmpty { null }?.let { pass1Sources.add(it) }
@@ -1542,7 +1543,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> pf.onPlaylist(u, t) } else up }
                     // 15-12 (REGLA 8): las listas de trozos de películas y series llevan la marca de trozos independientes
                     // (saltos al trozo de adelante o de atrás y sin bajar un trozo de más al cambiar de calidad; HlsVodFix)
-                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up },
+                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up }
+                    .let { up -> if (!req.optBoolean("live")) SideSubs.wrap(up, http, l.url) else up }, // subtítulos aparte (28-12)
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1717,6 +1719,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 if (data.dataType == C.DATA_TYPE_MANIFEST && tListAt < 0 && !tDone) { tListAt = TimingReport.since(tOpen); tListMs = info.loadDurationMs }
                 if (data.dataType == C.DATA_TYPE_MANIFEST && player === p && !loaded) { fillBase = maxOf(fillBase, 0.45f); setFill(fillBase) }
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
+                if (SideSubs.isSubUrl(info.dataSpec.uri.toString())) return // un subtítulo aparte no es video
                 nuveDeniedN = 0 // solo cuentan los 403 seguidos (13-12)
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
@@ -1831,7 +1834,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         })
         // .mpd (DASH) y/o con DRM: lo arma LiveDrm (1.9.85); lo demás, como siempre
         val item = if (l.drm != null || l.url.contains(".mpd", true)) dev.tvchile.app.tv.LiveDrm.mediaItem(l.url, l.drm)
-            else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                // 28-12: los subtítulos que la fuente entrega aparte del video (se baja solo el que se elige)
+                .setSubtitleConfigurations(if (!req.optBoolean("live")) SideSubs.configs(l.url) else emptyList()).build()
         // En vivo: empezar en la primera imagen completa del trozo (1.9.94, ver LiveKeyStart)
         if (req.optBoolean("live")) dev.tvchile.app.tv.LiveKeyStart(p).arm()
         // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «Continuar viendo al
