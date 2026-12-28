@@ -166,6 +166,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
         private val ENGLISH = Regex("english|ingl[eé]s")
+        private val EN_AUDIO = Regex("""TYPE=AUDIO[^\n]*LANGUAGE="en""", RegexOption.IGNORE_CASE)
         private val FORCED = Regex("forced|forzad", RegexOption.IGNORE_CASE)
         // Nombres de fuentes que algunas meten en el nombre de TODAS sus pistas (no dicen nada del idioma)
         private val SOURCE_TAGS = Regex("latino ?streams|latinostream", RegexOption.IGNORE_CASE)
@@ -213,6 +214,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private lateinit var nextCard: NextCard // 1.9.231: fin de capítulo como Netflix
     // «Omitir intro» (02-12): el paso que escucha el sonido (huella) y el botón del capítulo que suena
     private val skipTap = SkipPrint.Tap()
+    private val voiceTap = VoiceTap() // 28-12: las voces de lo que suena, para calzar los subtítulos de afuera
     private var skipIntro: SkipIntro? = null
 
     private var player: ExoPlayer? = null
@@ -444,7 +446,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
 
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null, val spoken: String? = null)
 
     // Una opción de la carrera sacándose de fondo (en su propio hilo: los pedidos no se pueden cortar a la mitad)
     private class RaceRun(val entry: JSONObject) {
@@ -501,6 +503,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         bufLogoBack = findViewById(R.id.bufLogoBack)
         subs.setUserDefaultStyle() // tamaño y estilo de subtítulos del sistema (Accesibilidad)
         subs.setUserDefaultTextSize()
+        ext = ExtSubs(this, subs, voiceTap, { player?.currentPosition ?: 0L }) { s, n -> extStatus(s, n) }
         video.subtitleView?.visibility = View.GONE
         loading = findViewById(R.id.loading)
         spinner = findViewById(R.id.spinner)
@@ -1429,6 +1432,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         audioPicked = false
         subsPicked = false
         subs.setCues(emptyList())
+        ext.onLinkClosed(); extLink = null
         ensureSkip()
         noteHostSpeed() // 16-12: lo que entregó el servidor anterior queda recordado (HostSpeed)
         player?.release()
@@ -1505,7 +1509,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
                         // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
-                        .apply { if (skipIntro != null) setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap)) }
+                        .setAudioProcessors(if (skipIntro != null) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, voiceTap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(voiceTap))
                         .build()
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -1763,7 +1767,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             // 1.9.262: si Nuve+ falló solo porque ESTE equipo no sabía mostrar su video, la otra fuente no
                             // queda recordada (si no, el título se quedaba pegado en ella aunque Nuve+ sí lo tenga)
-                            val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null)
+                            val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null) && !altOn // el inglés de otra fuente no reemplaza a la del título
                             if (keep) { if (forcedSource != null) SourceMemory.pin(this@PlayerActivity, showKey(), sourceId) else SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId) }
                             // REGLA 6: el código de Vimeos (servidor de videoapi.la) queda guardado para siempre
                             if (keep) link?.player?.let { Videoapi.codeOf(it) }?.let { noteEmb("vimeos", it) }
@@ -1801,6 +1805,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
             // Texto: sin altura ni posición fijas del archivo (quedan abajo, crecen hacia arriba). Imágenes (PGS): tal cual
             override fun onCues(cueGroup: CueGroup) {
+                if (ext.on) return // se está viendo (o preparando) uno de afuera
                 subs.setCues(cueGroup.cues.map { c ->
                     if (c.bitmap != null) c
                     else c.buildUpon()
@@ -1815,6 +1820,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 checkVideo(p, tracks)
                 pickAudio(tracks)
                 pickSubs(tracks)
+                autoEnglish(tracks)
                 if (panel.visibility == View.VISIBLE) buildPanel()
             }
 
@@ -3809,6 +3815,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         seek.isEnabled = true
         seek.max = (duration / 1000).toInt()
+        if (loaded && !req.optBoolean("live")) extTick(p, duration)
         if (loaded) skipIntro?.tick(p.currentPosition, duration, p.isPlaying)
         // Series: en los últimos 40 s aparece "Siguiente episodio" (si se retrocede, se va). 02-12: si se sabe dónde
         // empiezan los créditos (SkipIntro: huella del sonido o bases públicas), aparece ahí, como Netflix
@@ -4489,6 +4496,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
         timingReset()
+        alt = null; altBack = null; altOn = false; altAsked = null; hidePill()
         knownSources.clear(); forcedSource = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
@@ -4526,6 +4534,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         ui.removeCallbacks(hideControls)
         buildPanel()
         panel.visibility = View.VISIBLE
+        lookOutside()
         (firstSelected(audioList) ?: firstSelected(subsList) ?: findViewById(R.id.panelClose)).requestFocus()
     }
 
@@ -4540,6 +4549,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun buildPanel() {
         val p = player
+        val focus = listOf(audioList, subsList).firstOrNull { it.focusedChild != null }?.let { it to it.indexOfChild(it.focusedChild) }
         audioList.removeAllViews()
         subsList.removeAllViews()
         val groups = p?.currentTracks?.groups.orEmpty()
@@ -4557,6 +4567,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         fun guess(): String = when {
             req.optBoolean("live") -> if (unnamed++ == 0) "Español" else "Otro idioma"
             original != null -> original
+            link?.spoken == "en" -> "Inglés"
             // 02-12: anime en japonés con subtítulos en español (AnimeAV1, la API la llama «AnimeAV1 (japonés)»)
             source?.contains("japonés", ignoreCase = true) == true -> "Japonés (idioma original)"
             unnamed++ == 0 -> "Español (Latinoamérica)"
@@ -4571,12 +4582,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; saveAudio(f); select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
+        // 28-12: el inglés (o la vuelta al latino) que no viene en este video, sin decir de dónde sale
+        if (alt?.item == itemKey() && n > 0) {
+            if (altOn && audio.none { g -> (0 until g.length).any { spanishScore(g.getTrackFormat(it)) > 0 } }) addRow(audioList, "Español (Latinoamérica)", null, false, true) { switchAudioLang(false) }
+            else if (!altOn && !hasEnglish(audio)) addRow(audioList, "Inglés", null, false, true) { switchAudioLang(true) }
+        }
 
         // Los forzados (solo carteles y frases en otro idioma: casi vacíos) no se listan; el reproductor los pone
         // solo cuando corresponden al idioma del audio, como Netflix
         val subsOff = params?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
             text.none { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
-        addRow(subsList, "Desactivados", null, subsOff, true) { subsOff() }
+        addRow(subsList, "Desactivados", null, subsOff && !ext.on, true) { subsOff() }
+        for ((l, name) in extLangs(text)) addRow(subsList, name, null, ext.lang == l, true) { extOn(l); closePanel() }
         // 28-12: con ~35 subtítulos (NetMirror), primero español (latino, España), después inglés y el resto por orden alfabético
         val rows = text.flatMap { g -> (0 until g.length).map { g to it } }
             .filterNot { (g, i) -> isForced(g.getTrackFormat(i)) }
@@ -4588,8 +4605,165 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             n++
             val ok = g.isTrackSupported(i)
             val name = subNames.of(title ?: "Subtítulos $n")
-            addRow(subsList, name, if (ok) null else "No compatible", !subsOff && g.isTrackSelected(i), ok) { subsOn(g, i) }
+            addRow(subsList, name, if (ok) null else "No compatible", !subsOff && !ext.on && g.isTrackSelected(i), ok) { subsOn(g, i) }
         }
+        focus?.let { (l, i) -> l.getChildAt(i.coerceIn(0, l.childCount - 1))?.requestFocus() }
+    }
+
+    // ---------- Subtítulos de afuera e inglés de otra fuente (28-12) ----------
+    // Pedidos del usuario: subtítulos en español e inglés para los videos que no los traen, calzados solos («la idea es que lo
+    // calce automáticamente siempre»), y audio en inglés para los que no lo tienen. En pantalla van solo los idiomas:
+    // nunca se dice de dónde salen («Otra fuente suena poco profesional»). Los subtítulos: NetSubs, SubSync, VoiceScout, ExtSubs.
+    private lateinit var ext: ExtSubs
+    private var extLink: Link? = null
+    private var extAuto: String? = null // se activan solos porque quedaron activados la última vez
+    private var extSilent = false
+    private var extAskedAt = 0L
+    @Volatile private var extCalm = true // al video que se ve le sobra lo guardado: el que escucha aparte puede bajar
+    private fun extKey() = NetSubs.key(req.optString("path"), req.optInt("season", -1), req.optInt("episode", -1))
+    private fun hasSub(text: List<Tracks.Group>, l: String) = text.any { g -> (0 until g.length).any { i -> val f = g.getTrackFormat(i); !isForced(f) && g.isTrackSupported(i) && trackName(f, text)?.startsWith(if (l == "es") "Español" else "Inglés") == true } }
+    private fun extLangs(text: List<Tracks.Group>): List<Pair<String, String>> {
+        val have = extKey()?.let { NetSubs.known(it) } ?: return emptyList()
+        return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> !have[l].isNullOrEmpty() && !hasSub(text, l) }
+    }
+    private fun extOn(l: String, silent: Boolean = false) {
+        if (!silent) saveTrackPrefs("subs" to "on", "subsLang" to l, "subsName" to if (l == "es") "Español" else "Inglés")
+        extSilent = silent; extAskedAt = SystemClock.elapsedRealtime()
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+        ext.choose(l)
+    }
+
+    private fun extTick(p: ExoPlayer, duration: Long) {
+        extCalm = p.bufferedPosition - p.currentPosition > 15_000 || p.bufferedPosition >= duration - 2_000
+        val l = link ?: return
+        if (extLink !== l) {
+            extLink = l
+            ext.onVideo(extKey(), sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty(), duration, 8) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
+        }
+        extAuto?.let { extAuto = null; extOn(it, silent = true) }
+        if (p.isPlaying) ext.tick()
+    }
+
+    // Quién escucha el video por adelantado. Nunca en Nuve+ (REGLA 4), torrents ni Telegram: ahí basta con lo que va sonando.
+    // Con el sonido en lista aparte o una calidad liviana, 8 tramos repartidos por la película (4–40 MB, una vez por copia).
+    // Si solo hay una calidad pesada o es un archivo, lo que el adelanto ya dejó en el disco (0 de más)
+    private fun scoutFor(l: Link, p: ExoPlayer, duration: Long, skip: Int, w: (SubSync.Win) -> Unit, e: () -> Unit): VoiceScout? {
+        if (l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null || !l.url.startsWith("http")) return null
+        val http = OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers)
+        fun sources(up: DataSource.Factory, ok: () -> Boolean) = DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(VideoStart.wrap(this, up), ok))
+        val m = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.multivariantPlaylist
+        val playing = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        val aside = m?.audios?.filter { it.url != null }?.let { a -> a.firstOrNull { it.format.label == playing?.label && it.format.language == playing?.language } ?: a.firstOrNull() }?.url
+        val low = m?.variants?.filter { it.format.bitrate > 0 }?.minByOrNull { it.format.bitrate }
+        val light = aside ?: low?.takeIf { it.format.bitrate <= 1_300_000 }?.url
+        if (light != null) {
+            val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+            return VoiceScout(this, item, sources(http) { extCalm }, VoiceScout.spread(duration).drop(skip), false, w, e)
+        }
+        val ra = readAhead ?: return null
+        val from = p.currentPosition + 5_000 + skip * 75_000L
+        val plan = (0 until 8 - skip).map { from + it * 75_000L to 75_000L }.filter { it.first + it.second < duration }
+        if (plan.isEmpty()) return null
+        val item = MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        var heard = 0
+        return VoiceScout(this, item, sources(http) { extCalm && ra.readyMs >= plan[heard.coerceAtMost(plan.size - 1)].let { it.first + it.second + 15_000 }.coerceAtMost(duration - 1_000) }, plan, false, { x -> heard++; w(x) }, e)
+    }
+
+    private var pill: LinearLayout? = null
+    private val pillHide = Runnable { hidePill() }
+    private fun hidePill() { ui.removeCallbacks(pillHide); pill?.visibility = View.GONE }
+    private fun extStatus(s: ExtSubs.Status, pct: Int) {
+        when (s) {
+            // Al ir bajando, el aviso con su barra; si depende de lo que va sonando (varios minutos), se va solo
+            ExtSubs.Status.WORKING -> if (!extSilent) {
+                showPill("Preparando subtítulos…", pct)
+                ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, if (pct == 0) 12_000 else 45_000)
+            }
+            ExtSubs.Status.READY, ExtSubs.Status.NONE -> {
+                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
+                TimingReport.add(this, "subtitulos", JSONObject().put("ok", s == ExtSubs.Status.READY).put("lang", ext.lang ?: if (pct == 1) "en" else "es").put("ms", TimingReport.since(extAskedAt))
+                    .put("solos", extSilent).put("fuente", source).put("titulo", req.optString("title").take(80)))
+            }
+        }
+        if (panel.visibility == View.VISIBLE) buildPanel()
+    }
+    private fun showPill(text: String, pct: Int) {
+        val box = pill ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(13), dp(22), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xEB0F1014.toInt()); cornerRadius = dp(16).toFloat() }
+            addView(TextView(context).apply { textSize = if (tvUi) 19f else 16f; setTextColor(0xFFFFFFFF.toInt()) })
+            addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                progressDrawable = getDrawable(R.drawable.subs_progress); max = 100
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(10) })
+            this@PlayerActivity.findViewById<FrameLayout>(R.id.root).addView(this, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(28) })
+            pill = this
+        }
+        (box.getChildAt(0) as TextView).text = text
+        (box.getChildAt(1) as android.widget.ProgressBar).apply { visibility = if (pct < 0) View.GONE else View.VISIBLE; progress = pct.coerceAtLeast(4) }
+        box.visibility = if (inPip) View.GONE else View.VISIBLE
+    }
+
+    // El inglés que tiene otra fuente: se busca al abrir el panel (o solo, si se venía viendo la serie en inglés). Nunca se le
+    // pregunta a Nuve+. Elegirlo abre ese video en el mismo minuto; volver al español abre de nuevo el de antes
+    private class Alt(val item: String, val link: Link, val source: String?, val sourceId: String?)
+    private var alt: Alt? = null
+    private var altBack: Alt? = null
+    private var altOn = false
+    private var altAsked: String? = null
+    private fun hasEnglish(audio: List<Tracks.Group>) = audio.any { g -> (0 until g.length).any { trackName(g.getTrackFormat(it))?.startsWith("Inglés") == true } } || link?.spoken == "en"
+
+    private fun lookOutside() {
+        if (req.optBoolean("live")) return
+        val k = extKey()
+        if (k != null && NetSubs.known(k) == null) lifecycleScope.launch {
+            withContext(Dispatchers.IO) { NetSubs.list(k) }
+            if (panel.visibility == View.VISIBLE && extKey() == k) buildPanel()
+        }
+        lifecycleScope.launch { if (findEnglish() && panel.visibility == View.VISIBLE) buildPanel() }
+    }
+
+    private suspend fun findEnglish(): Boolean {
+        val item = itemKey()
+        val audio = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (altOn || altAsked == item || audio.isEmpty() || hasEnglish(audio) || dev.tvchile.app.tv.OriginalAudio.label(showKey()) != null) return false
+        altAsked = item
+        val t0 = SystemClock.elapsedRealtime(); val now = sourceId
+        val found = withContext(Dispatchers.IO) {
+            val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+            val j = runCatching { httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) JSONObject(b) else null } }.getOrNull() ?: return@withContext null
+            val all = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
+            val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
+            fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
+            one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }
+                ?: one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }
+                ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
+        }
+        // Para saber cuánto falta: ¿se encontró el inglés?, ¿quién lo tenía?
+        TimingReport.add(this, "ingles", JSONObject().put("ok", found != null).put("de", found?.sourceId).put("fuente", now).put("ms", TimingReport.since(t0)).put("titulo", req.optString("title").take(80)))
+        if (itemKey() != item || found == null) return false
+        alt = found
+        return true
+    }
+
+    private fun switchAudioLang(english: Boolean) {
+        val to = (if (english) alt else altBack)?.takeIf { it.item == itemKey() } ?: return
+        val p = player ?: return
+        saveTrackPrefs("audioLang" to if (english) "en" else "es-419", "audioName" to if (english) "Inglés" else "Español (Latinoamérica)", "audioAlt" to if (english) "1" else "0")
+        if (english) altBack = link?.let { Alt(itemKey(), it, source, sourceId) }
+        if (panel.visibility == View.VISIBLE) panel.visibility = View.GONE
+        altOn = english; userAudio = null
+        position = p.currentPosition
+        controls.visibility = View.GONE
+        loaded = false; showArt(); showStatus("")
+        pendingSource = to.source; pendingSourceId = to.sourceId
+        play(to.link)
+    }
+
+    // La serie se venía viendo en inglés traído así: el capítulo siguiente también
+    private fun autoEnglish(tracks: Tracks) {
+        if (altOn || tracks.isEmpty || req.optBoolean("live") || trackPref("audioAlt") != "1" || !savedNotSpanish() || altAsked == itemKey()) return
+        lifecycleScope.launch { if (findEnglish() && (player?.currentPosition ?: 0) - position < 60_000) switchAudioLang(true) }
     }
 
     private fun isForced(f: Format) = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || FORCED.containsMatchIn(f.label.orEmpty())
@@ -4691,7 +4865,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // ---------- Audio y subtítulos recordados (los últimos elegidos a mano, para todo lo que se vea) ----------
 
     private fun saveAudio(f: Format) {
-        saveTrackPrefs("audioLang" to f.language.orEmpty(), "audioName" to (trackName(f) ?: f.label.orEmpty()))
+        saveTrackPrefs("audioAlt" to "0", "audioLang" to f.language.orEmpty(), "audioName" to (trackName(f) ?: f.label.orEmpty()))
     }
 
     // El audio recordado es de otro idioma (inglés, japonés…): elegido a mano a propósito, manda sobre el latino
@@ -4723,11 +4897,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun subsOff() {
         saveTrackPrefs("subs" to "off")
+        ext.off(); hidePill()
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
     }
 
     private fun subsOn(g: Tracks.Group, i: Int) {
         val f = g.getTrackFormat(i)
+        ext.off(); hidePill()
         saveTrackPrefs("subs" to "on", "subsLang" to f.language.orEmpty(), "subsName" to (trackName(f, textGroups()) ?: f.label.orEmpty()))
         select(g, i)
     }
@@ -4735,7 +4911,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Subtítulos activados antes: los del mismo idioma en este video (si no los trae, como venga)
     private fun pickSubs(tracks: Tracks) {
         if (subsPicked || trackPref("subs") != "on") return
+        if (tracks.isEmpty) return
         val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        // 28-12: este video no trae el idioma que se dejó activado (español o inglés): el de afuera, calzado solo
+        val want = trackPref("subsLang").orEmpty().lowercase(Locale.ROOT).let { if (it.startsWith("es") || it.startsWith("spa")) "es" else if (it.startsWith("en")) "en" else null }
+        if (want != null && !req.optBoolean("live") && !hasSub(text, want)) { subsPicked = true; extAuto = want; return }
         if (text.isEmpty()) return
         subsPicked = true
         bestSub(text)?.let { (g, i) -> if (!g.isTrackSelected(i)) select(g, i) }
@@ -4759,12 +4939,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val text = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val on = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT).not() &&
             text.any { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
-        if (on) {
+        if (on || ext.on) {
             subsOff()
             showHint("Subtítulos: no", 1200)
             return
         }
-        val (g, i) = bestSub(text, any = true) ?: return showHint("Sin subtítulos", 1200)
+        val pick = bestSub(text, any = true)
+        if (pick == null && !req.optBoolean("live")) { extOn(trackPref("subsLang")?.takeIf { it.startsWith("en") } ?.let { "en" } ?: "es"); return }
+        val (g, i) = pick ?: return showHint("Sin subtítulos", 1200)
         subsOn(g, i)
         showHint("Subtítulos: " + (trackName(g.getTrackFormat(i), text) ?: "sí"), 1200)
     }
@@ -5065,6 +5247,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         ui.removeCallbacksAndMessages(null)
         window.decorView.removeCallbacks(decReport)
+        ext.release()
         noteHostSpeed()
         player?.release()
         player = null

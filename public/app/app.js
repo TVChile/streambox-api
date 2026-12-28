@@ -889,6 +889,7 @@ async function startPlayback(s, r) {
         hlsPlayer.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => ui.renderTracks());
         ui.setHls(hlsPlayer);
         ui.setSideSubs(r.sideSubs);
+        ui.setOutside(outsideSubs(s, r, hlsPlayer));
         // Un corte de red o un trozo que no se decodifica no hace cambiar de servidor: se reintenta 2 veces
         let recovers = 0;
         hlsPlayer.on(Hls.Events.ERROR, (_, d) => {
@@ -926,6 +927,25 @@ async function startPlayback(s, r) {
   resumeNative(s);
   video.play().catch(() => {});
   if (s.engineLater) watchAudio(s, s.engineLater);
+}
+
+// Subtítulos de afuera calzados solos (28-12, subsync.js): solo con hls.js (se leen los trozos de sonido)
+function outsideSubs(s, r, player) {
+  const S = window.SubSync;
+  const id = /tt\d+/.exec(s.target.path || '')?.[0];
+  const ep = s.target.episode;
+  const key = S?.keyOf(ep ? 'series' : 'movie', id, ep?.season, ep?.episode);
+  if (!key) return null;
+  const text = (u) => fetch(u).then((x) => (x.ok ? x.text() : Promise.reject(new Error(x.status))));
+  const calm = () => { const t = video.currentTime; for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= t + 1 && video.buffered.end(i) > t) return video.buffered.end(i) - t > 12 || video.buffered.end(i) > video.duration - 2; return false; };
+  return {
+    has: async () => { const l = await S.list(key); return l ? ['es', 'en'].filter((x) => l[x].length) : []; },
+    get: async (lang, progress, alive) => {
+      const got = await S.find({ key, lang, url: r.url, master: await text(r.url), audio: player.audioTracks?.[player.audioTrack]?.name, duration: video.duration, copy: r.sourceId || new URL(r.url).host,
+        text, bytes: (u) => fetch(u).then((x) => (x.ok ? x.arrayBuffer() : Promise.reject(new Error(x.status)))), allow: calm, alive, progress });
+      return got && got.cues.map((c) => ({ start: c.s, end: c.e, text: c.t }));
+    },
+  };
 }
 
 // Al reconectar o cambiar de enlace, el <video> nativo (y HLS) sigue en el mismo punto, como el motor

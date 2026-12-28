@@ -214,6 +214,28 @@ class CapturasTest {
 
     // 06-12 (pedido del usuario): controles nuevos. TV: diseño «A2» (logo con el capítulo, barra azul y botones redondos);
     // celular: como Netflix (título arriba, ±10 y pausa al medio, botones con nombre, bloquear y episodios)
+    // 28-12: español e inglés que no vienen en el video (sin decir de dónde salen) y el aviso mientras se calzan
+    private fun afuera(a: Activity) {
+        val f = dev.tvchile.app.NetSubs::class.java.getDeclaredField("lists").apply { isAccessible = true }
+        val c = listOf(dev.tvchile.app.NetSubs.Cand("http://127.0.0.1:9/a", "a"))
+        @Suppress("UNCHECKED_CAST") (f.get(dev.tvchile.app.NetSubs) as MutableMap<String, Any>).let { it["series/tt0903747:1:1"] = mapOf("es" to c, "en" to c) }
+        val k = dev.tvchile.app.PlayerActivity::class.java
+        (k.getDeclaredField("req").apply { isAccessible = true }.get(a) as JSONObject).put("path", "/series/tt0903747")
+        k.getDeclaredMethod("openPanel").apply { isAccessible = true }.invoke(a)
+        esperar(1)
+        val filas = a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.subsList).let { l -> (0 until l.childCount).map { ((l.getChildAt(it) as android.view.ViewGroup).getChildAt(1) as android.widget.TextView).text.toString() } }
+        org.junit.Assert.assertEquals(listOf("Desactivados", "Español", "Inglés"), filas)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorSubtitulosDeAfuera() = capturaControles("tv-reproductor-subtitulos-afuera", true) { afuera(it) }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorPreparandoSubtitulos() = capturaControles("tv-reproductor-preparando-subtitulos", true) { a ->
+        val k = dev.tvchile.app.PlayerActivity::class.java
+        k.getDeclaredMethod("showPill", String::class.java, Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, "Preparando subtítulos…", 62)
+    }
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    @Test fun celReproductorSubtitulosDeAfuera() = capturaControles("cel-reproductor-subtitulos-afuera", false) { afuera(it) }
+
     private fun capturaControles(name: String, tv: Boolean, paso: (Activity) -> Unit = {}) {
         ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("uiMode", if (tv) "tv" else "phone").commit()
         val hang = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")) // el video no llega nunca

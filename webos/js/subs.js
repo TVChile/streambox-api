@@ -75,6 +75,13 @@ var Subs = (function () {
     else savePref(show, { subs: 'on', subsLang: t.lang || '', subsName: t.name || '' });
   }
 
+  // El idioma que se dejó activado: «es», «en» o null (any: aunque estén apagados)
+  function wanted(show, any) {
+    if (!any && pref(show, 'subs') !== 'on') return null;
+    var l = String(pref(show, 'subsLang') || '').toLowerCase();
+    return /^(es|spa)/.test(l) ? 'es' : /^en/.test(l) ? 'en' : null;
+  }
+
   // ---------- bajar y leer ----------
   function get(url, headers) {
     return Local.text(url, headers || {}, { timeout: 12000 }).then(function (r) {
@@ -172,6 +179,8 @@ var Subs = (function () {
       timer = setInterval(function () { tick(); if (Date.now() - (t.last || 0) > 2000) { t.last = Date.now(); poll(); } }, 100);
       return;
     }
+    // Uno de afuera ya calzado (subsync.js): sus frases vienen listas
+    if (t.cues) { cues = t.cues; timer = setInterval(tick, 100); tick(); cb && cb(true); return; }
     load(t).then(function (c) {
       if (me !== my) return;
       cues = c; timer = setInterval(tick, 100); tick();
@@ -183,6 +192,6 @@ var Subs = (function () {
   // Con los controles a la vista, los subtítulos suben para no quedar debajo
   function lift(on) { if (box) box.classList.toggle('up', !!on); }
 
-  return { list: list, best: best, auto: auto, remember: remember, show: show, stop: stop, reset: reset, lift: lift,
+  return { list: list, best: best, auto: auto, wanted: wanted, remember: remember, show: show, stop: stop, reset: reset, lift: lift,
     active: function () { return active; }, parse: parse, spanishScore: spanishScore };
 })();

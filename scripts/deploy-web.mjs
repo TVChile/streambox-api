@@ -70,6 +70,8 @@ const vars = Object.fromEntries(['API_BASE', 'API_KEY', 'PAGES_PROJECT'].map((k)
 for (const [k, v] of Object.entries(vars)) if (!v) throw new Error(`Falta ${k} en .web.vars (o WEB_${k} en el entorno)`);
 
 rmSync('.web-dist', { recursive: true, force: true });
+// 28-12: el calce de subtítulos es uno solo para la LG, la Samsung y la web (se edita en webos/js)
+cpSync('webos/js/subsync.js', 'public/app/subsync.js');
 cpSync('public/app', '.web-dist', { recursive: true });
 writeFileSync(
   '.web-dist/config.js',

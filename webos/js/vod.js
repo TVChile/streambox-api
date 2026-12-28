@@ -85,6 +85,7 @@ var Vod = (function () {
           '<div id="vNextLabel">SIGUIENTE EPISODIO</div><div id="vNextTitle"></div>' +
           '<div class="vNextBtns"><div id="vNextPlay"><div id="vNextFill"></div><span>' + svg('play', 'vNextIc') + '<b id="vNextText">Siguiente episodio</b></span></div><div id="vNextCredits">Ver créditos</div></div>' +
         '</div>' +
+        '<div id="vPill" class="hidden"><span></span><div><i></i></div></div>' +
         '<div id="vPanel" class="hidden"></div>' +
         '<div id="vErr" class="hidden"></div>' +
       '</div>';
@@ -208,7 +209,7 @@ var Vod = (function () {
     opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; slowBack = null;
     skipInfo = null; skipAsked = false; hideSkip();
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
-    startAt = Date.now();
+    startAt = Date.now(); alt = altBack = altAsked = null; altOn = false; extStop();
     clearTimeout(watchTimer); watchTimer = setTimeout(watch, 2500);
   }
 
@@ -427,7 +428,9 @@ var Vod = (function () {
       if (!cur.subsPicked) {
         cur.subsPicked = true;
         cur.subs = Subs.list(hls ? l.master : '', l.masterUrl || l.url, l.headers, SideSubs.of(l.url)); // 28-12: también los que la fuente entrega aparte
+        extStop();
         Subs.show(Subs.auto(cur.subs, showKey()), video, $('vSubsHolder'));
+        extAuto(me);
       }
       if (!cur.audio) cur.audio = pickAudio(tracks, l.latino);
       if (!cur.latinoName) cur.latinoName = cur.audio;
@@ -463,6 +466,7 @@ var Vod = (function () {
     } catch (e) { return null; }
   }
   function saveAudioPref(lang, name) {
+    try { localStorage.setItem((showKey() ? 'trackshow:' + showKey() + '.' : '') + 'audioAlt', '0'); } catch (e) {}
     try {
       var sk = showKey(), pre = sk ? 'trackshow:' + sk + '.' : '';
       localStorage.setItem(pre + 'audioLang', lang || ''); localStorage.setItem(pre + 'audioName', name || '');
@@ -537,11 +541,12 @@ var Vod = (function () {
       setFill(1);
       timing(true);
       setTimeout(function () { showLoad(false); art(false); }, 120);
-      reportSeen();
+      if (!cur.alt) reportSeen(); // el inglés de otra fuente no reemplaza a la fuente del título
+      autoEn(my);
       cur.subsExtra = SideSubs.of(cur.url); // los subtítulos aparte van con el enlace guardado
       if (!isHls(cur) && !cur.direct) embTracks(cur, my);
       if (cur.nuve) Src.nuveRecovered(cur.nuve); // reprodujo: el próximo límite vuelve a empezar en 2 h
-      else Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h; nunca Nuve+)
+      else if (!cur.alt) Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h; nunca Nuve+)
       // Modo prueba → «Mostrar fuentes y servidores»: de qué fuente sale el video
       if (window.Settings && Settings.showSources() && cur.source) App.toast('Fuente: ' + cur.source, 3500);
       setControls(false);
@@ -974,6 +979,86 @@ var Vod = (function () {
   }
 
   // ---------- paneles: audio y subtítulos, velocidad, episodios ----------
+  // ---------- Subtítulos de afuera e inglés de otra fuente (28-12, como PlayerActivity.kt) ----------
+  // Español e inglés para los videos que no los traen, calzados solos (subsync.js), y audio en inglés para los que no lo
+  // tienen. En pantalla van solo los idiomas: nunca se dice de dónde salen (pedido del usuario).
+  var ext = null, extN = 0, alt = null, altBack = null, altOn = false, altAsked = null, pillT = 0;
+  function extKey() { return d && window.SubSync ? SubSync.keyOf(d.type, d.id, req.season, req.episode) : null; }
+  function extStop() { extN++; ext = null; pill(null); }
+  function hasSub(l) { return ((cur && cur.subs) || []).some(function (t) { return subName(t).indexOf(l === 'es' ? 'Español' : 'Inglés') === 0; }); }
+  function extLangs() { var k = extKey(), h = k && SubSync.known(k); return !h || !cur || !isHls(cur) || cur.torrent ? [] : [['es', 'Español'], ['en', 'Inglés']].filter(function (x) { return h[x[0]].length && !hasSub(x[0]); }); }
+  function pill(t, pct, ms) {
+    var p = $('vPill'); clearTimeout(pillT); p.classList.toggle('hidden', !t); if (!t) return;
+    p.firstChild.textContent = t; p.lastChild.style.display = pct == null ? 'none' : 'block'; p.lastChild.firstChild.style.width = Math.max(4, pct || 0) + '%';
+    if (ms) pillT = setTimeout(function () { p.classList.add('hidden'); }, ms);
+  }
+  function xbytes(l) {
+    return function (u) {
+      return new Promise(function (ok, no) {
+        var x = new XMLHttpRequest(); x.open('GET', Local.media(u, l.headers) || u, true); x.responseType = 'arraybuffer'; x.timeout = 40000;
+        x.onload = function () { if (x.status === 200 || x.status === 206) ok(x.response); else no(new Error('HTTP ' + x.status)); }; x.onerror = x.ontimeout = function () { no(new Error('red')); }; x.send();
+      });
+    };
+  }
+  function extOn(lang, silent) {
+    var n = ++extN, me = my, l = cur, t0 = Date.now(), name = lang === 'es' ? 'Español' : 'Inglés';
+    if (!silent) Subs.remember({ lang: lang, name: name }, showKey());
+    Subs.show(null, video, $('vSubsHolder')); ext = { lang: lang, n: n };
+    if (!silent) pill('Preparando subtítulos…', 0);
+    function alive() { return n === extN && me === my && l === cur; }
+    // Con menos de 12 s guardados, el video que se ve va primero. Nuve+: nada (REGLA 4)
+    function calm() { try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) > t) return b.end(i) - t > 12 || b.end(i) > video.duration - 2; } catch (e) {} return false; }
+    (l.nuve ? Promise.resolve(null) : SubSync.find({ key: extKey(), lang: lang, url: l.masterUrl || l.url, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
+      text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
+      bytes: xbytes(l), allow: calm, alive: alive, progress: function (p) { if (!silent) pill('Preparando subtítulos…', p); } })).catch(function () { return null; }).then(function (r) {
+      if (!alive()) return;
+      try { Report.add('subtitulos', { ok: !!r, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
+      if (!r) { ext = null; if (silent) pill(null); else pill('Subtítulos no disponibles para este video', null, 5000); return; }
+      pill(null); Subs.show({ lang: lang, name: name, cues: r.cues, url: 'ext:' + lang }, video, $('vSubsHolder'));
+    });
+  }
+  // Quedaron activados en un idioma que este video no trae: el de afuera, solo
+  function extAuto(me) {
+    var p = Subs.wanted(showKey()); if (!p || !isHls(cur) || cur.torrent || hasSub(p)) return;
+    var l = cur; (function go(n) { if (me !== my || l !== cur || n > 60) return; if (!loaded || !(video.duration > 0)) return setTimeout(function () { go(n + 1); }, 1000); if (!ext) extOn(p, true); })(0);
+  }
+  function hasEn() { return !cur || cur.spoken === 'en' || (cur.tracks || []).some(function (t) { return langName(t) === 'Inglés'; }); }
+  function repaint(item) { if (panel && panel.kind === 'tracks' && item === itemKey()) { var c = panel.c, i = panel.i; openTracks(true); panel.c = c; panel.i = Math.min(i, panel.cols[c].length - 1); paintPanel(); } }
+  function lookOutside() {
+    var item = itemKey(), k = extKey();
+    if (k && !SubSync.known(k)) SubSync.list(k).then(function () { repaint(item); });
+    findEn().then(function (ok) { if (ok) repaint(item); });
+  }
+  function findEn() {
+    var item = itemKey(); if (altOn || altAsked === item || !cur || !isHls(cur) || !(cur.tracks || []).length && !cur.master || hasEn()) return Promise.resolve(false);
+    altAsked = item; var now = cur.sourceId, t0 = Date.now(), EN = /TYPE=AUDIO[^\n]*LANGUAGE="en/i;
+    return Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2'), 15000).then(function (t) {
+      var j = JSON.parse(t), all = [j].concat(j.race || []), gn = all.filter(function (o) { return o.gnula; })[0];
+      function one(id, f) { var o = all.filter(function (x) { return x.sourceId === id && id !== now; })[0]; return !o ? Promise.resolve(null) : Promise.resolve().then(function () { return f(o); }).then(function (l) { if (!l) return null; l.source = o.source; l.sourceId = id; return l; }, function () { return null; }); }
+      return one('netmirror', function (o) { return o.netmirror && NetMirror.video(o.netmirror).then(function (l) { return EN.test(l.master || '') ? l : null; }); })
+        .then(function (l) { return l || one('vercine', function (o) { return o.url && Local.text(o.url, {}, { timeout: 10000 }).then(function (r) { return EN.test(r.text) ? { url: o.url, headers: null, master: r.text, masterUrl: r.url } : null; }); }); })
+        .then(function (l) { return l || one('vidrift', function (o) { return o.vidrift && Src.vidriftEn(o.vidrift, gn && gn.gnula.lang); }); });
+    }).catch(function () { return null; }).then(function (l) {
+      try { Report.add('ingles', { ok: !!l, de: l ? l.sourceId : null, fuente: now, ms: Date.now() - t0, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
+      if (!l || item !== itemKey()) return false;
+      alt = { item: item, l: l }; return true;
+    });
+  }
+  function switchLang(en) {
+    var to = en ? alt : altBack; if (!to || to.item !== itemKey() || !cur) return;
+    saveAudioPref(en ? 'en' : 'es-419', en ? 'Inglés' : 'Español (Latinoamérica)'); try { localStorage.setItem((showKey() ? 'trackshow:' + showKey() + '.' : '') + 'audioAlt', en ? '1' : '0'); } catch (e) {}
+    if (en) altBack = { item: itemKey(), l: cur };
+    var at = video.currentTime, l = to.l; altOn = en; l.alt = en; l.audio = null; l.subsPicked = false; l.retried = false;
+    if (en) l.latinoName = l.latino || (Src.audios(l.master).filter(function (t) { return /^(es|spa)/i.test(t.lang) && !/european|castil|españa/i.test(t.name); })[0] || {}).name || '-';
+    if (en) l.audio = (Src.audios(l.master).filter(function (t) { return /^en/i.test(t.lang) || /english/i.test(t.name); })[0] || {}).name || null;
+    loaded = false; showLoad(true); play(l, at);
+  }
+  function autoEn(me) {
+    var k = showKey(), on; try { on = localStorage.getItem((k ? 'trackshow:' + k + '.' : '') + 'audioAlt') === '1'; } catch (e) {}
+    if (!on || altOn || altAsked === itemKey() || !/^en/i.test(audioPref('audioLang') || '')) return;
+    findEn().then(function (ok) { if (ok && me === my && video.currentTime - (req.start || 0) < 60) switchLang(true); });
+  }
+
   // Nombre de cada pista: la latina «Español (Latinoamérica)», otra en español «Español (España)», las demás por idioma
   var LANGS = { en: 'Inglés', eng: 'Inglés', pt: 'Portugués', por: 'Portugués', ja: 'Japonés', jpn: 'Japonés', fr: 'Francés', fre: 'Francés', fra: 'Francés',
     it: 'Italiano', ita: 'Italiano', de: 'Alemán', ger: 'Alemán', deu: 'Alemán', ko: 'Coreano', kor: 'Coreano', hi: 'Hindi', hin: 'Hindi', tr: 'Turco', tur: 'Turco' };
@@ -994,18 +1079,22 @@ var Vod = (function () {
     for (i = 0; i < at.length; i++) row(i);
     return out;
   }
-  function openTracks() {
+  function openTracks(again) {
     clearTimeout(hideTimer);
+    if (again !== true) lookOutside();
     var tracks = (cur && cur.tracks) || [];
     // 28-12: un archivo (MKV/MP4) con varios audios también los muestra, si la TV deja elegirlos
     var at = !tracks.length && video.audioTracks && video.audioTracks.length > 1 ? video.audioTracks : null;
     var audio = at ? fileAudio(at) : tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
-      : [{ label: 'Español (Latinoamérica)', sel: true, fn: function () {} }];
+      : [{ label: cur && cur.spoken === 'en' ? 'Inglés' : 'Español (Latinoamérica)', sel: true, fn: function () {} }];
+    if (altOn && altBack && !(cur.tracks || []).some(function (t) { return /^Español/.test(langName(t)); })) audio.push({ label: 'Español (Latinoamérica)', sel: false, fn: function () { switchLang(false); } });
+    else if (!altOn && alt && alt.item === itemKey() && !hasEn()) audio.push({ label: 'Inglés', sel: false, fn: function () { switchLang(true); } });
     var p = $('vPanel');
     p.className = 'vTracks';
     p.innerHTML = '<div class="vtCol"><div class="vtHead">Audio</div><div class="vtView"><div class="vtList" id="vtA"></div></div></div>' +
       '<div class="vtCol"><div class="vtHead">Subtítulos</div><div class="vtView"><div class="vtList" id="vtS"></div></div></div>';
-    var on = Subs.active(), list = (cur && cur.subs) || [], names = list.map(subName), subs = [{ label: 'Desactivados', sel: !on, fn: function () { pickSubs(null); } }];
+    var on = Subs.active(), list = (cur && cur.subs) || [], names = list.map(subName), subs = [{ label: 'Desactivados', sel: !on && !ext, fn: function () { pickSubs(null); } }];
+    extLangs().forEach(function (x) { subs.push({ label: x[1], sel: !!ext && ext.lang === x[0], fn: function () { extOn(x[0]); } }); });
     // Primero español (latino, España), después inglés y el resto por orden alfabético (como TrackNames.kt)
     list.map(function (t, i) { return i; }).sort(function (a, b) {
       return subOrder(names[a]) - subOrder(names[b]) || plain(names[a]).localeCompare(plain(names[b])) || a - b;
@@ -1038,14 +1127,16 @@ var Vod = (function () {
   }
   // Elegir a mano (t = null: desactivar): se recuerda (en una serie, solo para esa serie)
   function pickSubs(t) {
+    extStop();
     Subs.remember(t, showKey());
     Subs.show(t, video, $('vSubsHolder'), function (ok) { if (t && !ok) hint('No se pudieron cargar los subtítulos'); });
   }
   // Tecla de subtítulos del control (CC, como toggleSubs): activa los recordados o en español, o los quita
   function toggleSubs() {
     if (!loaded) return;
-    if (Subs.active()) { pickSubs(null); hint('Subtítulos: no'); return; }
+    if (Subs.active() || ext) { pickSubs(null); hint('Subtítulos: no'); return; }
     var t = Subs.best((cur && cur.subs) || [], showKey(), true);
+    if (!t && isHls(cur) && !cur.torrent && extKey()) { extOn(Subs.wanted(showKey(), true) || 'es'); return; }
     if (!t) { hint('Sin subtítulos'); return; }
     pickSubs(t); hint('Subtítulos: ' + subName(t));
   }

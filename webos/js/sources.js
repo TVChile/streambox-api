@@ -534,7 +534,8 @@ var Src = (function () {
     while ((m = re.exec(t))) h = Math.max(h, +m[1]);
     return { latino: lat, english: en, height: h };
   }
-  function vidrift(info) {
+  // en (28-12): el inglés, solo cuando alguien lo elige en el panel; sin nombre de audio cuenta si el título es de habla inglesa
+  function vidrift(info, en, original) {
     var embed = String(info.embed).replace(/\/$/, ''), parent = String(info.parent).replace(/\/$/, '');
     var path = info.type === 'series' ? 'tv/' + info.tmdb + '/' + info.season + '/' + info.episode : 'movie/' + info.tmdb;
     var play = { Origin: embed, Referer: embed + '/embed2/play' };
@@ -547,14 +548,14 @@ var Src = (function () {
       return Promise.all(masters.map(function (u) {
         return get(u, vrh({}), 12000).then(function (m) { return m.status === 200 ? { u: u, t: m.text, m: vrMaster(m.text) } : null; }, function () { return null; });
       })).then(function (read) {
-        var best = read.filter(function (x) { return x && x.m.latino; }).sort(function (a, b) { return (b.m.english - a.m.english) || (b.m.height - a.m.height); })[0];
+        var best = read.filter(function (x) { return x && (en ? x.m.english || (original === 'en' && !/TYPE=AUDIO/.test(x.t)) : x.m.latino); }).sort(function (a, b) { return (b.m.english - a.m.english) || (b.m.height - a.m.height); })[0];
         var vs = SideSubs.inJson(meta, embed); // los que traiga aparte
         if (best) SideSubs.put(best.u, vs);
-        if (best) return { url: best.u, headers: { 'User-Agent': VR_UA }, latino: best.m.latino, master: best.t };
+        if (best) return { url: best.u, headers: { 'User-Agent': VR_UA }, latino: best.m.latino, master: best.t, spoken: en ? 'en' : null };
         // El doblaje latino de Orion (un solo idioma)
-        var or = (meta.orionStreams || []).filter(function (s) { return s.url && VR_LAT.test(String(s.name || s.provider || '').split('·').pop()); })[0];
-        if (or) { var u = A(or.url); SideSubs.put(u, vs); return { url: u, headers: u.indexOf('/api/orion/') >= 0 ? vrh(play) : { 'User-Agent': VR_UA } }; }
-        throw nf('VidRift no lo tiene en latino');
+        var or = (meta.orionStreams || []).filter(function (s) { var n = String(s.name || s.provider || '').split('·').pop(); return s.url && (en ? /\b(en|eng|english|original)\b/i.test(n) : VR_LAT.test(n)); })[0];
+        if (or) { var u = A(or.url); SideSubs.put(u, vs); return { url: u, headers: u.indexOf('/api/orion/') >= 0 ? vrh(play) : { 'User-Agent': VR_UA }, spoken: en ? 'en' : null }; }
+        throw nf('VidRift no lo tiene en ' + (en ? 'inglés' : 'latino'));
       });
     });
   }
@@ -827,5 +828,5 @@ var Src = (function () {
     return Promise.reject(nf('sin datos'));
   }
 
-  return { resolve: resolve, supported: supported, audios: audios, nuveAlternative: nuveAlternative, nuveRecovered: nvRecovered, nuveForget: nuveForget };
+  return { resolve: resolve, vidriftEn: function (i, original) { return vidrift(i, true, original); }, supported: supported, audios: audios, nuveAlternative: nuveAlternative, nuveRecovered: nvRecovered, nuveForget: nuveForget };
 })();

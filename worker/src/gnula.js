@@ -23,7 +23,7 @@ const SRC = { id: GNULA_ID, available: true, limit() {}, recovered() {} };
 // Nombre en latino, nombre original, año e imágenes de TMDB (1 subpetición a TMDB la 1.ª vez; 30 días en caché)
 export async function tmdbInfo(c, type, imdbId) {
   if (!c.cfg.tmdbKey || !/^tt\d+$/.test(imdbId)) return null;
-  return c.cache.swr(`gnula:tmdb2:${type}:${imdbId}`, 30 * DAY, async () => {
+  return c.cache.swr(`gnula:tmdb3:${type}:${imdbId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';
     const d = await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
     if (!d) throw new Error('TMDB no respondió'); // no se guarda como «no existe»
@@ -31,7 +31,7 @@ export async function tmdbInfo(c, type, imdbId) {
     if (!r) return null;
     const date = r.release_date || r.first_air_date || '';
     const img = (p) => (p ? p.replace(/^\//, '').replace(/\.\w+$/, '') : null);
-    return { name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null, images: [img(r.backdrop_path), img(r.poster_path)].filter(Boolean) };
+    return { name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null, lang: r.original_language || null, images: [img(r.backdrop_path), img(r.poster_path)].filter(Boolean) };
   }, 60 * DAY);
 }
 
@@ -52,6 +52,7 @@ export async function gnulaCandidate(c, type, id, { gn, priority }) {
     original: t.original,
     year: t.year,
     images: t.images,
+    lang: t.lang || null, // 28-12: idioma original (para saber si un video sin nombre de audio está en inglés)
     ...(type === 'series' ? { season: Number(season), episode: Number(episode) } : {}),
   };
   return [{

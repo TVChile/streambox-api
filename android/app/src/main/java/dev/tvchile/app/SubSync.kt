@@ -1,0 +1,164 @@
+package dev.tvchile.app
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Calzar solo un subtítulo de afuera con las voces del video (28-12, el usuario: «la idea es que lo calce automáticamente
+ * siempre»). Un subtítulo se hizo para OTRA copia: puede ir corrido (−18 s en una de Shrek) o a otra velocidad (25 cuadros
+ * contra 23,976). Se compara cuándo HABLAN en el video con cuándo hay texto en el subtítulo:
+ *  1. Del sonido sale una medida de «voz» cada 40 ms ([Voice]): la energía del centro (lo igual en los dos canales, donde va
+ *     el diálogo) entre 300 y 3000 Hz, menos la de los costados (música y efectos).
+ *  2. Se prueba correr el subtítulo de −90 a +90 s con las 7 velocidades posibles y gana donde mejor coinciden ([align]).
+ *     Solo se acepta si gana por harto al segundo lugar ([Fit.sure]); si no, ese subtítulo no es de esta copia.
+ * Medido el 28-12 con el doblaje latino de El caballero oscuro y Shrek contra 32 subtítulos: con 8 tramos de 75 s acepta los
+ * buenos y ninguno equivocado. Sirve igual con el sonido en otro idioma: los turnos de habla son los mismos.
+ * El mismo cálculo está en webos/js/subsync.js (LG, Samsung y la web): si se cambia uno, cambiar el otro.
+ */
+object SubSync {
+    const val HOP_MS = 40
+    const val MIN_SURE = 1.6   // cuántas veces mejor que el segundo lugar
+    const val MIN_Z = 0.1
+
+    class Cue(val s: Double, val e: Double, val text: String)
+    /** Un tramo de sonido: [t0] segundo del video en que empieza, [v] la voz cada 40 ms. */
+    class Win(val t0: Double, val v: FloatArray) { internal val p: DoubleArray by lazy { prefix(v) }; val sec get() = v.size * HOP_MS / 1000.0 }
+    class Fit(val z: Double, val second: Double, val rate: Double, val offset: Double) {
+        val sure get() = z >= MIN_Z && z >= second * MIN_SURE
+        fun at(t: Double) = t * rate + offset
+    }
+
+    /** Pasa el sonido (16 bits, cualquier cantidad de canales) a una medida de voz cada 40 ms. */
+    class Voice(rate: Int, private val chans: Int, private val sink: (Float) -> Unit) {
+        // Baja a ~12–16 kHz juntando muestras: menos trabajo y no se pierde nada de la voz
+        private val dec = max(1, rate / 14_000)
+        private val sr = rate.toDouble() / dec
+        private val hop = sr * HOP_MS / 1000
+        private var next = hop
+        private var n = 0L
+        private var am = 0f; private var asd = 0f; private var k = 0
+        private var em = 0.0; private var es = 0.0; private var c = 0
+        private val m1 = Biquad(true, 300.0, sr); private val m2 = Biquad(false, 3000.0, sr)
+        private val s1 = Biquad(true, 300.0, sr); private val s2 = Biquad(false, 3000.0, sr)
+        fun add(b: java.nio.ShortBuffer) {
+            val frames = b.remaining() / chans; val at = b.position()
+            for (i in 0 until frames) {
+                val o = at + i * chans
+                val l = b.get(o) / 32768f
+                val r = if (chans > 1) b.get(o + 1) / 32768f else l
+                // 5.1 y más: el diálogo va en el canal del centro (el 3.º)
+                if (chans >= 6) { am += b.get(o + 2) / 32768f; asd += (l + r) / 2 } else { am += (l + r) / 2; asd += (l - r) / 2 }
+                if (++k < dec) continue
+                val m = m2.next(m1.next((am / dec).toDouble())); val s = s2.next(s1.next((asd / dec).toDouble()))
+                am = 0f; asd = 0f; k = 0
+                em += m * m; es += s * s; c++; n++
+                if (n >= next) {
+                    next += hop
+                    sink((max(log10(em / c + 1e-7), -5.0) - 0.7 * max(log10(es / c + 1e-7), -6.5)).toFloat())
+                    em = 0.0; es = 0.0; c = 0
+                }
+            }
+        }
+    }
+
+    private class Biquad(high: Boolean, f: Double, sr: Double) {
+        private val b0: Double; private val b1: Double; private val b2: Double; private val a1: Double; private val a2: Double
+        private var x1 = 0.0; private var x2 = 0.0; private var y1 = 0.0; private var y2 = 0.0
+        init {
+            val w = 2 * PI * f / sr; val co = cos(w); val a = sin(w) / 1.414; val a0 = 1 + a
+            val n0 = if (high) (1 + co) / 2 else (1 - co) / 2
+            b0 = n0 / a0; b1 = (if (high) -(1 + co) else 1 - co) / a0; b2 = n0 / a0; a1 = -2 * co / a0; a2 = (1 - a) / a0
+        }
+        fun next(x: Double): Double { val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y }
+    }
+
+    // La voz comparada con lo que hay ±8 s alrededor (una escena fuerte no pesa más que una callada), en suma acumulada
+    private fun prefix(v: FloatArray): DoubleArray {
+        val n = v.size; val w = 8000 / HOP_MS
+        val sum = DoubleArray(n + 1); for (i in 0 until n) sum[i + 1] = sum[i] + v[i]
+        val r = DoubleArray(n) { i -> val a = max(0, i - w); val b = min(n, i + w); v[i] - (sum[b] - sum[a]) / (b - a) }
+        fun sd() = sqrt(r.sumOf { it * it } / max(1, n)).let { if (it > 0) it else 1.0 }
+        var d = sd(); for (i in r.indices) r[i] = (r[i] / d).coerceIn(-2.0, 2.0)
+        val m = r.sum() / max(1, n); for (i in r.indices) r[i] -= m
+        d = sd()
+        val p = DoubleArray(n + 1); for (i in 0 until n) p[i + 1] = p[i] + r[i] / d
+        return p
+    }
+
+    private val RATES = doubleArrayOf(1.0, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25.0 / 24, 24.0 / 25)
+    private const val STEP = 0.12
+
+    private fun score(wins: List<Win>, s: DoubleArray, e: DoubleArray, rate: Double, off: Double): Double {
+        var num = 0.0; var on = 0; var all = 0
+        for (w in wins) {
+            val n = w.v.size; all += n; val p = w.p
+            val from = (w.t0 - off) / rate - 12; val to = (w.t0 + w.sec - off) / rate
+            var lo = 0; var hi = s.size
+            while (lo < hi) { val m = (lo + hi) ushr 1; if (s[m] < from) lo = m + 1 else hi = m }
+            var last = 0; var i = lo
+            while (i < s.size && s[i] < to) {
+                val a = max(last, ((s[i] * rate + off - w.t0) * 1000 / HOP_MS).roundToInt())
+                val b = min(n, ((e[i] * rate + off - w.t0) * 1000 / HOP_MS).roundToInt())
+                if (b > a) { num += p[b] - p[a]; on += b - a; last = b }
+                i++
+            }
+        }
+        // Con casi nada de texto en esos tramos (o todo lleno) no dice nada
+        return if (on > all * 0.05 && on < all * 0.95) num / sqrt(on.toDouble() * (all - on) / all) / sqrt(all.toDouble()) else 0.0
+    }
+
+    /** Dónde calza [cues] en el video. [near]: solo cerca de un calce que ya se tenía (misma velocidad, ± [span] s). */
+    fun align(wins: List<Win>, cues: List<Cue>, near: Fit? = null, span: Double = 90.0): Fit {
+        // Las líneas que son puro sonido («[música]», «♪ … ♪») no son voces; un texto que se queda de más tampoco cuenta entero
+        val use = cues.filterNot { SOUND.matches(it.text.trim()) }
+        val s = DoubleArray(use.size) { use[it].s }; val e = DoubleArray(use.size) { min(use[it].e, use[it].s + 0.6 + 0.07 * use[it].text.length) }
+        if (wins.isEmpty() || use.isEmpty()) return Fit(0.0, 0.0, 1.0, 0.0)
+        val mid = near?.offset ?: 0.0; val steps = (span / STEP).toInt()
+        val rates = if (near != null) doubleArrayOf(near.rate) else RATES
+        val z = Array(rates.size) { r -> DoubleArray(steps * 2 + 1) { score(wins, s, e, rates[r], mid + (it - steps) * STEP) } }
+        var br = 0; var bi = 0
+        for (r in rates.indices) for (i in z[r].indices) if (z[r][i] > z[br][bi]) { br = r; bi = i }
+        var top = z[br][bi]; val coarse = mid + (bi - steps) * STEP; var off = coarse
+        var d = -0.2; while (d <= 0.2) { val x = score(wins, s, e, rates[br], coarse + d); if (x > top) { top = x; off = coarse + d }; d += 0.02 }
+        // El segundo lugar tiene que ser OTRO calce de verdad: a más de 4 s de este en la mitad de lo escuchado
+        val center = wins.sumOf { it.t0 + it.sec / 2 } / wins.size
+        fun place(r: Int, o: Double) = o + rates[r] * ((center - off) / rates[br])
+        var second = 0.0
+        for (r in rates.indices) for (i in z[r].indices) if (z[r][i] > second && abs(place(r, mid + (i - steps) * STEP) - center) > 4) second = z[r][i]
+        return Fit(top, second, rates[br], off)
+    }
+    private val SOUND = Regex("""^[\[(♪#][\s\S]*[])♪#]$""")
+
+    private val TIME = Regex("""(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})""")
+    /** VTT o SRT → frases en orden. */
+    fun parse(text: String): List<Cue> {
+        fun sec(x: String) = TIME.find(x)?.groupValues?.let { (it[1].toIntOrNull() ?: 0) * 3600.0 + it[2].toInt() * 60 + it[3].toInt() + it[4].padEnd(3, '0').toInt() / 1000.0 }
+        val out = ArrayList<Cue>()
+        for (b in text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').split(Regex("\n[ \t]*\n+"))) {
+            val lines = b.split('\n'); val i = lines.indexOfFirst { it.contains("-->") }; if (i < 0) continue
+            val s = sec(lines[i].substringBefore("-->")) ?: continue; val e = sec(lines[i].substringAfter("-->")) ?: continue
+            val t = lines.drop(i + 1).joinToString("\n") { it.trim() }.replace(TAGS, "").trim()
+            if (t.isNotEmpty() && e > s && !AD.containsMatchIn(t)) out += Cue(s, e, t)
+        }
+        return out.sortedBy { it.s }
+    }
+    private val TAGS = Regex("""\{\\?[^}]*\}|</?[a-zA-Z][^>]*>""")
+    // Avisos de los sitios de subtítulos metidos como una frase más
+    private val AD = Regex("""opensubtitles|subdivx|subscene|tusubtitulo|addic7ed|yify|yts\.|www\.|https?://|sincronizad[oa] por|subt[ií]tulos? (?:por|de|descargados?)|traducid[oa] por|synced|subtitles? by|corrected by""", RegexOption.IGNORE_CASE)
+
+    /** Qué tan latino es el texto: positivo latino, negativo de España, por cada 1000 frases. */
+    fun latinScore(cues: List<Cue>): Double {
+        var x = 0
+        for (c in cues) { if (SPAIN.containsMatchIn(c.text)) x--; if (LATIN.containsMatchIn(c.text)) x++ }
+        return x * 1000.0 / max(1, cues.size)
+    }
+    private val SPAIN = Regex("""\b(vosotr[oa]s|vuestr[oa]s?|os|sois|estáis|habéis|tenéis|queréis|podéis|sabéis|vais|tíos?|joder|gilipollas|vale|coged?|cógel[oa]|coño|ordenador|móvil|\p{L}+(?:áis|éis))\b""", RegexOption.IGNORE_CASE)
+    private val LATIN = Regex("""\b(ustedes|carajo|demonios|maldito sea|celular|computadora|auto|carro|apúrense|vengan|miren|oigan|esperen|están listos|chicos|okey|enojad[oa])\b""", RegexOption.IGNORE_CASE)
+}

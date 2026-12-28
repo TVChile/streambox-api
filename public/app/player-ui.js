@@ -207,7 +207,7 @@ export class PlayerUI {
   // hls.js activo (sus pistas de audio van al menú); null al cerrar
   setHls(hls) {
     this.hls = hls;
-    if (!hls) this.setSideSubs([]);
+    if (!hls) { this.setSideSubs([]); this.setOutside(null); }
     this.renderTracks();
   }
 
@@ -216,6 +216,43 @@ export class PlayerUI {
   setSideSubs(list) {
     this.sideList = (list || []).filter((x) => /^https:/.test(x.url || ''));
     this.side = null;
+    this.renderTracks();
+  }
+
+  // 28-12: español e inglés para los videos que no los traen, calzados solos con las voces (subsync.js). get(lang, progress)
+  // devuelve las frases ya calzadas o null; has() dice qué idiomas hay (se pregunta al abrir el menú)
+  setOutside(o) {
+    this.outside = o;
+    this.outPick = null;
+    this.outLangs = [];
+    this.outAsked = false;
+    this.outText('');
+  }
+
+  outText(t) { this.outMsg = t; this.lastSub = null; this.renderSubtitle(); }
+
+  async askOutside() {
+    if (!this.outside || this.outAsked) return;
+    this.outAsked = true;
+    const o = this.outside;
+    const l = await o.has().catch(() => []);
+    if (o === this.outside) { this.outLangs = l; this.renderTracks(); }
+  }
+
+  async pickOutside(lang) {
+    const o = this.outside;
+    const mine = (this.outPick = { lang });
+    this.side = mine;
+    this.startSubtitles();
+    this.outText('Preparando subtítulos…');
+    const cues = await o.get(lang, (p) => { if (this.outPick === mine) this.outText(`Preparando subtítulos… ${Math.round(p)} %`); }, () => this.outPick === mine && this.side === mine).catch(() => null);
+    if (this.outPick !== mine || this.side !== mine) return;
+    this.outText('');
+    if (cues) { mine.cues = cues; return; }
+    this.side = null;
+    this.outPick = null;
+    this.outText('Subtítulos no disponibles para este video');
+    setTimeout(() => { if (this.outMsg.startsWith('Subtítulos no')) this.outText(''); }, 5000);
     this.renderTracks();
   }
 
@@ -235,7 +272,11 @@ export class PlayerUI {
     if (this.hls) (this.hls.subtitleTracks || []).forEach((t, i) => out.push({ label: subLabel(t.name, t.lang), active: this.hls.subtitleTrack === i && this.hls.subtitleDisplay, pick: () => { this.hls.subtitleDisplay = true; this.hls.subtitleTrack = i; } }));
     else native.forEach((t) => out.push({ label: subLabel(t.label, t.language), active: t.mode === 'showing', pick: () => { t.mode = 'showing'; } }));
     (this.sideList || []).forEach((t) => out.push({ label: subLabel(t.label, t.lang), active: this.side === t, pick: () => this.pickSide(t) }));
+    const name = { es: 'Español', en: 'Inglés' };
+    for (const l of [...(this.outLangs || [])].reverse()) if (!out.some((x) => x.label.startsWith(name[l]))) out.unshift({ label: name[l], active: Boolean(this.outPick) && this.outPick.lang === l, pick: () => this.pickOutside(l) });
     this.plainOff = () => {
+      this.outPick = null;
+      this.outMsg = '';
       if (this.hls) { this.hls.subtitleTrack = -1; this.hls.subtitleDisplay = false; }
       native.forEach((t) => (t.mode = 'disabled'));
       this.side = null;
@@ -438,7 +479,7 @@ export class PlayerUI {
     const list = this.tracks();
     const subs = this.engine?.subtitleTracks || [];
     const plain = this.engine ? [] : this.plainSubs();
-    this.el.audioBtn.hidden = !list.length && !subs.length && !plain.length && this.qualities.length < 2;
+    this.el.audioBtn.hidden = !list.length && !subs.length && !plain.length && !this.outside && this.qualities.length < 2;
     this.el.qualityCol.hidden = this.qualities.length < 2;
     this.el.qualityList.replaceChildren(
       ...this.qualities.map((o) => item(o.label, o.q === this.quality, () => this.selectQuality(o.q))),
@@ -490,7 +531,7 @@ export class PlayerUI {
     cancelAnimationFrame(this.subRaf);
     const tick = () => {
       this.renderSubtitle();
-      if ((this.engine || this.side) && !this.root.hidden) this.subRaf = requestAnimationFrame(tick);
+      if ((this.engine || this.side || this.outMsg) && !this.root.hidden) this.subRaf = requestAnimationFrame(tick);
     };
     tick();
   }
@@ -499,7 +540,7 @@ export class PlayerUI {
   renderSubtitle() {
     const now = this.video.currentTime;
     const text = this.engine?.subtitle ? this.engine.subtitleAt(now)
-      : this.side && !this.engine ? (this.side.cues || []).filter((q) => q.start <= now && q.end > now).map((q) => q.text).join('\n') : '';
+      : this.side && !this.engine ? (this.side.cues || []).filter((q) => q.start <= now && q.end > now).map((q) => q.text).join('\n') || this.outMsg || '' : this.outMsg || '';
     if (text === this.lastSub) return;
     this.lastSub = text;
     this.el.subs.textContent = text;
@@ -526,6 +567,7 @@ export class PlayerUI {
   }
 
   openMenu() {
+    this.askOutside();
     this.renderTracks();
     this.el.menu.hidden = false;
     this.root.classList.add('menu-open');

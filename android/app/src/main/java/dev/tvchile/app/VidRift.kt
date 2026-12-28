@@ -51,6 +51,7 @@ object VidRift {
 
     private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
     private val ENGLISH = Regex("""\b(en|eng|english|ingl[eé]s|original)\b|en[-_](us|gb)""", RegexOption.IGNORE_CASE)
+    private val OTHER = Regex("""latin|spanish|espa[nñ]|castel|portug|brazil|french|fran[cç]|german|deutsch|italian|hindi|tamil|telugu|arabic|turkish|japanese|korean|chinese|russian|polish|dub""", RegexOption.IGNORE_CASE)
     private val AUDIO = Regex("""#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*""", RegexOption.IGNORE_CASE)
     private val NAME = Regex("""NAME="([^"]*)"""", RegexOption.IGNORE_CASE)
     private val LANG = Regex("""LANGUAGE="([^"]*)"""", RegexOption.IGNORE_CASE)
@@ -74,7 +75,13 @@ object VidRift {
     fun isLatinoLabel(label: String): Boolean = LATINO.containsMatchIn(label.substringAfterLast('·'))
 
     // El enlace a reproducir, o NotFound si no trae latino (IOException si falla la red)
-    fun resolve(info: JSONObject): Video {
+    // [want] «en» (28-12, el usuario: «¿y pistas de audio en inglés para los videos que no la tienen?»): el inglés solo
+    // cuando alguien lo elige en el panel. Un video sin nombre de audio cuenta como inglés solo si el título es de
+    // habla inglesa ([originalLang], de TMDB)
+    fun resolve(info: JSONObject, want: String = "es", originalLang: String? = null): Video {
+        val en = want == "en"
+        fun good(m: Master) = if (en) m.english || (m.audios.isEmpty() && originalLang == "en") else m.latino
+        fun label(l: String) = if (en) ENGLISH.containsMatchIn(l.substringAfterLast('·')) || (originalLang == "en" && !OTHER.containsMatchIn(l.substringAfterLast('·'))) else isLatinoLabel(l)
         val embed = info.getString("embed").trimEnd('/')
         val parent = info.getString("parent").trimEnd('/')
         val type = info.getString("type")
@@ -96,10 +103,10 @@ object VidRift {
         if (masters.isNotEmpty()) {
             val pool = Executors.newFixedThreadPool(masters.size)
             try {
-                val read = masters.map { u -> pool.submit(Callable { runCatching { val (c, t) = http(u, emptyMap()); if (c == 200) parseMaster(t).also { m -> if (m.latino) MasterMemo.put(u, t) } else null }.getOrNull() }) }
+                val read = masters.map { u -> pool.submit(Callable { runCatching { val (c, t) = http(u, emptyMap()); if (c == 200) parseMaster(t).also { m -> if (good(m)) MasterMemo.put(u, t) } else null }.getOrNull() }) }
                     .mapIndexedNotNull { i, f -> runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { masters[i] to it } }
-                read.filter { it.second.latino }
-                    .maxWithOrNull(compareBy<Pair<String, Master>>({ it.second.english }, { it.second.height }))
+                read.filter { good(it.second) }
+                    .maxWithOrNull(compareBy<Pair<String, Master>>({ if (en) it.second.latino else it.second.english }, { it.second.height }))
                     ?.let { (u, m) -> SideSubs.put(u, subs); return Video(u, emptyMap(), m.english, m.height) }
                 heard = read.flatMap { it.second.audios }.distinct()
             } finally {
@@ -108,7 +115,7 @@ object VidRift {
         }
 
         // 3) Doblaje latino de Orion (ya viene en el boot)
-        latinoFrom(meta.optJSONArray("orionStreams"), abs, play)?.let { SideSubs.put(it.url, subs + SideSubs.of(it.url)); return it }
+        latinoFrom(meta.optJSONArray("orionStreams"), abs, play, ok = ::label)?.let { SideSubs.put(it.url, subs + SideSubs.of(it.url)); return it }
 
         // 3b) Los demás servidores, hasta encontrar latino
         val token = meta.optString("playbackToken")
@@ -122,7 +129,7 @@ object VidRift {
             val q = "$embed/api/source/$path?token=${enc(token)}&provider=$server&parent=${enc(parent.substringAfter("://"))}"
             val (c, t) = runCatching { http(q, mapOf("Accept" to "application/json, text/plain, */*", "x-embed-parent" to parent) + play) }.getOrNull() ?: return null
             if (c != 200) return null
-            return latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)?.also { SideSubs.put(it.url, SideSubs.of(it.url) + SideSubs.fromJsonText(t, embed) + subs) }
+            return latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server, ::label)?.also { SideSubs.put(it.url, SideSubs.of(it.url) + SideSubs.fromJsonText(t, embed) + subs) }
         }
         try {
             for (f in SERVERS.map { s -> pool.submit(Callable { ask(s) }) }) {
@@ -135,14 +142,14 @@ object VidRift {
     }
 
     // El primer doblaje latino de una lista de VidRift ({ url, name, provider })
-    private fun latinoFrom(list: JSONArray?, abs: (String) -> String, play: Map<String, String>, server: String = "orion"): Video? {
+    private fun latinoFrom(list: JSONArray?, abs: (String) -> String, play: Map<String, String>, server: String = "orion", ok: (String) -> Boolean = ::isLatinoLabel): Video? {
         list ?: return null
         for (i in 0 until list.length()) {
             val s = list.optJSONObject(i) ?: continue
             val url = s.optString("url")
             if (url.isEmpty()) continue
             val provider = s.optString("provider").ifEmpty { server }
-            if (!isLatinoLabel(s.optString("name").ifEmpty { provider })) continue
+            if (!ok(s.optString("name").ifEmpty { provider })) continue
             val u = abs(url)
             SideSubs.put(u, SideSubs.fromJson(s, u))
             // Orion exige el Referer de su reproductor también para el video
