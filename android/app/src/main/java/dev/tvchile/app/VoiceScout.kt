@@ -104,7 +104,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
 
     fun start() {
         if (plan.isEmpty()) return end()
-        val ear = Ear { gen, win -> ui.post { if (!ended && gen == at) { onWin(win); step() } } }.also { this.ear = it }
+        val ear = Ear { gen, win -> ui.post { if (!ended && gen == at) { ui.removeCallbacks(stuck); ui.postDelayed(stuck, STUCK_MS); onWin(win); step() } } }.also { this.ear = it }
         val th = HandlerThread("subs-voces", android.os.Process.THREAD_PRIORITY_BACKGROUND).also { it.start(); thread = it }
         val r = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink = ear
@@ -118,11 +118,11 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(ctx, r).setMediaSourceFactory(sources).setPlaybackLooper(th.looper)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 2_000, 250, 500) /* solo lo que se va a escuchar */.setTargetBufferBytes(12 * 1024 * 1024).build()).build()
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 4_000, 250, 500) /* solo lo que se va a escuchar; con 1–2 s, un trozo cuyo sonido termina antes de lo que dice la lista lo dejaba trabado */.setTargetBufferBytes(12 * 1024 * 1024).build()).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredAudioLanguages("es-419", "es").setForceLowestBitrate(lowest)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { if (errors++ < 2 && at < plan.size - 1) { step(); p.prepare() } else end() }
+            override fun onPlayerError(error: PlaybackException) { why = "${error.errorCodeName} ${error.cause?.javaClass?.simpleName}"; if (errors++ < 2 && at < plan.size - 1) { step(); p.prepare() } else end() }
             override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_ENDED) ear.finish() }
         })
         player = p
@@ -131,7 +131,13 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
         p.playWhenReady = true
         p.prepare()
         ui.postDelayed(limit, MAX_MS)
+        ui.postDelayed(stuck, STUCK_MS)
     }
+    // Un pedazo que no llega en 30 s: se prueba el siguiente
+    private val stuck: Runnable = object : Runnable { override fun run() { if (ended) return; skipped++; step(); player?.prepare(); if (!ended) ui.postDelayed(this, STUCK_MS) } }
+    private var skipped = 0
+    private var why: String? = null
+    fun state() = "pedazo ${at + 1}, saltados $skipped, errores $errors${why?.let { " ($it)" } ?: ""}, ${player?.let { "estado ${it.playbackState} en ${it.currentPosition / 1000} s, cargado ${(it.bufferedPosition - it.currentPosition) / 1000} s" } ?: "cerrado"}"
     private var errors = 0
     private var ear: Ear? = null
 
@@ -144,7 +150,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     private fun end() { if (ended) return; stop(); onEnd() }
     fun stop() {
         if (ended) return
-        ended = true; ui.removeCallbacks(limit)
+        ended = true; ui.removeCallbacks(limit); ui.removeCallbacks(stuck)
         player?.release(); player = null
         thread?.quitSafely(); thread = null
         cleanup()
@@ -214,6 +220,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     }
 
     companion object {
+        private const val STUCK_MS = 30_000L
         private const val MAX_MS = 15 * 60_000L
 
         /**
