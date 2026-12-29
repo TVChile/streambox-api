@@ -324,6 +324,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var lmError: String? = null // por qué falló LaMovie (se avisa una vez y se ve en /v1/status) (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
+    private var leftAt = 0L
     private var bgKept = false // 02-12: salió de la app mientras cargaba: el video sigue cargando en pausa
     // Si queda mucho rato atrás, se suelta como antes (al volver se sigue en el mismo punto)
     private val bgRelease = Runnable { releaseInBg() }
@@ -340,6 +341,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
     // 29-12: al volver a abrir el MISMO enlace se parte en la calidad que se veía: es la que está bajada en el disco
     private var keptBps = -1
+    private var keptMaster: Pair<String, String>? = null // la lista principal del enlace que suena (dirección, texto)
     // Android pide memoria con la app atrás: se suelta el reproductor (lo bajado al disco queda)
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -1444,6 +1446,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
         val again = l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
         link = l
+        // 29-12 (el usuario con «Bob Esponja», NetMirror: «al volver continúa, luego se pausa y la precarga aparece y desaparece»): el
+        // MISMO enlace se abre con la lista principal que ya se leyó. Antes se pedía de nuevo: si ya venció (403), nada partía aunque
+        // la película entera estuviera en el disco, y cada reintento vaciaba la barra. 0 pedidos
+        if (l.nuve == null) keptMaster?.takeIf { again && it.first == l.url }?.let { MasterMemo.put(it.first, it.second) }
+        val wasReady = if (again) readAhead?.readyMs ?: 0L else 0L
         tLinks++
         armStartWatch(l)
         fillBytes0 = ParallelHttpDataSource.received.get()
@@ -1497,6 +1504,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 // 1.9.248: lo que ya está entero en el disco no se vuelve a bajar en memoria
                 prefetcher.skip = { VideoStart.fullyCached(this, it) }
             }
+            ra.seed(wasReady) // la barra no se vacía mientras se vuelve a contar
             ra.start()
         } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
@@ -1576,7 +1584,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     // 06-12 (GnulaHD se pegaba): las listas que el reproductor lee del DISCO (las dejó ahí el arranque en
                     // paralelo) también se avisan al adelanto (HlsPrefetcher → ReadAhead); antes solo las de internet y el
                     // adelanto quedaba sin nada que bajar. Nuve+ no (su adelanto usa la lista del reproductor: REGLA 4)
-                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> pf.onPlaylist(u, t) } else up }
+                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> if (t.contains("#EXT-X-STREAM-INF")) { if (u == l.url) keptMaster = u to t } else pf.onPlaylist(u, t) } else up }
                     // 15-12 (REGLA 8): las listas de trozos de películas y series llevan la marca de trozos independientes
                     // (saltos al trozo de adelante o de atrás y sin bajar un trozo de más al cambiar de calidad; HlsVodFix)
                     .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up }
@@ -2655,7 +2663,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             next(); return
         }
         val shown = tgGone || (l != null && l.url == playedUrl && playedItem == itemKey())
-        if (l != null && (position > 3000 || resumed || shown) && reconnects < RECONNECTS) {
+        // 29-12: el servidor rechaza este enlace (venció): reabrirlo otra vez da lo mismo, se pide uno nuevo al tiro
+        val gone = generateSequence(error.cause) { it.cause }.take(5).filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode in setOf<Int?>(401, 403, 410) && reconnects >= 1
+        if (loaded || resumed) dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reabre-visto", "${itemKey()} ${source ?: "?"}: ${error.errorCodeName} ${error.cause?.message?.take(90) ?: ""} · vez ${reconnects + 1} · fuera ${if (leftAt > 0) (startedAt - leftAt) / 1000 else -1} s, volvió hace ${(SystemClock.elapsedRealtime() - startedAt) / 1000} s · disco ${(readAhead?.readyMs ?: 0) / 1000} s · ${android.os.Build.MODEL}")
+        if (l != null && (position > 3000 || resumed || shown) && !gone && reconnects < RECONNECTS) {
             reconnects++
             showStatus("Reconectando…")
             playErrors.add("${source ?: "?"}: se cortó ya visto (${error.errorCodeName}); se reabre")
@@ -4832,7 +4843,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         HlsVodFix.init(this)
         val up = VideoStart.wrap(this, DataSource.Factory { ParallelHttpDataSource(lat.ua, lat.headers, downloads, pf, http.createDataSource()) })
             // Del latino solo se usa el sonido: si trae varias calidades, la liviana
-            .let { MasterTrim.wrap(it, lat.url, SpaPick.known(lat.url) ?: lat.latino ?: latinoHint, 480) }.let { u -> PlaylistTap.wrap(u) { a, t -> pf.onPlaylist(a, t) } }.let { HlsVodFix.wrap(it) }
+            .let { MasterTrim.wrap(it, lat.url, SpaPick.known(lat.url) ?: lat.latino ?: latinoHint, 480) }.let { u -> PlaylistTap.wrap(u) { a, t -> if (!t.contains("#EXT-X-STREAM-INF")) pf.onPlaylist(a, t) } }.let { HlsVodFix.wrap(it) }
         val src = DefaultMediaSourceFactory(this).setDataSourceFactory(up).createMediaSource(MediaItem.Builder().setUri(lat.url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         return androidx.media3.exoplayer.source.MergingMediaSource(false, false,
             androidx.media3.exoplayer.source.FilteringMediaSource(en, C.TRACK_TYPE_VIDEO),
@@ -5413,7 +5424,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     override fun onStart() {
         super.onStart()
-        started = true
+        started = true; readAhead?.away = false
         startedAt = SystemClock.elapsedRealtime()
         ui.post(ticker)
         ui.removeCallbacks(bgRelease)
@@ -5421,7 +5432,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (bgKept) {
             bgKept = false
             val p = player
-            if (p != null && !failed) { resumeOnStart = false; p.playWhenReady = true; return }
+            if (p != null && !failed) {
+                // Lo que venía bajando murió con la app atrás: se corta y se pide por conexiones nuevas (el reproductor lo esperaba)
+                if (SystemClock.elapsedRealtime() - leftAt > 15_000) { readAhead?.wakeUp(); Net.videoFresh() }
+                resumeOnStart = false; p.playWhenReady = true; return
+            }
             if (p == null && link == null && !resumeOnStart) return // el enlace aún no llega: play() lo empieza
         }
         // Al volver a la app: el mismo enlace en el mismo punto (sin pedir nada a la API); si venció, onError pide
@@ -5455,7 +5470,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // (antes se soltaba siempre y al volver se abría de nuevo). Un canal en vivo no: vuelve al vivo
         val ended = player?.playbackState == Player.STATE_ENDED
         if (!failed && !isFinishing && (!loaded || (player != null && !ended && !req.optBoolean("live")))) {
-            bgKept = true
+            bgKept = true; leftAt = SystemClock.elapsedRealtime()
+            readAhead?.away = true // primero lo que solo está en la memoria: si Android suelta el reproductor, queda en el disco
             player?.let { if (it.currentPosition > 0) position = it.currentPosition; it.playWhenReady = false }
             ui.removeCallbacks(bgRelease)
             ui.postDelayed(bgRelease, bgKeepMs())

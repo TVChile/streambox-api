@@ -73,10 +73,24 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         private val fetching = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
         @androidx.annotation.VisibleForTesting @Volatile internal var testTight: Boolean? = null // pruebas: «falta espacio»
 
-        fun awaitIfFetching(uri: String, maxMs: Long) {
-            fetching[uri]?.let { runCatching { it.await(maxMs, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+        /** [got]: cuánto hay bajado; si en 4 s no llegó nada más (conexión muerta), no se espera y lo pide el reproductor. */
+        fun awaitIfFetching(uri: String, maxMs: Long, got: () -> Long = { -1 }) {
+            val f = fetching[uri] ?: return
+            val end = System.nanoTime() + maxMs * 1_000_000; var last = got(); var at = System.nanoTime()
+            while (System.nanoTime() < end) {
+                if (runCatching { f.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(true)) return
+                val now = got(); if (now != last) { last = now; at = System.nanoTime() } else if (now >= 0 && System.nanoTime() - at > 4_000_000_000L) return
+            }
         }
     }
+
+    /** La app quedó atrás: primero se baja lo que solo tiene el reproductor en su memoria. */
+    @Volatile var away = false
+        set(v) { field = v; if (v) synchronized(wake) { wake.notifyAll() } }
+    /** El mismo enlace otra vez: la barra parte en lo que ya había hasta que se cuente de nuevo. */
+    fun seed(ms: Long) { readyMs = ms }
+    /** Al volver a la app: lo que venía en camino se corta (la conexión murió) y se pide de nuevo. */
+    fun wakeUp() { inflight.values.forEach { it.first.cancel() }; inflight.keys.forEach { fetching.remove(it)?.countDown() }; synchronized(wake) { wake.notifyAll() } }
 
     /** Hasta dónde (ms) está bajado de corrido desde lo que se ve: la 2.ª barra del reproductor. */
     @Volatile var readyMs = 0L
@@ -275,6 +289,9 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             inflight.entries.sortedBy { it.value.second }.drop(max).forEach { it.value.first.cancel() }
         }
         var launched = false
+        // 29-12: el hueco de lo que solo está en la memoria del reproductor se llena apenas hay 2 min listos por delante o si la app
+        // quedó atrás (antes recién con TODO lo demás bajado: si no cabía entera, nunca)
+        if (inflight.size < max && (away || readyMs - positionMs > 120_000) && fillGap()) nearGap(from)?.let { launch(it); launched = true }
         // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
         while (inflight.size < max && !stopped) {
             val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
@@ -295,6 +312,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // Con trozos en camino no se espera los 2 s de siempre: se despierta apenas termine uno
         return launched
     }
+
+    private fun nearGap(until: Long) = lists.values.toList().mapNotNull { segs ->
+        segs.firstOrNull { it.startMs + it.durMs > positionMs && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && !gaveUp(it.uri) }
+    }.minByOrNull { it.startMs }
 
     // Baja un trozo HLS entero al disco, por su propia conexión
     private fun launch(next: Seg, key: String? = null) {
@@ -395,6 +416,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private fun updateReady() {
         val pos = positionMs
         if (hls) {
+            if (lists.isEmpty()) return // aún no se leen las listas: vale lo de antes (seed)
             var ready = -1L
             for (segs in lists.values.toList()) {
                 // 1.9.254: desde donde termina lo que el reproductor ya tiene en memoria (antes desde lo que se ve: como

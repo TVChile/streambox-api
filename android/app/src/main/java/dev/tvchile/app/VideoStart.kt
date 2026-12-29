@@ -76,7 +76,7 @@ object VideoStart {
     fun wrap(ctx: Context, upstream: DataSource.Factory): DataSource.Factory = DataSource.Factory {
         val up = upstream.createDataSource()
         val c = CacheDataSource(cache(ctx), up, androidx.media3.datasource.FileDataSource(), null, CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR, diskMeter)
-        NetOnlyMeter(c, up)
+        NetOnlyMeter(c, up) { u -> cache(ctx).getCachedBytes(u, 0, Long.MAX_VALUE) }
     }
 
     // 1.9.278 (medición del arranque): cuánto leyó el reproductor del disco (comienzo guardado / adelanto). Lo pone a cero
@@ -87,11 +87,11 @@ object VideoStart {
         override fun onCacheIgnored(reason: Int) {}
     }
 
-    private class NetOnlyMeter(private val inner: DataSource, private val net: DataSource) : DataSource {
+    private class NetOnlyMeter(private val inner: DataSource, private val net: DataSource, private val got: (String) -> Long = { -1 }) : DataSource {
         override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = net.addTransferListener(transferListener)
         override fun open(dataSpec: DataSpec): Long {
             // 1.9.274: si el adelanto ya está bajando este trozo, se espera (máx. 30 s) y se lee del disco
-            dev.tvchile.app.ReadAhead.awaitIfFetching(dataSpec.uri.toString(), 30_000)
+            dataSpec.uri.toString().let { u -> dev.tvchile.app.ReadAhead.awaitIfFetching(u, 30_000) { got(u) } }
             // 1.9.278: si el comienzo guardado está bajando esta misma lista, se espera (máx. 8 s) en vez de pedirla aparte
             awaitPrecacheList(dataSpec.uri.toString(), 8_000)
             // 22-11: si el arranque en paralelo (kickstart) está bajando esto mismo, se espera y se lee del disco

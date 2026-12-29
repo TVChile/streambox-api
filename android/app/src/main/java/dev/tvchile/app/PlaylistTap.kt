@@ -52,7 +52,7 @@ class PlaylistTap(private val inner: DataSource, private val onPlaylist: (String
         try { inner.close() } finally {
             if (b != null && u != null && b.size() > 0) runCatching {
                 val text = b.toString(Charsets.UTF_8.name())
-                if (text.contains("#EXTINF")) onPlaylist(u.toString(), text)
+                if (text.contains("#EXTINF") || text.contains("#EXT-X-STREAM-INF")) onPlaylist(u.toString(), text)
             }
         }
     }

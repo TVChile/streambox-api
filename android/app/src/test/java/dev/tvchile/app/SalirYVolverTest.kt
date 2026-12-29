@@ -85,6 +85,7 @@ class SalirYVolverTest {
 
     @org.junit.After fun limpiaDecodificadores() {
         androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache()
+        HostGate.forget(); ParallelHttpDataSource.forgetWide() // los 403 de una prueba no frenan a la otra
         HostSpeed.clear() // lo medido del servidor local no queda para otras pruebas (MasterTrimTest parte según eso)
     }
 
@@ -131,7 +132,11 @@ class SalirYVolverTest {
                 }
             }
             fun enDisco() = (0 until 30).count { i -> VideoStart.cache(ctx).keys.any { "/pre/s$i.ts" in it && ":$port/" in it } }
-            run(40_000) { f(act, "loaded") == true && pos(act) > 2_000 && ready() >= 59_000 && enDisco() >= 28 }
+            run(40_000) {
+                // el reloj de mentira corre más que el de verdad: se queda cerca del comienzo hasta que esté todo bajado
+                if (pos(act) > 5_000 && enDisco() < 30) (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).seekTo(500)
+                f(act, "loaded") == true && pos(act) > 2_000 && ready() >= 59_000 && enDisco() >= 30
+            }
             val diag = { "pos=${pos(act)} listo=${ready()} disco=${enDisco()} errores=${f(act, "playErrors")} pedidos=${srv.paths}" }
             assertTrue("no se bajó todo por adelantado, tampoco lo que tenía el reproductor en memoria · ${diag()}", enDisco() >= 28 && ready() >= 59_000)
 
@@ -156,7 +161,6 @@ class SalirYVolverTest {
             assertEquals("volvió a pedir video · ${diag()}", pedidos, srv.paths.count { "/pre/" in it })
 
             (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).seekTo(at) // lejos del final
-            run(500) { false }
             // 2) Mucho rato fuera (se suelta el reproductor): se abre de nuevo, pero desde lo que está en el disco
             c.pause().stop()
             repeat(20) { loop.idle(); Thread.sleep(25) }
@@ -167,6 +171,53 @@ class SalirYVolverTest {
             run(15_000) { f(act, "player") != null && f(act, "loaded") == true && ready() >= 59_000 && pos(act) > at }
             assertTrue("la barra perdió lo precargado · ${diag()}", ready() >= 59_000)
             assertEquals("volvió a bajar trozos · ${diag()}", pedidos, srv.paths.count { "/pre/" in it })
+            c.pause().stop().destroy(); loop.idle()
+        } finally { VideoStart.testUnmetered = null; suelta.countDown(); srv.close() }
+    }
+
+    // 29-12 (el usuario con «Bob Esponja: La película» de NetMirror: «continúa el video y luego se pausa y la precarga aparece y
+    // desaparece»): al volver, la lista principal ya venció (403): cada reintento la pedía de nuevo y la barra se vaciaba
+    @Test fun alVolverConLaListaVencidaSigueDesdeElDisco() {
+        var port = 0; val vencida = java.util.concurrent.atomic.AtomicBoolean(false); val vuelve = java.util.concurrent.atomic.AtomicInteger()
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nvideo.m3u8\n".toByteArray()
+        val srv = Srv { path, out, s ->
+            when {
+                path.startsWith("/v1/series/tt7440726/play") -> { vuelve.incrementAndGet(); send(out, s, "application/json", play(port, "127.0.0.1", "pre", 0, 0)) }
+                vencida.get() && path.startsWith("/pre/") -> { out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); s.close() }
+                path == "/pre/lista.m3u8" -> send(out, s, "application/vnd.apple.mpegurl", master)
+                path.startsWith("/pre/") -> video(path, out, s) { false }
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = srv.port; VideoStart.testUnmetered = true
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, intent(ctx, port)).setup(); val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            fun ready() = (f(act, "readAhead") as? ReadAhead)?.readyMs ?: 0L
+            fun run(ms: Long, ok: () -> Boolean) { val t = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < t && !ok()) {
+                f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }
+                (f(act, "readAhead") as? ReadAhead)?.onFirstFrame(); loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(40) } }
+            fun enDisco() = (0 until 30).count { i -> VideoStart.cache(ctx).keys.any { "/pre/s$i.ts" in it && ":$port/" in it } }
+            run(40_000) {
+                // el reloj de mentira corre más que el de verdad: se queda cerca del comienzo hasta que esté todo bajado
+                if (pos(act) > 5_000 && enDisco() < 30) (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).seekTo(500)
+                f(act, "loaded") == true && pos(act) > 2_000 && ready() >= 59_000 && enDisco() >= 30
+            }
+            assertTrue("no se bajó todo: ${enDisco()} ${ready()}", enDisco() >= 28)
+            (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).seekTo(6_000)
+            c.pause().stop(); repeat(20) { loop.idle(); Thread.sleep(25) }
+            act.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE); loop.idle()
+            assertEquals("no soltó el reproductor", null, f(act, "player"))
+            // En NetMirror la lista principal sale de la memoria de la carrera (MasterMemo): nunca queda en el disco
+            VideoStart.cache(ctx).keys.filter { it.endsWith(":$port/pre/lista.m3u8") }.forEach { VideoStart.cache(ctx).removeResource(it) }
+            vencida.set(true); val antes = vuelve.get(); val desde = srv.paths.size
+            val at = f(act, "position") as Long
+            c.restart().resume()
+            var vacia = 0; run(15_000) { if (f(act, "player") != null && ready() < 50_000) vacia++; ready() >= 50_000 && pos(act) > at + 1_500 }
+            val diag = "pos=${pos(act)} listo=${ready()} vacía=$vacia errores=${f(act, "playErrors")} plays=${vuelve.get() - antes} pedidos=${srv.paths.drop(desde)}"
+            assertTrue("no siguió (iba en $at) · $diag", pos(act) > at + 1_500)
+            assertEquals("volvió a la API · $diag", 0, vuelve.get() - antes)
+            assertEquals("la barra se vació · $diag", 0, vacia)
             c.pause().stop().destroy(); loop.idle()
         } finally { VideoStart.testUnmetered = null; suelta.countDown(); srv.close() }
     }
