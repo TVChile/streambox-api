@@ -6,7 +6,7 @@
 //    «cuánta voz hay» cada 40 ms y se busca cómo correr cada subtítulo para que sus frases caigan sobre las voces. Con ~100 s
 //    casi siempre basta: la voz la reconoce Silero VAD (red chica y libre, licencia MIT, (c) Silero Team; aquí corre con código
 //    propio y sus pesos en voz.bin, 252 KB, que se bajan de la web la 1.ª vez). Sin él, sirve igual pero pide más sonido.
-// 3. Se usa el que calce sin dudas; si ninguno, no se muestra nada corrido: se avisa que no hay.
+// 3. 29-12: se muestra AL TIRO el que mejor calza según los demás subtítulos (guess) y lo de arriba lo confirma o corrige.
 // Solo listas HLS (los archivos MKV/MP4 no se pueden leer por partes desde la página). 0 pedidos a la API.
 var SubSync = (function () {
   var HOP = 0.04, STEP = 0.12, SPAN = 90, MIN_SURE = 1.7, NEAR = 3, NEAR_SURE = 1.25, MIN_Z = 0.1, MAX_SUBS = 10;
@@ -159,6 +159,52 @@ var SubSync = (function () {
     });
   }
 
+  // ---------- calce al instante (29-12) ----------
+  // «Tiene que ser prácticamente instantáneo». Las copias que hay de un título se hicieron para los mismos pocos masters: las
+  // que coinciden entre sí en los tiempos llevan la hora de la película de verdad. Se compara cada una con las demás (español
+  // e inglés juntos: los turnos de habla son los mismos), tal cual y pasada de 25 a 23,976 cuadros, y va primero la que
+  // más respaldo tiene y cabe en el largo del video. Se muestra AL TIRO; el sonido solo la confirma o la corrige (refine).
+  // Medido el 29-12 con 20 títulos: 15 a menos de 1 s sin escuchar nada; otros 4 con 1 a 3 pedazos de 15 s; uno no tiene ninguno que sirva.
+  var PAL = 25 / 23.976, SURE = 4, WEAK = 2.5, FAR = 2.2;
+  function hit(a, b, o, tol) { // qué parte de los comienzos de a tiene uno de b a menos de tol
+    for (var i = 0, j = 0, n = 0; i < a.length; i++) { var t = a[i] + o; while (j < b.length && b[j] < t - tol) j++; if (j < b.length && b[j] <= t + tol) n++; }
+    return n / Math.max(1, Math.min(a.length, b.length));
+  }
+  // subs: [{ l, u, c }] → las posibles en ese idioma, la mejor primero: [{ x: sub, r: velocidad, w: respaldo }]
+  function guess(subs, lang, dur) {
+    var H = [];
+    subs.forEach(function (x) {
+      var n = x.c.length; if (n < 40) return; var end = x.c[n - 1].s;
+      [1, PAL].forEach(function (r) { if (end * r < dur + (r === 1 ? 60 : 5) && end * r > dur * 0.6) H.push({ x: x, r: r, w: 0, s: x.c.map(function (c) { return c.s * r; }) }); });
+    });
+    H.forEach(function (h) {
+      H.forEach(function (g) { if (g.x !== h.x) h.w += Math.max(0, (hit(h.s, g.s, 0, 0.5) - 0.35) / 0.65) * (g.r === 1 ? 1 : 0.4); });
+      if (h.r !== 1) { h.w -= 0.5; return; }
+      if (h.s[h.s.length - 1] > dur + 5) h.w = h.w * 0.3 - 0.5; // sigue hablando después del final
+      // Existe la misma a velocidad de cine y también cabe: esta es de una copia acelerada
+      if (h.s[h.s.length - 1] * PAL >= dur + 5) return;
+      var a = h.s.map(function (t) { return t * PAL; }), m = 0;
+      H.forEach(function (g) { if (g.x !== h.x && g.r === 1) for (var o = -1.5; o <= 1.5; o += 0.5) m = Math.max(m, hit(a, g.s, o, 0.3)); });
+      if (m > 0.4) h.w *= 0.3;
+    });
+    // Con el mismo respaldo, en español gana la que suena latina
+    H = H.filter(function (h) { return h.x.l === lang; });
+    H.forEach(function (h) { h.v = h.w + (lang === 'es' ? Math.max(-20, Math.min(20, latin(h.x.c))) / 40 : 0); h.s = null; });
+    return H.sort(function (a, b) { return b.v - a.v; }).slice(0, 8);
+  }
+  // Con lo escuchado hasta ahora: ¿sigue siendo la que se ve (cur), un poco corrida, u otra? Correrla poco cuesta poco; saltar
+  // a otra hora distinta, harto. → { cur, best } (S = parecido con las voces + respaldo; t = solo el parecido)
+  function refine(wins, hyps, dur, cur) {
+    var RR = [1, 0.999, 1.001], sec = 0, best = null; wins.forEach(function (w) { sec += w.sec; }); var k = Math.sqrt(sec);
+    function lines(h) { if (!h.a) { var u = h.x.c.filter(function (c) { return !SOUND.test(c.t.trim()); }); h.a = u.map(function (c) { return c.s; }); h.b = u.map(function (c) { return Math.min(c.e, c.s + 0.6 + 0.07 * c.t.length); }); } }
+    function rate(h, r, o) { lines(h); var t = score(wins, h.a, h.b, h.r * r, o) * k; return { h: h, r: r, o: o, t: t, S: t + Math.min(h.w, 4) * 0.35 - gap(Math.abs(o + (r - 1) * dur / 2)) - (r !== 1 ? 0.3 : 0) }; }
+    function gap(a) { return a <= 5.5 ? Math.min(1.5, a * 0.4) : FAR; }
+    hyps.forEach(function (h) { RR.forEach(function (r) { for (var i = -25; i <= 25; i++) { var x = rate(h, r, i * 0.2); if (!best || x.S > best.S) best = x; } });
+      for (var i = 6; i <= 30; i += 0.3) for (var g = -1; g < 2; g += 2) { var x = rate(h, 1, g * i); if (x.S > best.S) best = x; } });
+    var now = rate(cur.h, cur.r, cur.o), far = cur.h === best.h ? Math.abs((best.r - now.r) * dur / 2 + best.o - now.o) > 2 : now.t < best.t - 1;
+    return { cur: best.S > now.S + (far ? 1.5 : 0.5) ? best : now, best: best };
+  }
+
   // ---------- textos ----------
   function secs(t) { var m = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})/.exec(t || ''); return m ? (+m[1] || 0) * 3600 + m[2] * 60 + +m[3] + (m[4] + '00').slice(0, 3) / 1000 : null; }
   var AD = /opensubtitles|subdivx|subscene|tusubtitulo|addic7ed|yify|yts\.|www\.|https?:\/\/|sincronizad[oa] por|subt[ií]tulos? (?:por|de|descargados?)|traducid[oa] por|synced|subtitles? by|corrected by/i;
@@ -194,6 +240,16 @@ var SubSync = (function () {
   function cuesOf(url) {
     if (texts[url]) return Promise.resolve(texts[url]);
     return fetchText(url).then(function (t) { return (texts[url] = parse(t)); }, function () { return []; });
+  }
+  // Los textos de un título, todos a la vez (español e inglés). Al abrir el panel ya se van bajando: al elegir, salen al tiro.
+  // Los que tardan más de 2,5 s no se esperan
+  var warms = {};
+  function warm(key) {
+    return warms[key] || (warms[key] = list(key).then(function (l) {
+      var all = [], jobs = [];
+      ['es', 'en'].forEach(function (g) { ((l && l[g]) || []).forEach(function (u) { jobs.push(cuesOf(u).then(function (c) { if (c.length) all.push({ l: g, u: u, c: c }); })); }); });
+      return Promise.race([Promise.all(jobs), wait(2500).then(function () { return all.length ? 0 : Promise.all(jobs); })]).then(function () { if (!all.length || all.length < jobs.length) delete warms[key]; return all.slice(); });
+    }));
   }
   function fetchText(url) {
     return new Promise(function (ok, no) {
@@ -273,51 +329,67 @@ var SubSync = (function () {
     });
   }
 
-  // o = { key, lang, url, master, audio, duration, copy, bytes(url) → Promise<ArrayBuffer>, text(url), allow() → bool, progress(pct), alive() → bool }
-  // → Promise<{ cues (ya calzadas, { s, e, t }) } | null>
+  // o = { key, lang, url (null = no se puede escuchar aparte), master, audio, duration, copy, bytes(url) → Promise<ArrayBuffer>,
+  //       text(url), allow() → bool, alive() → bool, show({ cues, rate, offset }), shared, share }
+  // show se llama AL TIRO con el que calza según los demás subtítulos, y otra vez solo si el sonido dice que hay que corregirlo.
+  // → Promise<lo último mostrado | null> cuando ya no hay nada más que revisar
   function find(o) {
-    var store = 'subsync', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {};
+    var store = 'subsync', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {}, last = null;
     try { saved = JSON.parse(localStorage.getItem(store) || '{}'); } catch (e) {}
-    function done(cues, f) { return { cues: cues.map(function (c) { return { s: c.s * f.rate + f.offset, e: c.e * f.rate + f.offset, t: c.t }; }), rate: f.rate, offset: f.offset }; }
-    // Lo que otro equipo ya calzó con esta misma copia del video también sirve (o.shared)
-    var mine = saved[id] ? Promise.resolve(saved[id]) : o.shared ? o.shared(o.key + '|' + o.copy + '|' + Math.floor(o.duration)).then(function (f) { f = f && f[o.lang]; return f ? { u: f[0], r: f[1], o: f[2] } : null; }).catch(function () { return null; }) : Promise.resolve(null);
-    var before = mine.then(function (g) { return !g ? null : cuesOf(g.u).then(function (c) { return c.length ? done(c, { rate: g.r, offset: g.o }) : null; }); });
-    return before.then(function (r) {
+    function show(cues, rate, off) {
+      if (!o.alive()) return last;
+      last = { cues: cues.map(function (c) { return { s: c.s * rate + off, e: c.e * rate + off, t: c.t }; }), rate: rate, offset: off };
+      if (o.show) o.show(last); return last;
+    }
+    // Lo que ya se calzó con esta misma copia del video, aquí o en otro equipo (o.shared)
+    var mine = saved[id] ? Promise.resolve(saved[id]) : o.shared ? Promise.race([wait(1500), o.shared(o.key + '|' + o.copy + '|' + Math.floor(o.duration)).then(function (f) { f = f && f[o.lang]; return f ? { u: f[0], r: f[1], o: f[2] } : null; }).catch(function () { return null; })]) : Promise.resolve(null);
+    var texts = warm(o.key);
+    return mine.then(function (g) { return !g ? null : cuesOf(g.u).then(function (c) { return c.length ? show(c, g.r, g.o) : null; }); }).then(function (r) {
       if (r) return r;
-      var subs = [];
-      return list(o.key).then(function (l) { return Promise.all(((l && l[o.lang]) || []).map(function (u) { return cuesOf(u).then(function (c) { return { u: u, c: c }; }); })); }).then(function (all) {
-        subs = all.filter(function (x) { var c = x.c, z = c.length && c[c.length - 1].s; return c.length >= 40 && z > o.duration * 0.6 && z < o.duration * 1.25 + 120; });
-        return subs.length ? loadNet(o).then(function () { return listen(o); }) : [];
-      }).then(function (segs) {
-        if (!segs.length || o.duration < 300) return null;
-        // Pedazos de trozos enteros (15 s o más): 8 repartidos por toda la película y otros 8 entremedio por si hacen falta
-        var plan = []; [0.3, 0.75].forEach(function (x) { [4, 1, 6, 3, 0, 5, 2, 7].forEach(function (i) { plan.push((0.03 + 0.92 * (i + x) / 8) * o.duration); }); });
-        var tried = 0, wins = [], k = 0, fails = 0;
-        function turn() {
-          if (!o.alive()) return null;
-          if (k >= plan.length || fails > 3) return null;
-          return hear(o, segs, plan[k++], function (f) { o.progress(pct(k - 1 + f)); }).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
-            if (!o.alive()) return null;
-            var sec = 0; wins.forEach(function (w) { sec += w.sec; });
-            if (sec < 90 || sec < tried + 28 && k < plan.length) return turn();
-            tried = sec;
-            var good = [], i = 0;
-            return (function each() {
-              if (i >= subs.length || !o.alive()) return Promise.resolve();
-              var x = subs[i++]; return align(wins, x.c).then(function (f) { if (f.sure) good.push({ x: x, f: f }); return each(); });
-            })().then(function () {
-              if (!good.length) return turn();
-              var top = Math.max.apply(null, good.map(function (g) { return g.f.z; }));
-              good.forEach(function (g) { g.v = g.f.z < top * 0.75 ? 0 : g.f.z + (o.lang === 'es' ? Math.max(-20, Math.min(20, latin(g.x.c))) / 400 : 0); });
-              good.sort(function (a, b) { return b.v - a.v; });
-              var b = good[0];
-              try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: b.x.u, r: b.f.rate, o: b.f.offset }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
-              if (o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: o.lang, u: b.x.u, r: b.f.rate, o: b.f.offset }); } catch (e) {}
-              return done(b.x.c, b.f);
-            });
-          });
+      return texts.then(function (subs) {
+        var hyps = guess(subs, o.lang, o.duration); if (!hyps.length || !o.alive()) return null;
+        var cur = { h: hyps[0], r: 1, o: 0 }, shown = null;
+        // Se cambia lo que se ve solo si es otro texto o se corre más de 0,15 s en alguna parte
+        function put(sure) {
+          var c = cur, rate = c.h.r * c.r;
+          if (!shown || shown.h !== c.h || Math.abs(c.o - shown.o) > 0.15 || Math.abs((c.r - shown.r) * o.duration + c.o - shown.o) > 0.15) { shown = c; show(c.h.x.c, rate, c.o); }
+          if (!sure) return;
+          var u = c.h.x.u;
+          try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: u, r: rate, o: c.o }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
+          if (sure === 1 && o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: o.lang, u: u, r: rate, o: c.o }); } catch (e) {}
         }
-        return turn();
+        put(0);
+        if (o.duration < 300 || !o.url) return last;
+        return loadNet(o).then(function () { return listen(o); }).then(function (segs) {
+          if (!segs.length) return last;
+          // Pedazos de trozos enteros (15 s o más): 8 repartidos por toda la película y otros 8 entremedio por si hacen falta
+          var plan = [], wins = [], k = 0, fails = 0, best = null; [0.3, 0.75].forEach(function (x) { [4, 1, 6, 3, 0, 5, 2, 7].forEach(function (i) { plan.push((0.03 + 0.92 * (i + x) / 8) * o.duration); }); });
+          function turn() {
+            if (!o.alive() || fails > 3) return last;
+            if (k >= plan.length) return end();
+            return hear(o, segs, plan[k++]).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
+              if (!o.alive()) return last;
+              if (!wins.length) return turn();
+              var f = refine(wins, hyps, o.duration, cur); cur = f.cur; best = f.best;
+              if (wins.length >= 3 && best.S > SURE && cur.h) { put(1); return last; }
+              put(0);
+              // Con 2 min escuchados y nada claro: puede que todos vengan corridos. Se busca en ±90 s, uno por uno
+              return wins.length === 8 && best.t < WEAK ? wide().then(function (y) { return y ? last : turn(); }) : turn();
+            });
+          }
+          function wide() {
+            var i = 0, good = null, tried = [];
+            return (function each() {
+              while (i < hyps.length && tried.indexOf(hyps[i].x) >= 0) i++;
+              if (i >= hyps.length || !o.alive()) return Promise.resolve(!!good);
+              var h = hyps[i]; tried.push(h.x);
+              return align(wins, h.x.c).then(function (f) { if (f.sure && (!good || f.z > good.z)) { good = f; cur = { h: { x: h.x, r: f.rate, w: 0 }, r: 1, o: f.offset }; } return each(); });
+            })().then(function (y) { if (y) put(1); return y; });
+          }
+          // Escuchado todo: lo que se ve no calza con ninguna voz → no se deja uno corrido
+          function end() { if (best && best.S < 2) { if (o.show) o.show(null); return null; } put(best && best.S >= 3.2 ? 2 : 0); return last; }
+          return turn();
+        });
       });
     });
   }
@@ -329,9 +401,7 @@ var SubSync = (function () {
       return segments(t, u || o.url);
     }).catch(function () { return []; });
   }
-  // Casi siempre bastan 6 o 7 pedazos: hasta ahí avanza parejo y después lento
-  function pct(h) { return Math.min(95, h < 7 ? h * 12 : 84 + (h - 7) * 1.2); }
-  function hear(o, segs, from, part) {
+  function hear(o, segs, from) {
     var j = 0, sum = 0, use = []; while (j < segs.length - 1 && segs[j].t + segs[j].d <= from) j++;
     while (j < segs.length && sum < 14) { use.push(segs[j]); sum += segs[j++].d; }
     var q = [], v = [], i = 0, maps = {}, got = [];
@@ -340,7 +410,6 @@ var SubSync = (function () {
     // El trozo siguiente se va bajando mientras se lee este (dos conexiones)
     function load(j) { if (use[j] && !got[j]) { got[j] = o.bytes(use[j].u); got[j].catch(function () {}); } return got[j]; }
     function next() {
-      part(i / use.length);
       if (i >= use.length || !o.alive()) return Promise.resolve();
       var at = i, s = use[i++];
       return free().then(function () { return s.map ? (maps[s.map] = maps[s.map] || o.bytes(s.map)) : null; }).then(function (m) {
@@ -359,6 +428,6 @@ var SubSync = (function () {
   }
 
   function keyOf(type, id, season, episode) { return !/^tt\d+$/.test(id || '') ? null : type === 'series' ? (episode ? 'series/' + id + ':' + season + ':' + episode : null) : 'movie/' + id; }
-  return { find: find, list: list, known: function (k) { return lists[k] || null; }, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
+  return { find: find, list: list, warm: warm, guess: guess, refine: refine, known: function (k) { return lists[k] || null; }, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
 })();
 if (typeof window !== 'undefined') window.SubSync = SubSync;

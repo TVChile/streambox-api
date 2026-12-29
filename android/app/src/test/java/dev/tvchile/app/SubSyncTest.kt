@@ -97,8 +97,13 @@ class SubSyncTest {
             VoiceScout(ctx, MediaItem.fromUri("${h.url}/a.wav"), DefaultMediaSourceFactory(ctx).setDataSourceFactory(DefaultHttpDataSource.Factory()), VoiceScout.spread(1_190_000L).drop(skip), false, w, e) }
         fun until(ms: Long = 30_000, ok: () -> Boolean) { val t0 = System.currentTimeMillis(); while (!ok() && System.currentTimeMillis() - t0 < ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) } }
         fun shown(): String { val f = androidx.media3.ui.SubtitleView::class.java.getDeclaredField("cues").apply { isAccessible = true }; return (f.get(view) as List<*>).joinToString { (it as androidx.media3.common.text.Cue).text.toString() } }
-        open(); ext.choose("es"); until { ExtSubs.Status.READY in seen }
-        assertTrue("$seen", ExtSubs.Status.READY in seen)
+        fun <T> f(n: String): T { @Suppress("UNCHECKED_CAST") return ExtSubs::class.java.getDeclaredField(n).apply { isAccessible = true }.get(ext) as T }
+        // Sale al tiro (sin escuchar nada) y después queda en el bueno, que venía a otra velocidad y corrido 6 s
+        val t0 = System.currentTimeMillis(); open(); ext.choose("es"); until { ExtSubs.Status.READY in seen }
+        println("a la vista en ${System.currentTimeMillis() - t0} ms"); assertTrue("$seen", ExtSubs.Status.READY in seen); assertTrue(System.currentTimeMillis() - t0 < 4000)
+        until { f<List<*>?>("hyps") == null }
+        assertNull("no se confirmó", f<List<*>?>("hyps")); val fit = f<SubSync.Fit>("fit")
+        assertEquals("${fit.rate} ${fit.offset}", 600.0, fit.at((600.0 - 6) / (25 / 23.976)), 0.5)
         val c = turns[150]; pos = ((c.s + c.e) / 2 * 1000).toLong(); until(300) { false }
         assertTrue(shown(), shown().startsWith("frase 1")); assertTrue(shown().contains(c.text))
         pos = ((c.e + turns[151].s) / 2 * 1000).toLong(); if (turns[151].s - c.e > 1) { until(300) { false }; assertEquals("", shown()) }
@@ -107,7 +112,7 @@ class SubSyncTest {
         assertTrue(ExtSubs.Status.READY in seen); assertEquals(n, scouts)
         // En inglés solo hay uno que no es de esta película
         seen.clear(); ext.choose("en"); until { ExtSubs.Status.NONE in seen }
-        assertTrue("$seen", ExtSubs.Status.NONE in seen && ExtSubs.Status.READY !in seen); assertFalse(ext.on)
+        assertTrue("$seen", ExtSubs.Status.NONE in seen); assertFalse(ext.on); assertEquals("", shown())
         ext.release(); h.s.close(); NetSubs.baseForTests = null
     }
 
@@ -145,8 +150,9 @@ class SubSyncTest {
             k.getDeclaredMethod("extOn", String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, "es", false)
             val ext = f<ExtSubs>("ext")
             assertTrue("no calzó (adelanto ${f<ReadAhead?>("readAhead")?.readyMs})", until(45_000) { ext.showing })
-            val fit = ExtSubs::class.java.getDeclaredField("fit").apply { isAccessible = true }.get(ext) as SubSync.Fit
-            assertEquals("${fit.z} ${fit.second} ${fit.rate}", -9.0, fit.offset, 0.3)
+            fun fit() = ExtSubs::class.java.getDeclaredField("fit").apply { isAccessible = true }.get(ext) as SubSync.Fit?
+            until(30_000) { fit()?.let { abs(it.offset + 9) < 0.35 } == true }
+            assertEquals(-9.0, fit()!!.offset, 0.35)
         } finally { a.finish(); h.s.close(); NetSubs.baseForTests = null; VideoStart.testUnmetered = null }
     }
 
@@ -173,6 +179,36 @@ class SubSyncTest {
             for (f in dir.listFiles()!!.filter { it.name.startsWith("$n.") && it.name.endsWith(".srt") }.sorted()) {
                 val c = SubSync.parse(String(SideSubs.toVtt(f.readBytes()))); val t = System.currentTimeMillis(); val x = SubSync.align(w, c)
                 println("${f.name} ${c.size} sure=${x.sure} z=%.3f 2º=%.3f r=%.4f o=%.2f latino=%.1f ${System.currentTimeMillis() - t} ms".format(x.z, x.second, x.rate, x.offset, SubSync.latinScore(c)))
+            }
+        }
+    }
+
+    // Las copias que coinciden entre sí llevan la hora de la película: esa va primero, sin escuchar nada
+    @Test fun alTiroElQueCoincideConLosDemas() {
+        fun t(l: String, u: String, rate: Double, off: Double) = SubSync.Text(l, u, moved(rate, off).filter { it.s > 0 })
+        val h = SubSync.guess(listOf(t("es", "corrido", 1.0, -20.0), t("es", "bueno", 1.0, 0.0), t("en", "e1", 1.0, 0.2), t("en", "e2", 1.0, -0.1), t("es", "pal", 25 / 23.976, 0.0)), "es", 1240.0)
+        assertTrue(h.first().x.url, h.first().x.url == "bueno" || h.first().x.url == "pal" && h.first().rate > 1.04)
+        assertTrue(h.none { it.x.lang == "en" })
+        // Una corrida de 20 s que va primero se corrige apenas se escucha un poco
+        val w = listOf(300, 780).map { win(it, 15) }; val bad = h.first { it.x.url == "corrido" && it.rate == 1.0 }
+        val (now, _) = SubSync.refine(w, h, 1240.0, SubSync.Pick(bad, 1.0, 0.0))
+        val c = moved(1.0, -20.0); assertEquals("${now.h.x.url} ${now.o}", 600.0, when (now.h.x.url) { "corrido" -> (600.0 + 20) * now.rate + now.o; "pal" -> 600 / (25 / 23.976) * now.rate + now.o; else -> 600 * now.rate + now.o }, 0.5)
+        assertTrue(c.isNotEmpty())
+    }
+
+    // Con títulos reales, solo a mano: -Psubsync=<carpeta con mu/*.json (dur, w: t/v/q, subs: l/c)>. Lo mismo que da subsync.js
+    @Test fun alTiroConTitulosReales() {
+        val fs = File(System.getProperty("subsync") ?: return, "mu").listFiles { f -> f.name.endsWith(".json") }?.sorted() ?: return
+        for (f in fs) {
+            val d = org.json.JSONObject(f.readText()); val dur = d.getDouble("dur")
+            fun fl(a: org.json.JSONArray) = FloatArray(a.length()) { a.getDouble(it).toFloat() }
+            val w = d.getJSONArray("w").let { a -> List(a.length()) { i -> a.getJSONObject(i).let { SubSync.Win(it.getDouble("t"), fl(it.getJSONArray("v")), fl(it.getJSONArray("q"))) } } }
+            val x = d.getJSONArray("subs").let { a -> List(a.length()) { i -> a.getJSONObject(i).let { s -> val c = s.getJSONArray("c"); SubSync.Text(s.getString("l"), s.getString("l") + i, List(c.length()) { k -> c.getJSONArray(k).let { SubSync.Cue(it.getDouble(0), it.getDouble(1), it.getString(3)) } }) } } }
+            for (l in listOf("es", "en")) {
+                val t0 = System.currentTimeMillis(); val h = SubSync.guess(x, l, dur); if (h.isEmpty()) continue; val ms = System.currentTimeMillis() - t0
+                var cur = SubSync.Pick(h[0], 1.0, 0.0); val out = StringBuilder("${f.name} $l ${h[0].x.url} ${"%.3f".format(h[0].rate)}"); var n = 0
+                for (k in 1..w.size) { val (a, b) = SubSync.refine(w.take(k), h, dur, cur); cur = a; out.append(" | ${a.h.x.url} %.4f %.1f".format(a.rate, a.o)); if (k >= 3 && b.s > SubSync.SURE) { n = k; break } }
+                println("$out listo $n $ms ms")
             }
         }
     }

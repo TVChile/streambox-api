@@ -95,8 +95,6 @@ class VoiceTap : BaseAudioProcessor() {
 @OptIn(UnstableApi::class)
 class VoiceScout(private val ctx: Context, private val item: MediaItem, private val sources: MediaSource.Factory, private val plan: List<Pair<Long, Long>>,
     private val lowest: Boolean, private val onWin: (SubSync.Win) -> Unit, private val onEnd: () -> Unit, private val cleanup: () -> Unit = {}) {
-    /** Tramos escuchados, contando lo que va del actual (2,4 = dos y casi medio). */
-    val heard: Double get() = at + (ear?.part ?: 0.0)
     private val ui = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var thread: HandlerThread? = null
@@ -169,7 +167,6 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
         private var genSeen = -1
 
         fun expect(g: Int, ms: Long) { want = (ms / SubSync.HOP_MS).toInt(); gen = g }
-        val part: Double get() = synchronized(this) { if (sent == gen || genSeen != gen || want <= 0) 0.0 else (v.size.toDouble() / want).coerceAtMost(1.0) }
         fun finish() { synchronized(this) { if (v.size * SubSync.HOP_MS >= 8_000) send() } }
         private fun send() { if (sent == gen) return; sent = gen; done(gen, SubSync.Win((start - offset) / 1e6, v.toFloatArray(), talk?.hops(v.size))) }
 

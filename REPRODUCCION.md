@@ -54,7 +54,7 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Colchón según el ritmo** (`nuveStartGate`): si el servidor entrega menos de lo que pide el video, se junta más antes
   de partir (8–20 s) en vez de partir y pegarse al segundo. Como el primer trozo suele llegar de golpe (el video parte
   antes de alcanzar a medir), desde el 16-12 se usa mientras tanto lo recordado del servidor (`priorGate`).
-- **No partir a ciegas** (29-12, 1.9.537): casi todas las trabadas de los reportes eran a los 2–9 s de partir. Mientras no se
+- **No partir a ciegas** (29-12, 1.9.538): casi todas las trabadas de los reportes eran a los 2–9 s de partir. Mientras no se
   pueda medir si el servidor alcanza se juntan 4 s (no 1,5); si alcanza de sobra (2 veces lo que pide) parte ya; justo
   (< 1,25), 8 s; menos, hasta 20 s. Lo que pide el video sale de la lista: antes se calculaba con todo lo que llegaba,
   también lo del adelanto, y a veces se esperaban 20 s sin motivo.
@@ -80,7 +80,7 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
     **ventana que avanza** (4 partes, ~5 MB; nunca el archivo entero en memoria), las siguientes directo a la dirección
     final (sin repetir los saltos del servidor), cada una comprobada (la parte pedida y entera). Vuelve sola a UNA
     conexión si el servidor no entrega por partes, no dice el tamaño o responde 403/429/503 con varias.
-- **Portero por servidor** (`HostGate.kt`, 29-12, 1.9.537; One Piece en mp4upload: 22 rechazos, «disco 0», trabado 32 s): un
+- **Portero por servidor** (`HostGate.kt`, 29-12, 1.9.538; One Piece en mp4upload: 22 rechazos, «disco 0», trabado 32 s): un
   rechazo con varias conexiones baja el tope de ese servidor a las que quedaron andando (se recuerda un día y sube de a
   una), la parte se pide otra vez y el adelanto le deja siempre una al reproductor. Con una sola conexión el rechazo es de
   verdad (enlace vencido) y se avisa en < 5 s. Medido (servidor que acepta 3, 12 MB a 5,6 Mb/s por conexión): 8 s, sin que
@@ -182,7 +182,7 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
   calidad de partida (`HostSpeed` de Android) no se puede: la calidad la
   elige el reproductor de la TV.
-- **Rechazos** (29-12, LG 1.11.85): si el servidor rechaza el trozo que el reproductor necesita, se cortan los del adelanto y
+- **Rechazos** (29-12, LG 1.11.86): si el servidor rechaza el trozo que el reproductor necesita, se cortan los del adelanto y
   se pide otra vez (antes el reproductor recibía el error); el adelanto sigue con una conexión menos por 3 min.
 - **Fuente que esta TV no puede ver** (29-12, `SrcBad` en `prep.js`): queda al final en ese título por 7 días («Miraculous»:
   esperaba 4–22 s a StreamWish en cada capítulo).

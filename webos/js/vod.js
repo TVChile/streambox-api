@@ -989,7 +989,7 @@ var Vod = (function () {
   function extKey() { return d && window.SubSync ? SubSync.keyOf(d.type, d.id, req.season, req.episode) : null; }
   function extStop() { extN++; ext = null; pill(null); }
   function hasSub(l) { return ((cur && cur.subs) || []).some(function (t) { return subName(t).indexOf(l === 'es' ? 'Español' : 'Inglés') === 0; }); }
-  function extLangs() { var k = extKey(), h = k && SubSync.known(k); return !h || !cur || !isHls(cur) || cur.torrent ? [] : [['es', 'Español'], ['en', 'Inglés']].filter(function (x) { return h[x[0]].length && !hasSub(x[0]); }); }
+  function extLangs() { var k = extKey(), h = k && SubSync.known(k); return !h || !cur ? [] : [['es', 'Español'], ['en', 'Inglés']].filter(function (x) { return h[x[0]].length && !hasSub(x[0]); }); }
   function pill(t, pct, ms) {
     var p = $('vPill'); clearTimeout(pillT); p.classList.toggle('hidden', !t); if (!t) return;
     p.firstChild.textContent = t; p.lastChild.style.display = pct == null ? 'none' : 'block'; p.lastChild.firstChild.style.width = Math.max(4, pct || 0) + '%';
@@ -1007,31 +1007,40 @@ var Vod = (function () {
     var n = ++extN, me = my, l = cur, t0 = Date.now(), name = lang === 'es' ? 'Español' : 'Inglés';
     if (!silent) Subs.remember({ lang: lang, name: name }, showKey());
     Subs.show(null, video, $('vSubsHolder')); ext = { lang: lang, n: n };
-    if (!silent) pill('Preparando subtítulos…', 0);
+    // Salen casi al tiro; el aviso solo si la red demora
+    var slow = setTimeout(function () { if (!silent && alive()) pill('Preparando subtítulos…'); }, 1200), ok = false;
+    function show(r) { // null: resultó que no calza
+      if (!alive()) return; clearTimeout(slow);
+      if (!r) { ext = null; Subs.show(null, video, $('vSubsHolder')); return; }
+      pill(null); Subs.show({ lang: lang, name: name, cues: r.cues, url: 'ext:' + lang + ':' + r.offset + ':' + r.rate }, video, $('vSubsHolder'));
+      if (!ok) { ok = true; try { Report.add('subtitulos', { ok: true, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {} }
+    }
     function alive() { return n === extN && me === my && l === cur; }
     // Con menos de 12 s guardados, el video que se ve va primero. Nuve+: nada (REGLA 4)
     function calm() { try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) > t) return b.end(i) - t > 12 || b.end(i) > video.duration - 2; } catch (e) {} return false; }
-    (l.nuve ? Promise.resolve(null) : SubSync.find({ key: extKey(), lang: lang, url: l.masterUrl || l.url, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
+    // Nuve+ (REGLA 4), torrents y archivos: no se baja nada para escuchar; queda el que calza según los demás subtítulos
+    var hearIt = !l.nuve && !l.torrent && isHls(l);
+    SubSync.find({ key: extKey(), lang: lang, url: hearIt ? l.masterUrl || l.url : null, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
       text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
       shared: function (k) { return Api.get(Api.url('/v1/subfit?k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
       share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit'), true); x.send(JSON.stringify(b)); },
-      bytes: xbytes(l), allow: calm, alive: alive, progress: function (p) { if (!silent) pill('Preparando subtítulos…', p); } })).catch(function () { return null; }).then(function (r) {
-      if (!alive()) return;
-      try { Report.add('subtitulos', { ok: !!r, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
-      if (!r) { ext = null; if (silent) pill(null); else pill('Subtítulos no disponibles para este video', null, 5000); return; }
-      pill(null); Subs.show({ lang: lang, name: name, cues: r.cues, url: 'ext:' + lang }, video, $('vSubsHolder'));
+      bytes: xbytes(l), allow: calm, alive: alive, show: show }).catch(function () { return null; }).then(function () {
+      clearTimeout(slow); if (!alive() || ok) return;
+      try { Report.add('subtitulos', { ok: false, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
+      ext = null; if (silent) pill(null); else pill('Subtítulos no disponibles para este video', null, 5000);
     });
   }
   // Quedaron activados en un idioma que este video no trae: el de afuera, solo
   function extAuto(me) {
-    var p = Subs.wanted(showKey()); if (!p || !isHls(cur) || cur.torrent || hasSub(p)) return;
-    var l = cur; (function go(n) { if (me !== my || l !== cur || n > 60) return; if (!loaded || !(video.duration > 0)) return setTimeout(function () { go(n + 1); }, 1000); if (!ext) extOn(p, true); })(0);
+    var p = Subs.wanted(showKey()); if (!p || hasSub(p)) return;
+    if (extKey()) SubSync.warm(extKey()); // listos para cuando parta la imagen
+    var l = cur; (function go(n) { if (me !== my || l !== cur || n > 200) return; if (!loaded || !(video.duration > 0)) return setTimeout(function () { go(n + 1); }, 300); if (!ext) extOn(p, true); })(0);
   }
   function hasEn() { return !cur || cur.spoken === 'en' || (cur.tracks || []).some(function (t) { return langName(t) === 'Inglés'; }); }
   function repaint(item) { if (panel && panel.kind === 'tracks' && item === itemKey()) { var c = panel.c, i = panel.i; openTracks(true); panel.c = c; panel.i = Math.min(i, panel.cols[c].length - 1); paintPanel(); } }
   function lookOutside() {
     var item = itemKey(), k = extKey();
-    if (k && !SubSync.known(k)) SubSync.list(k).then(function () { repaint(item); });
+    if (k) { if (!SubSync.known(k)) SubSync.list(k).then(function () { repaint(item); }); SubSync.warm(k); }
     findEn().then(function (ok) { if (ok) repaint(item); });
   }
   function findEn() {
