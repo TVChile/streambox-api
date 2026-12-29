@@ -274,6 +274,7 @@ var Vod = (function () {
       total = Math.max(total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       // standby: los datos de Nuve+ que siguen (sin pedirle nada a Nuve+: se usan solo si se llega a ellos)
       var list = [r].concat(r.race || [], r.standby || []);
+      if (!played || played.item !== itemKey()) played = { item: itemKey(), all: list };
       list.forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (tried[a]) return; tried[a] = 1;
         if (Src.supported(o)) opts.push({ a: a, o: o, p: null });
@@ -563,6 +564,7 @@ var Vod = (function () {
     updateProgress();
     checkSkip();
     checkNext();
+    lookEarly(t);
     if (Date.now() - (saveAt || 0) > 20000 || cwKey !== cwKeyNow()) saveProgress(false);
   }
 
@@ -985,7 +987,7 @@ var Vod = (function () {
   // ---------- Subtítulos de afuera e inglés de otra fuente (28-12, como PlayerActivity.kt) ----------
   // Español e inglés para los videos que no los traen, calzados solos (subsync.js), y audio en inglés para los que no lo
   // tienen. En pantalla van solo los idiomas: nunca se dice de dónde salen (pedido del usuario).
-  var ext = null, extN = 0, alt = null, altBack = null, altOn = false, altAsked = null, pillT = 0;
+  var ext = null, extN = 0, alt = null, altBack = null, altOn = false, altAsked = null, pillT = 0, played = null, panelReady = null;
   function extKey() { return d && window.SubSync ? SubSync.keyOf(d.type, d.id, req.season, req.episode) : null; }
   function extStop() { extN++; ext = null; pill(null); }
   function hasSub(l) { return ((cur && cur.subs) || []).some(function (t) { return subName(t).indexOf(l === 'es' ? 'Español' : 'Inglés') === 0; }); }
@@ -1038,20 +1040,28 @@ var Vod = (function () {
   }
   function hasEn() { return !cur || cur.spoken === 'en' || (cur.tracks || []).some(function (t) { return langName(t) === 'Inglés'; }); }
   function repaint(item) { if (panel && panel.kind === 'tracks' && item === itemKey()) { var c = panel.c, i = panel.i; openTracks(true); panel.c = c; panel.i = Math.min(i, panel.cols[c].length - 1); paintPanel(); } }
-  function lookOutside() {
+  // Con el video andando, los idiomas de afuera se buscan solos: al abrir el panel ya están (solo listas, nada de video)
+  function lookEarly(t) { if (loaded && !video.paused && !video.seeking && t - (req.start || 0) > 15 && panelReady !== itemKey()) { panelReady = itemKey(); lookOutside(true); } }
+  function lookOutside(early) {
     var item = itemKey(), k = extKey();
-    if (k) { if (!SubSync.known(k)) SubSync.list(k).then(function () { repaint(item); }); SubSync.warm(k); }
+    if (k) { if (!SubSync.known(k)) SubSync.list(k).then(function () { repaint(item); }); if (!early) SubSync.warm(k); }
     findEn().then(function (ok) { if (ok) repaint(item); });
   }
   function findEn() {
     var item = itemKey(); if (altOn || altAsked === item || !cur || !isHls(cur) || !(cur.tracks || []).length && !cur.master || hasEn()) return Promise.resolve(false);
     altAsked = item; var now = cur.sourceId, t0 = Date.now(), EN = /TYPE=AUDIO[^\n]*LANGUAGE="en/i;
-    return Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2'), 15000).then(function (t) {
-      var j = JSON.parse(t), all = [j].concat(j.race || []), gn = all.filter(function (o) { return o.gnula; })[0];
-      function one(id, f) { var o = all.filter(function (x) { return x.sourceId === id && id !== now; })[0]; return !o ? Promise.resolve(null) : Promise.resolve().then(function () { return f(o); }).then(function (l) { if (!l) return null; l.source = o.source; l.sourceId = id; return l; }, function () { return null; }); }
-      return one('netmirror', function (o) { return o.netmirror && NetMirror.video(o.netmirror).then(function (l) { return EN.test(l.master || '') ? l : null; }); })
-        .then(function (l) { return l || one('vercine', function (o) { return o.url && Local.text(o.url, {}, { timeout: 10000 }).then(function (r) { return EN.test(r.text) ? { url: o.url, headers: null, master: r.text, masterUrl: r.url } : null; }); }); })
+    // 29-12: primero con lo que la API ya entregó al reproducir (0 peticiones), las dos fuentes a la vez; se le pregunta de nuevo solo si ahí no estaba
+    var tried = {};
+    function search(all) {
+      var gn = all.filter(function (o) { return o.gnula; })[0];
+      function one(id, f) { var o = all.filter(function (x) { return x.sourceId === id && id !== now && (id === 'vercine' || !tried[id]); })[0]; if (o) tried[id] = 1; return !o ? Promise.resolve(null) : Promise.resolve().then(function () { return f(o); }).then(function (l) { if (!l) return null; l.source = o.source; l.sourceId = id; return l; }, function () { return null; }); }
+      var a = one('netmirror', function (o) { return o.netmirror && NetMirror.video(o.netmirror).then(function (l) { return EN.test(l.master || '') ? l : null; }); }),
+        b = one('vercine', function (o) { return o.url && Local.text(o.url, {}, { timeout: 10000 }).then(function (r) { return EN.test(r.text) ? { url: o.url, headers: null, master: r.text, masterUrl: r.url } : null; }); });
+      return new Promise(function (ok) { var n = 0; [a, b].forEach(function (p) { p.then(function (l) { if (l) ok(l); else if (++n === 2) ok(null); }); }); })
         .then(function (l) { return l || one('vidrift', function (o) { return o.vidrift && Src.vidriftEn(o.vidrift, gn && gn.gnula.lang); }); });
+    }
+    return (played && played.item === item ? search(played.all) : Promise.resolve(null)).then(function (l) {
+      return l || Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2'), 15000).then(function (t) { var j = JSON.parse(t); return search([j].concat(j.race || [])); });
     }).catch(function () { return null; }).then(function (l) {
       try { Report.add('ingles', { ok: !!l, de: l ? l.sourceId : null, fuente: now, ms: Date.now() - t0, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
       if (!l || item !== itemKey()) return false;

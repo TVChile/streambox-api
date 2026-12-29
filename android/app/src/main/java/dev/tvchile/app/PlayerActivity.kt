@@ -4684,7 +4684,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
         if (p.isPlaying) ext.tick()
+        // Con el video andando y harto guardado, los idiomas de afuera se buscan solos: al abrir el panel ya están (solo listas, nada de video)
+        if (extCalm && p.isPlaying && panelReady != itemKey() && kotlin.math.abs(p.currentPosition - position) > 8_000) { panelReady = itemKey(); lookOutside(warm = false) }
     }
+    private var panelReady: String? = null
 
     // Quién escucha el video por adelantado. Nunca en Nuve+ (REGLA 4), torrents ni Telegram: ahí basta con lo que va sonando.
     // Con el sonido en lista aparte o una calidad liviana, pedazos de ~15 s repartidos por la película (2–20 MB, una vez por copia).
@@ -4766,15 +4769,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var altAsked: String? = null
     private fun hasEnglish(audio: List<Tracks.Group>) = audio.any { g -> (0 until g.length).any { trackName(g.getTrackFormat(it))?.startsWith("Inglés") == true } } || link?.spoken == "en"
 
-    private fun lookOutside() {
+    private fun lookOutside(warm: Boolean = true) {
         if (req.optBoolean("live")) return
         val k = extKey()
-        if (k != null) Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } // al elegir, salen al tiro
+        if (k != null && warm) Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } // al elegir, salen al tiro
         if (k != null && NetSubs.known(k) == null) lifecycleScope.launch {
             withContext(Dispatchers.IO) { NetSubs.list(k) }
             if (panel.visibility == View.VISIBLE && extKey() == k) buildPanel()
         }
-        lifecycleScope.launch { if (findEnglish() && panel.visibility == View.VISIBLE) buildPanel() }
+        lifecycleScope.launch { findEnglish() }
     }
 
     private suspend fun findEnglish(): Boolean {
@@ -4784,19 +4787,27 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         altAsked = item
         val t0 = SystemClock.elapsedRealtime(); val now = sourceId
         val found = withContext(Dispatchers.IO) {
+            // 29-12 (el usuario: «tardan demasiado en aparecer las otras pistas»: 7,8 s): primero con lo que la API ya entregó de este
+            // título (el plan, 0 peticiones) y las dos fuentes a la vez; se le pregunta de nuevo solo si ahí no estaba
+            val tried = java.util.Collections.synchronizedSet(HashSet<String>())
+            suspend fun search(all: List<JSONObject>): Alt? {
+                val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
+                fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
+                val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
+                lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
+                lifecycleScope.launch(Dispatchers.IO) { got.send(one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }) }
+                return got.receive() ?: got.receive() ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
+            }
+            fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
+            Prep.plan(this@PlayerActivity, item)?.let { search(it) }?.let { return@withContext it }
             val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
-            val j = runCatching { httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) JSONObject(b) else null } }.getOrNull() ?: return@withContext null
-            val all = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
-            val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
-            fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
-            one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }
-                ?: one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }
-                ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
+            runCatching { httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) JSONObject(b) else null } }.getOrNull()?.let { search(list(it)) }
         }
         // Para saber cuánto falta: ¿se encontró el inglés?, ¿quién lo tenía?
         TimingReport.add(this, "ingles", JSONObject().put("ok", found != null).put("de", found?.sourceId).put("fuente", now).put("ms", TimingReport.since(t0)).put("titulo", req.optString("title").take(80)))
         if (itemKey() != item || found == null) return false
         alt = found
+        if (panel.visibility == View.VISIBLE) buildPanel() // se abrió mientras se buscaba
         return true
     }
 

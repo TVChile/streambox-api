@@ -270,6 +270,9 @@ object Prep {
     /** Olvida el plan guardado del título/episodio (02-12: al elegir otra fuente a mano en el reproductor). */
     fun forgetPlan(ctx: Context, item: String) { planPrefs(ctx).edit().remove(item).apply() }
 
+    /** Lo que entregó la API para este título (hasta 24 h), o null. */
+    fun plan(ctx: Context, item: String): List<JSONObject>? = planEntries(ctx, item)
+
     private fun planEntries(ctx: Context, item: String): List<JSONObject>? {
         val j = planPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
         if (System.currentTimeMillis() - j.optLong("t") !in 0..PLAN_MS) { planPrefs(ctx).edit().remove(item).apply(); return null }
