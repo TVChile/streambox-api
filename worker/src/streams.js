@@ -696,8 +696,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vcItems = vcPromise ? await timed('vercine', vcReady) : [];
     // Sin attachChecks: lo guardado de una prueba desde Cloudflare es un 403 de Pixeldrain (no dice nada del video)
     const pxItems = pxPromise ? await timed('proflix', pxPromise) : [];
-    // archive.org, solo los títulos de la lista fija (29-12, archive-fijos.js): 0 subpeticiones
-    const arItems = round === 0 && !disabled?.has(ARCHIVE_ID) ? archiveFixed(c, type, id, { priority: pools.length }) : [];
+    // archive.org, solo los títulos de la lista fija (29-12, archive-fijos.js): 0 subpeticiones si no está en ella
+    const arItems = round === 0 && !disabled?.has(ARCHIVE_ID) ? await archiveFixed(c, type, id, { priority: pools.length }) : [];
     const avItems = avPromise ? await timed('animeav1', avReady) : [];
     const laItems = laPromise ? await timed('latanime', laReady) : [];
     const anItems = anPromise ? await timed('animeneon', anPromise) : [];

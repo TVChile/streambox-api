@@ -192,11 +192,21 @@ const fixedPath = (type, id) => {
   return ARCHIVE_FIXED[imdb]?.[type === 'movie' ? 'movie' : `${Number(s)}:${Number(e)}`] || null;
 };
 
-export function archiveFixed(c, type, id, { priority = 0 } = {}) {
+// archive.org a ratos tarda varios segundos en contestar y el play lo daba por caído («no hay enlace»): se espera 3 s y,
+// si no contesta, el video se entrega igual (ya está revisado); solo se descarta si dice que no existe (401/403/404/410)
+export async function archiveFixed(c, type, id, { priority = 0 } = {}) {
   const path = c.cfg.archiveEnabled ? fixedPath(type, id) : null;
   if (!path) return [];
+  const url = `${BASE}/download/${path}`;
+  const r = await Promise.race([
+    lightCheck(c, { url }).catch((e) => ({ ok: false, reason: e?.message })),
+    new Promise((ok) => setTimeout(() => ok({ ok: false, reason: 'demora' }), 3000)),
+  ]);
+  if (!r.ok && /HTTP (401|403|404|410)/.test(r.reason || '')) return [];
+  if (!r.ok) lastError = String(r.reason || 'sin respuesta').slice(0, 160);
   return [{
-    stream: { url: `${BASE}/download/${path}`, name: 'archive.org', title: 'Latino' },
+    check: { ...(r.ok ? r : { ok: true, finalUrl: url, contentType: 'video/mp4' }), checkedAt: Date.now() },
+    stream: { url, name: 'archive.org', title: 'Latino' },
     info: { quality: null, codec: 'H264', hdr: 'SDR', languages: ['es'] },
     accountId: ARCHIVE_ID, src: SRC, pool: POOL, priority,
     noSave: true, // la dirección ya está en la lista
@@ -246,7 +256,7 @@ export async function archiveCandidates(c, type, id) {
 export async function archiveProbe(c, type, id) {
   const out = { type, id };
   try {
-    const fixed = archiveFixed(c, type, id);
+    const fixed = await archiveFixed(c, type, id);
     const list = fixed.length ? fixed : await archiveCandidates(c, type, id);
     out.url = list[0]?.stream.url || null;
     if (out.url) out.check = await lightCheck(c, list[0].stream).catch((e) => ({ error: String(e?.message || e) }));
