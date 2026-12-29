@@ -31,7 +31,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private var tried = 0.0
     private var again = false
     private var asked = 0L
-    @Volatile private var top = 9.0 // cuánto se parece a las voces el mejor de todos
+    @Volatile private var top: SubSync.Pick? = null // el que más se parece a las voces de todos
     private var hyps: List<SubSync.Hyp>? = null // mientras se confirma con el sonido
     private var cur: SubSync.Pick? = null
     var lang: String? = null; private set
@@ -108,8 +108,8 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         tried = sec; busy = true
         val g = gen; val big = own && wins.size % 8 == 0 // con 2 min y nada claro, puede que todos vengan corridos: ±90 s
         pool.execute {
-            val (next, best) = SubSync.refine(all, h, durSec, now); top = best.s
-            var sure: SubSync.Pick? = if (sec >= 40 && best.s > SubSync.SURE) next else null
+            val (next, best) = SubSync.refine(all, h, durSec, now); top = best
+            var sure: SubSync.Pick? = if (sec >= 40 && best.s > SubSync.SURE) SubSync.polish(all, best) else null
             if (sure == null && big && best.t < SubSync.WEAK) h.map { it.x }.distinct().map { x -> if (g != gen) return@execute; x to SubSync.align(all, x.cues) }.filter { it.second.sure }.maxByOrNull { it.second.z }
                 ?.let { (x, f) -> sure = SubSync.Pick(SubSync.Hyp(x, f.rate, 0.0), 1.0, f.offset) }
             ui.post {
@@ -122,7 +122,11 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     // Escuchado todo y no se parece a ninguna voz: no se deja uno corrido
     private fun finish(sec: Double) {
         if (!scoutDone) return
-        if (sec >= (if (wins.size >= 3) 200 else 400) && top < 2) none() else if (sec > 900 || wins.size >= 3) settle(cur?.h?.x?.url?.takeIf { top in 3.2..8.9 }, false)
+        if (sec >= (if (wins.size >= 3) 200 else 400) && (top?.s ?: 9.0) < 2) none() else if (sec > 900 || wins.size >= 3) {
+            val b = top?.takeIf { it.s >= 3.2 }?.let { SubSync.polish(if (wins.size >= 3) wins else wins + tap.windows(), it) }
+            if (b != null) { cur = b; put() }
+            settle(b?.h?.x?.url, false)
+        }
     }
     private fun none() { val l = lang; stop(); status(Status.NONE, if (l == "en") 1 else 0) }
 
@@ -146,7 +150,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         if (p.all.size > 200) e.clear()
         e.putString("$key|$lang|$copy|${durSec.toInt()}", "$u|${f.rate}|${f.offset}").apply()
     }
-    private fun prefs() = ctx.getSharedPreferences("subsync", Context.MODE_PRIVATE)
+    private fun prefs() = ctx.getSharedPreferences("subsync2", Context.MODE_PRIVATE)
 
     private val draw = object : Runnable {
         override fun run() {
@@ -185,7 +189,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
 
     fun off() { stop() }
     private fun stop() {
-        gen++; lang = null; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = 9.0; tried = 0.0; shown = -1
+        gen++; lang = null; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = null; tried = 0.0; shown = -1
         ui.removeCallbacks(draw); scout?.stop(); scout = null
         view.setCues(emptyList())
     }

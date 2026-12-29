@@ -812,7 +812,7 @@ async function route(req, c) {
     const text = await req.text().catch(() => '');
     let body = null;
     try { body = text.length <= 2_000 ? JSON.parse(text) : null; } catch { body = null; }
-    return json(body ? await subfitPost(c, body) : { ok: false });
+    return json(body ? await subfitPost(c, body, q) : { ok: false });
   }
 
   // ¿Cuál «Spanish» de NetMirror es la latina? (spapick.js, 07-12): GET lo ya decidido; POST con ~1 min de audio de

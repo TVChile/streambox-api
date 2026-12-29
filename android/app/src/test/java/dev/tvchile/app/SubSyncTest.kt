@@ -196,6 +196,14 @@ class SubSyncTest {
         assertTrue(c.isNotEmpty())
     }
 
+    // 29-12, otra copia del mismo título (el inglés de otra fuente) con el texto 3,4 s corrido: lo que se confirma es la mejor hora
+    @Test fun seConfirmaLaMejorHoraNoLaQueEstabaPuesta() {
+        val x = SubSync.Text("en", "u", moved(1.0, -3.4).filter { it.s > 0 }); val h = SubSync.Hyp(x, 1.0, 4.0)
+        val w = listOf(300, 780, 500).map { win(it, 15) }
+        val (_, best) = SubSync.refine(w, listOf(h), 1240.0, SubSync.Pick(h, 1.0, 0.0)); val p = SubSync.polish(w, best)
+        assertEquals("rate ${p.rate}", 600.0, (600 + 3.4) * p.rate + p.o, 0.35)
+    }
+
     // Con títulos reales, solo a mano: -Psubsync=<carpeta con mu/*.json (dur, w: t/v/q, subs: l/c)>. Lo mismo que da subsync.js
     @Test fun alTiroConTitulosReales() {
         val fs = File(System.getProperty("subsync") ?: return, "mu").listFiles { f -> f.name.endsWith(".json") }?.sorted() ?: return

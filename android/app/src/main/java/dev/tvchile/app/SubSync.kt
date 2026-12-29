@@ -224,6 +224,17 @@ object SubSync {
         return (if (b.s > now.s + (if (far) 1.5 else 0.5)) b else now) to b
     }
 
+    /**
+     * La hora fina de un calce ya elegido (±0,6 s), sin la preferencia por «no correrlo». Lo que se confirma es SIEMPRE la mejor
+     * que se encontró, no la que estaba en pantalla (29-12, el usuario: «al cambiar a inglés cambia de fuente y queda
+     * desincronizado»: la copia en inglés de Bambi 2 quedaba «confirmada» en 0 s cuando la mejor decía −3,4).
+     */
+    fun polish(wins: List<Win>, p: Pick): Pick {
+        var o = p.o; var z = -1e9
+        for (i in -15..15) { val x = p.o + i * 0.04; val v = score(wins, p.h.a, p.h.b, p.rate, x); if (v > z) { z = v; o = x } }
+        return Pick(p.h, p.r, o, p.t, p.s)
+    }
+
     private val SOUND = Regex("""^[\[(♪#][\s\S]*[])♪#]$""")
 
     private val TIME = Regex("""(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})""")

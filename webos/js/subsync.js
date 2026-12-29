@@ -205,6 +205,12 @@ var SubSync = (function () {
     return { cur: best.S > now.S + (far ? 1.5 : 0.5) ? best : now, best: best };
   }
 
+  // La hora fina de un calce ya elegido (±0,6 s). Se confirma SIEMPRE la mejor que se encontró, no la que estaba en pantalla
+  function polish(wins, p) {
+    var z = -1e9, o = p.o; for (var i = -15; i <= 15; i++) { var x = p.o + i * 0.04, v = score(wins, p.h.a, p.h.b, p.h.r * p.r, x); if (v > z) { z = v; o = x; } }
+    return { h: p.h, r: p.r, o: o, t: p.t, S: p.S };
+  }
+
   // ---------- textos ----------
   function secs(t) { var m = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})/.exec(t || ''); return m ? (+m[1] || 0) * 3600 + m[2] * 60 + +m[3] + (m[4] + '00').slice(0, 3) / 1000 : null; }
   var AD = /opensubtitles|subdivx|subscene|tusubtitulo|addic7ed|yify|yts\.|www\.|https?:\/\/|sincronizad[oa] por|subt[ií]tulos? (?:por|de|descargados?)|traducid[oa] por|synced|subtitles? by|corrected by/i;
@@ -334,7 +340,7 @@ var SubSync = (function () {
   // show se llama AL TIRO con el que calza según los demás subtítulos, y otra vez solo si el sonido dice que hay que corregirlo.
   // → Promise<lo último mostrado | null> cuando ya no hay nada más que revisar
   function find(o) {
-    var store = 'subsync', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {}, last = null;
+    var store = 'subsync2', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {}, last = null;
     try { saved = JSON.parse(localStorage.getItem(store) || '{}'); } catch (e) {}
     function show(cues, rate, off) {
       if (!o.alive()) return last;
@@ -371,7 +377,7 @@ var SubSync = (function () {
               if (!o.alive()) return last;
               if (!wins.length) return turn();
               var f = refine(wins, hyps, o.duration, cur); cur = f.cur; best = f.best;
-              if (wins.length >= 3 && best.S > SURE && cur.h) { put(1); return last; }
+              if (wins.length >= 3 && best.S > SURE) { cur = polish(wins, best); put(1); return last; }
               put(0);
               // Con 2 min escuchados y nada claro: puede que todos vengan corridos. Se busca en ±90 s, uno por uno
               return wins.length === 8 && best.t < WEAK ? wide().then(function (y) { return y ? last : turn(); }) : turn();
@@ -387,7 +393,7 @@ var SubSync = (function () {
             })().then(function (y) { if (y) put(1); return y; });
           }
           // Escuchado todo: lo que se ve no calza con ninguna voz → no se deja uno corrido
-          function end() { if (best && best.S < 2) { if (o.show) o.show(null); return null; } put(best && best.S >= 3.2 ? 2 : 0); return last; }
+          function end() { if (best && best.S < 2) { if (o.show) o.show(null); return null; } if (best && best.S >= 3.2) { cur = polish(wins, best); put(2); } else put(0); return last; }
           return turn();
         });
       });

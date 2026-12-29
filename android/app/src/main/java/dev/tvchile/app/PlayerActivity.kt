@@ -4620,6 +4620,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var extSilent = false
     private var extAskedAt = 0L
     @Volatile private var extCalm = true // al video que se ve le sobra lo guardado: el que escucha aparte puede bajar
+    @Volatile private var extSome = true // le sobra algo: alcanza para bajar solo el sonido, que pesa poquito
     private fun extKey() = NetSubs.key(req.optString("path"), req.optInt("season", -1), req.optInt("episode", -1))
     private fun hasSub(text: List<Tracks.Group>, l: String) = text.any { g -> (0 until g.length).any { i -> val f = g.getTrackFormat(i); !isForced(f) && g.isTrackSupported(i) && trackName(f, text)?.startsWith(if (l == "es") "Español" else "Inglés") == true } }
     private fun extLangs(text: List<Tracks.Group>): List<Pair<String, String>> {
@@ -4629,7 +4630,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Los calces ya hechos por otro equipo con esta misma copia (1 pedido; con cuerpo, guarda uno). Bloquea
     private fun subfit(k: String?, body: JSONObject?): JSONObject? {
         val base = req.optString("api").trimEnd('/').ifEmpty { return null }; val key = req.optString("key")
-        val q = listOfNotNull(k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
+        val q = listOfNotNull("v=2", k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
         val c = URL("$base/v1/subfit?$q").openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 3000; c.readTimeout = 4000
         return try {
@@ -4647,6 +4648,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun extTick(p: ExoPlayer, duration: Long) {
         extCalm = p.bufferedPosition - p.currentPosition > 8_000 || p.bufferedPosition >= duration - 2_000
+        extSome = extCalm || p.bufferedPosition - p.currentPosition > 3_000
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
@@ -4674,7 +4676,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val light = aside ?: low?.takeIf { it.format.bitrate <= 1_300_000 }?.url
         if (light != null) {
             val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-            return VoiceScout(this, item, sources(http) { extCalm }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
+            return VoiceScout(this, item, sources(http) { if (aside != null) extSome else extCalm }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
         }
         if (VideoStart.unmetered(this) && VideoStart.freeBytes(this) > 1_000_000_000L) {
             val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-baja")); val pf = HlsPrefetcher().apply { this.skip = { true } }

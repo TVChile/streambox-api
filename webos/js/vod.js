@@ -1013,14 +1013,14 @@ var Vod = (function () {
       if (!ok) { ok = true; try { Report.add('subtitulos', { ok: true, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {} }
     }
     function alive() { return n === extN && me === my && l === cur; }
-    // Con menos de 12 s guardados, el video que se ve va primero. Nuve+: nada (REGLA 4)
-    function calm() { try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) > t) return b.end(i) - t > 12 || b.end(i) > video.duration - 2; } catch (e) {} return false; }
+    // Con menos de 12 s guardados, el video que se ve va primero (3 s si el sonido va en lista aparte: pesa poquito). Nuve+: nada (REGLA 4)
+    function calm() { try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) > t) return b.end(i) - t > (/TYPE=AUDIO[^\n]*URI=/.test(l.master || '') ? 3 : 12) || b.end(i) > video.duration - 2; } catch (e) {} return false; }
     // Nuve+ (REGLA 4), torrents y archivos: no se baja nada para escuchar; queda el que calza según los demás subtítulos
     var hearIt = !l.nuve && !l.torrent && isHls(l);
     SubSync.find({ key: extKey(), lang: lang, url: hearIt ? l.masterUrl || l.url : null, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
       text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
-      shared: function (k) { return Api.get(Api.url('/v1/subfit?k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
-      share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit'), true); x.send(JSON.stringify(b)); },
+      shared: function (k) { return Api.get(Api.url('/v1/subfit?v=2&k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
+      share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit?v=2'), true); x.send(JSON.stringify(b)); },
       bytes: xbytes(l), allow: calm, alive: alive, show: show }).catch(function () { return null; }).then(function () {
       clearTimeout(slow); if (!alive() || ok) return;
       try { Report.add('subtitulos', { ok: false, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
