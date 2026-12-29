@@ -2,12 +2,14 @@
 // «la idea es que lo calce automáticamente siempre»). Lo mismo que SubSync.kt, NetSubs.kt y VoiceScout.kt de Android; este
 // archivo lo usan la LG, la Samsung y la web (scripts/deploy-web.mjs lo copia a public/app/subsync.js).
 // 1. Se piden las copias que hay por IMDb y capítulo (servicio público de OpenSubtitles para Stremio, sin cuenta).
-// 2. Se baja el sonido de 8 tramos repartidos por la película (de la lista de audio o de la calidad más liviana), se pasa a
-//    «cuánta voz hay» cada 40 ms y se busca cómo correr cada subtítulo para que sus frases caigan sobre las voces.
+// 2. Se bajan pedazos de ~15 s repartidos por la película (de la lista de audio o de la calidad más liviana), se pasan a
+//    «cuánta voz hay» cada 40 ms y se busca cómo correr cada subtítulo para que sus frases caigan sobre las voces. Con ~100 s
+//    casi siempre basta: la voz la reconoce Silero VAD (red chica y libre, licencia MIT, (c) Silero Team; aquí corre con código
+//    propio y sus pesos en voz.bin, 252 KB, que se bajan de la web la 1.ª vez). Sin él, sirve igual pero pide más sonido.
 // 3. Se usa el que calce sin dudas; si ninguno, no se muestra nada corrido: se avisa que no hay.
 // Solo listas HLS (los archivos MKV/MP4 no se pueden leer por partes desde la página). 0 pedidos a la API.
 var SubSync = (function () {
-  var HOP = 0.04, STEP = 0.12, SPAN = 90, MIN_SURE = 1.6, MIN_Z = 0.1, MAX_SUBS = 10;
+  var HOP = 0.04, STEP = 0.12, SPAN = 90, MIN_SURE = 1.7, NEAR = 3, NEAR_SURE = 1.25, MIN_Z = 0.1, MAX_SUBS = 10;
   var RATES = [1, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25 / 24, 24 / 25];
   var BASE = 'https://opensubtitles-v3.strem.io/subtitles/';
 
@@ -28,13 +30,84 @@ var SubSync = (function () {
     }
     return out;
   }
-  function win(t0, v) {
+  // ---------- Silero VAD ----------
+  var net = null, F_COS = null, F_SIN = null, F_HAN = null, F_REV = null;
+  function setNet(buf) {
+    var f = new Float32Array(buf, 0, 2433), q = new Int8Array(buf, 2433 * 4), a = 0, b = 0;
+    function take(n) { a += n; return f.subarray(a - n, a); }
+    function mat(rows, cols, s) { var w = new Float32Array(rows * cols); for (var i = 0; i < rows; i++) for (var j = 0; j < cols; j++) w[i * cols + j] = q[b++] * s[i]; return w; }
+    var N = { c: [[129, 128, 1], [128, 64, 2], [64, 64, 2], [64, 128, 1]] }, sc = N.c.map(function (c) { return [take(c[1]), take(c[1])]; }), si = take(512), sh = take(512);
+    N.b = take(512); N.o = take(128); N.ob = take(1)[0];
+    N.w = N.c.map(function (c, i) { return { w: mat(c[1], c[0] * 3, sc[i][0]), b: sc[i][1] }; }); N.ih = mat(512, 128, si); N.hh = mat(512, 128, sh);
+    F_COS = new Float32Array(128); F_SIN = new Float32Array(128); F_HAN = new Float32Array(256); F_REV = new Uint8Array(256);
+    for (var i = 0; i < 256; i++) { F_HAN[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 256); for (var k = 0, x = i, y = 0; k < 8; k++, x >>= 1) y = y << 1 | x & 1; F_REV[i] = y; if (i < 128) { F_COS[i] = Math.cos(2 * Math.PI * i / 256); F_SIN[i] = -Math.sin(2 * Math.PI * i / 256); } }
+    net = N;
+  }
+  var RE = new Float32Array(256), IM = new Float32Array(256);
+  function mags(x, at, out, col) { // |FFT| de 256 muestras → columna [col] (de 4) de out
+    for (var i = 0; i < 256; i++) { var j = F_REV[i]; RE[j] = x[at + i] * F_HAN[i]; IM[j] = 0; }
+    for (var h = 1, st = 128; h < 256; h <<= 1, st >>= 1) for (var s = 0; s < 256; s += h << 1) for (var k = 0; k < h; k++) {
+      var a = s + k, b = a + h, c = F_COS[k * st], d = F_SIN[k * st], re = RE[b] * c - IM[b] * d, im = RE[b] * d + IM[b] * c;
+      RE[b] = RE[a] - re; IM[b] = IM[a] - im; RE[a] += re; IM[a] += im;
+    }
+    for (i = 0; i < 129; i++) out[i * 4 + col] = Math.sqrt(RE[i] * RE[i] + IM[i] * IM[i]);
+  }
+  function conv(x, n, c, k) { // kernel 3, relleno 1, + relu; x: canales × n
+    var ins = c[0], outs = c[1], st = c[2], m = Math.floor((n - 1) / st) + 1, y = new Float32Array(outs * m), w = k.w, p = 0;
+    for (var o = 0; o < outs; o++, p += ins * 3) for (var t = 0; t < m; t++) {
+      var s = k.b[o], c0 = t * st;
+      for (var i = 0, q = p, xi = 0; i < ins; i++, q += 3, xi += n) { if (c0 > 0) s += w[q] * x[xi + c0 - 1]; s += w[q + 1] * x[xi + c0]; if (c0 + 1 < n) s += w[q + 2] * x[xi + c0 + 1]; }
+      y[o * m + t] = s > 0 ? s : 0;
+    }
+    return y;
+  }
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  // Escucha de corrido: se le dan 512 muestras (16 kHz) y dice qué tan seguro es que hablan (0 a 1)
+  function Ears() { this.h = new Float32Array(128); this.c = new Float32Array(128); this.x = new Float32Array(640); }
+  Ears.prototype.next = function (s, at) {
+    var x = this.x, h = this.h, c = this.c, i, j, N = net, S = new Float32Array(516);
+    for (i = 0; i < 64; i++) x[i] = x[512 + i];
+    for (i = 0; i < 512; i++) x[64 + i] = s[at + i];
+    for (i = 0; i < 64; i++) x[576 + i] = x[574 - i];
+    for (i = 0; i < 4; i++) mags(x, i * 128, S, i);
+    var y = conv(conv(conv(conv(S, 4, N.c[0], N.w[0]), 4, N.c[1], N.w[1]), 2, N.c[2], N.w[2]), 1, N.c[3], N.w[3]);
+    for (i = 0; i < 64; i++) x[512 + i] = s[at + 448 + i];
+    var g = new Float32Array(512);
+    for (i = 0; i < 512; i++) { var v = N.b[i], r = i * 128; for (j = 0; j < 128; j++) v += N.ih[r + j] * y[j] + N.hh[r + j] * h[j]; g[i] = v; }
+    var o = N.ob;
+    for (i = 0; i < 128; i++) { c[i] = sig(g[128 + i]) * c[i] + sig(g[i]) * Math.tanh(g[256 + i]); h[i] = sig(g[384 + i]) * Math.tanh(c[i]); if (h[i] > 0) o += N.o[i] * h[i]; }
+    return sig(o);
+  };
+  // l, r a sr → seguridad de voz cada 40 ms (de a pedazos: la TV no se queda pegada). null si no está el detector
+  function talk(l, r, sr) {
+    if (!net) return Promise.resolve(null);
+    var n = Math.floor(l.length * 16000 / sr), x = new Float32Array(n), k = sr / 16000, i, j;
+    for (i = 0; i < n; i++) { var a = Math.floor(i * k), b = Math.max(a + 1, Math.floor((i + 1) * k)), s = 0; for (j = a; j < b; j++) s += l[j] + r[j]; x[i] = s / (2 * (b - a)); }
+    var e = new Ears(), p = [], at = 0;
+    return new Promise(function (ok) {
+      (function turn() {
+        var stop = Date.now() + 20; while (at + 512 <= n && Date.now() < stop) { p.push(e.next(x, at)); at += 512; }
+        if (at + 512 <= n) return setTimeout(turn, 0);
+        var m = Math.round(l.length / sr / HOP), q = [];
+        for (i = 0; i < m; i++) { var u = Math.max(0, Math.min(p.length - 1, (i + 0.5) * HOP / 0.032 - 0.5)), f = Math.floor(u); q.push(p[f] + (u - f) * ((p[f + 1] === undefined ? p[f] : p[f + 1]) - p[f])); }
+        ok(q);
+      })();
+    });
+  }
+  function flat(r) { // media 0, desviación 1 (en cero si casi no varía)
+    var n = r.length, m = 0, d = 0, i; for (i = 0; i < n; i++) m += r[i] / n; for (i = 0; i < n; i++) d += (r[i] - m) * (r[i] - m) / n; d = Math.sqrt(d);
+    for (i = 0; i < n; i++) r[i] = d > 1e-3 ? (r[i] - m) / d : 0; return d;
+  }
+  // v: energía de la voz; q: lo que dijo el detector (o nada)
+  function win(t0, v, q) {
     var n = v.length, w = Math.round(8 / HOP), sum = new Float64Array(n + 1), r = new Float64Array(n), i, d = 0, m = 0;
     for (i = 0; i < n; i++) sum[i + 1] = sum[i] + v[i];
     for (i = 0; i < n; i++) { var a = Math.max(0, i - w), b = Math.min(n, i + w); r[i] = v[i] - (sum[b] - sum[a]) / (b - a); d += r[i] * r[i]; }
     d = Math.sqrt(d / n) || 1; for (i = 0; i < n; i++) { r[i] = Math.max(-2, Math.min(2, r[i] / d)); m += r[i]; }
     m /= n; d = 0; for (i = 0; i < n; i++) { r[i] -= m; d += r[i] * r[i]; } d = Math.sqrt(d / n) || 1;
-    var p = new Float64Array(n + 1); for (i = 0; i < n; i++) p[i + 1] = p[i] + r[i] / d;
+    for (i = 0; i < n; i++) r[i] /= d;
+    if (q && q.length >= n) { var z = new Float64Array(n); for (i = 0; i < n; i++) z[i] = q[i]; if (flat(z) <= 0.05) for (i = 0; i < n; i++) z[i] = 0; for (i = 0; i < n; i++) r[i] = z[i] + 0.5 * r[i]; flat(r); }
+    var p = new Float64Array(n + 1); for (i = 0; i < n; i++) p[i + 1] = p[i] + r[i];
     return { t0: t0, n: n, p: p, sec: n * HOP };
   }
 
@@ -67,14 +140,21 @@ var SubSync = (function () {
           if (at >= row.length) { r++; at = 0; }
           return setTimeout(turn, 0);
         }
-        var br = 0, bi = 0, a, b;
-        for (a = 0; a < z.length; a++) for (b = 0; b < z[a].length; b++) if (z[a][b] > z[br][bi]) { br = a; bi = b; }
-        var top = z[br][bi], coarse = (bi - steps) * STEP, off = coarse;
-        for (var d = -0.2; d <= 0.2; d += 0.02) { var x = score(wins, s, e, RATES[br], coarse + d); if (x > top) { top = x; off = coarse + d; } }
-        var mid = 0, second = 0; wins.forEach(function (w) { mid += (w.t0 + w.sec / 2) / wins.length; });
-        for (a = 0; a < z.length; a++) for (b = 0; b < z[a].length; b++)
-          if (z[a][b] > second && Math.abs((b - steps) * STEP + RATES[a] * ((mid - off) / RATES[br]) - mid) > 4) second = z[a][b];
-        ok({ z: top, second: second, rate: RATES[br], offset: off, sure: top >= MIN_Z && top >= second * MIN_SURE });
+        // El mejor de todos y, aparte, el mejor sin correr casi nada (±3 s, a cualquier velocidad): casi todos los subtítulos
+        // buenos caen ahí, así que con menos ventaja sobre el segundo ya se le puede creer
+        var mid = 0; wins.forEach(function (w) { mid += (w.t0 + w.sec / 2) / wins.length; });
+        function best(lim) {
+          var br = -1, bi = 0, a, b;
+          for (a = 0; a < z.length; a++) for (b = 0; b < z[a].length; b++) if (Math.abs(b - steps) * STEP <= lim && (br < 0 || z[a][b] > z[br][bi])) { br = a; bi = b; }
+          var top = z[br][bi], coarse = (bi - steps) * STEP, off = coarse;
+          for (var d = -0.2; d <= 0.2; d += 0.02) { var x = score(wins, s, e, RATES[br], coarse + d); if (x > top) { top = x; off = coarse + d; } }
+          var second = 0;
+          for (a = 0; a < z.length; a++) for (b = 0; b < z[a].length; b++)
+            if (z[a][b] > second && Math.abs((b - steps) * STEP + RATES[a] * ((mid - off) / RATES[br]) - mid) > 4) second = z[a][b];
+          return { z: top, second: second, rate: RATES[br], offset: off, sure: top >= MIN_Z && top >= second * (lim < SPAN ? NEAR_SURE : MIN_SURE) };
+        }
+        var all = best(1e9), near = best(NEAR);
+        ok(!all.sure && near.sure ? near : all);
       })();
     });
   }
@@ -183,29 +263,44 @@ var SubSync = (function () {
   }
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
 
+  // Los pesos del detector, de la web (una vez; después los guarda el navegador). Si no llegan, se sigue sin él
+  function loadNet(o) {
+    if (net) return Promise.resolve();
+    var u = o.net || (typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(127|localhost)/.test(location.hostname) ? '' : 'https://tvchile.pages.dev') + '/voz.bin';
+    return new Promise(function (ok) {
+      var x = new XMLHttpRequest(); x.open('GET', u, true); x.responseType = 'arraybuffer'; x.timeout = 15000;
+      x.onload = function () { try { if (x.response && x.response.byteLength === 251780) setNet(x.response); } catch (e) {} ok(); }; x.onerror = x.ontimeout = function () { ok(); }; x.send();
+    });
+  }
+
   // o = { key, lang, url, master, audio, duration, copy, bytes(url) → Promise<ArrayBuffer>, text(url), allow() → bool, progress(pct), alive() → bool }
   // → Promise<{ cues (ya calzadas, { s, e, t }) } | null>
   function find(o) {
     var store = 'subsync', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {};
     try { saved = JSON.parse(localStorage.getItem(store) || '{}'); } catch (e) {}
     function done(cues, f) { return { cues: cues.map(function (c) { return { s: c.s * f.rate + f.offset, e: c.e * f.rate + f.offset, t: c.t }; }), rate: f.rate, offset: f.offset }; }
-    var before = saved[id] ? cuesOf(saved[id].u).then(function (c) { return c.length ? done(c, { rate: saved[id].r, offset: saved[id].o }) : null; }) : Promise.resolve(null);
+    // Lo que otro equipo ya calzó con esta misma copia del video también sirve (o.shared)
+    var mine = saved[id] ? Promise.resolve(saved[id]) : o.shared ? o.shared(o.key + '|' + o.copy + '|' + Math.floor(o.duration)).then(function (f) { f = f && f[o.lang]; return f ? { u: f[0], r: f[1], o: f[2] } : null; }).catch(function () { return null; }) : Promise.resolve(null);
+    var before = mine.then(function (g) { return !g ? null : cuesOf(g.u).then(function (c) { return c.length ? done(c, { rate: g.r, offset: g.o }) : null; }); });
     return before.then(function (r) {
       if (r) return r;
       var subs = [];
       return list(o.key).then(function (l) { return Promise.all(((l && l[o.lang]) || []).map(function (u) { return cuesOf(u).then(function (c) { return { u: u, c: c }; }); })); }).then(function (all) {
         subs = all.filter(function (x) { var c = x.c, z = c.length && c[c.length - 1].s; return c.length >= 40 && z > o.duration * 0.6 && z < o.duration * 1.25 + 120; });
-        return subs.length ? listen(o) : [];
+        return subs.length ? loadNet(o).then(function () { return listen(o); }) : [];
       }).then(function (segs) {
-        var len = Math.min(75, o.duration / 10); if (!segs.length || len < 20) return null;
-        var plan = [4, 1, 6, 3, 0, 5, 2, 7].map(function (i) { return (0.03 + 0.92 * (i + 0.5) / 8) * o.duration - len / 2; }), wins = [], k = 0, fails = 0;
+        if (!segs.length || o.duration < 300) return null;
+        // Pedazos de trozos enteros (15 s o más): 8 repartidos por toda la película y otros 8 entremedio por si hacen falta
+        var plan = []; [0.3, 0.75].forEach(function (x) { [4, 1, 6, 3, 0, 5, 2, 7].forEach(function (i) { plan.push((0.03 + 0.92 * (i + x) / 8) * o.duration); }); });
+        var tried = 0, wins = [], k = 0, fails = 0;
         function turn() {
           if (!o.alive()) return null;
-          if (k >= plan.length || fails > 2) return null;
-          return hear(o, segs, plan[k++], len, function (f) { var h = k - 1 + f; o.progress(Math.min(95, h < 4 ? h * 20 : 80 + (h - 4) * 4)); }).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
+          if (k >= plan.length || fails > 3) return null;
+          return hear(o, segs, plan[k++], function (f) { o.progress(pct(k - 1 + f)); }).then(function (w) { wins.push(w); }, function () { fails++; }).then(function () {
             if (!o.alive()) return null;
             var sec = 0; wins.forEach(function (w) { sec += w.sec; });
-            if (sec < 220) return turn();
+            if (sec < 90 || sec < tried + 28 && k < plan.length) return turn();
+            tried = sec;
             var good = [], i = 0;
             return (function each() {
               if (i >= subs.length || !o.alive()) return Promise.resolve();
@@ -217,6 +312,7 @@ var SubSync = (function () {
               good.sort(function (a, b) { return b.v - a.v; });
               var b = good[0];
               try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: b.x.u, r: b.f.rate, o: b.f.offset }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
+              if (o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: o.lang, u: b.x.u, r: b.f.rate, o: b.f.offset }); } catch (e) {}
               return done(b.x.c, b.f);
             });
           });
@@ -233,8 +329,12 @@ var SubSync = (function () {
       return segments(t, u || o.url);
     }).catch(function () { return []; });
   }
-  function hear(o, segs, from, len, part) {
-    var use = segs.filter(function (s) { return s.t + s.d > from && s.t < from + len; }), v = [], i = 0, maps = {}, got = [];
+  // Casi siempre bastan 6 o 7 pedazos: hasta ahí avanza parejo y después lento
+  function pct(h) { return Math.min(95, h < 7 ? h * 12 : 84 + (h - 7) * 1.2); }
+  function hear(o, segs, from, part) {
+    var j = 0, sum = 0, use = []; while (j < segs.length - 1 && segs[j].t + segs[j].d <= from) j++;
+    while (j < segs.length && sum < 14) { use.push(segs[j]); sum += segs[j++].d; }
+    var q = [], v = [], i = 0, maps = {}, got = [];
     if (!use.length) return Promise.reject(new Error('sin trozos'));
     function free() { return o.alive() && !o.allow() ? wait(400).then(free) : Promise.resolve(); }
     // El trozo siguiente se va bajando mientras se lee este (dos conexiones)
@@ -249,15 +349,16 @@ var SubSync = (function () {
       }).then(function (a) {
         var l = a.getChannelData(a.numberOfChannels >= 6 ? 2 : 0), r = a.numberOfChannels === 2 ? a.getChannelData(1) : l, x = voice(l, r, a.sampleRate);
         // Cada trozo en su lugar exacto (lo que sobra o falta por el cambio de trozo no corre a los demás)
-        var end = Math.round((s.t + s.d - use[0].t) / HOP); x.forEach(function (y) { if (v.length < end) v.push(y); });
-        while (v.length && v.length < end) v.push(v[v.length - 1]);
-        return next();
+        var end = Math.round((s.t + s.d - use[0].t) / HOP);
+        function put(a, y) { y.forEach(function (z) { if (a.length < end) a.push(z); }); while (a.length && a.length < end) a.push(a[a.length - 1]); }
+        put(v, x);
+        return talk(l, r, a.sampleRate).then(function (y) { if (y) put(q, y); return next(); });
       });
     }
-    return next().then(function () { return win(use[0].t, v); });
+    return next().then(function () { return win(use[0].t, v, q.length === v.length ? q : null); });
   }
 
   function keyOf(type, id, season, episode) { return !/^tt\d+$/.test(id || '') ? null : type === 'series' ? (episode ? 'series/' + id + ':' + season + ':' + episode : null) : 'movie/' + id; }
-  return { find: find, list: list, known: function (k) { return lists[k] || null; }, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, pick: pick, tsAudio: tsAudio };
+  return { find: find, list: list, known: function (k) { return lists[k] || null; }, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
 })();
 if (typeof window !== 'undefined') window.SubSync = SubSync;

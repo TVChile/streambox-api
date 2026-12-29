@@ -146,8 +146,19 @@ class SubSyncTest {
             val ext = f<ExtSubs>("ext")
             assertTrue("no calzó (adelanto ${f<ReadAhead?>("readAhead")?.readyMs})", until(45_000) { ext.showing })
             val fit = ExtSubs::class.java.getDeclaredField("fit").apply { isAccessible = true }.get(ext) as SubSync.Fit
-            assertEquals(-9.0, fit.offset, 0.3)
+            assertEquals("${fit.z} ${fit.second} ${fit.rate}", -9.0, fit.offset, 0.3)
         } finally { a.finish(); h.s.close(); NetSubs.baseForTests = null; VideoStart.testUnmetered = null }
+    }
+
+    // El detector de voz: silencio y un tono parejo no son voz, a cualquier velocidad de sonido y cantidad de canales
+    @Test fun elDetectorNoSeEngana() {
+        VoiceNet.load { ApplicationProvider.getApplicationContext<android.content.Context>().assets.open("voz.bin") }
+        assertTrue(VoiceNet.ready)
+        for ((hz, ch) in listOf(16000 to 1, 44100 to 2, 48000 to 6)) for (amp in listOf(0.0, 8000.0)) {
+            val b = java.nio.ShortBuffer.wrap(ShortArray(hz * ch * 4) { (amp * Math.sin(2 * Math.PI * 440 * (it / ch) / hz)).toInt().toShort() })
+            val q = VoiceNet.Talk(hz, ch).apply { add(b) }.hops(100)!!
+            assertTrue("$hz $ch $amp ${q.max()}", q.drop(25).all { it < 0.5f })
+        }
     }
 
     // Con audio real, solo a mano: -Psubsync=<carpeta con tdk.<segundo>.wav (16 kHz estéreo) y tdk.<idioma>.<n>.srt>
@@ -155,8 +166,10 @@ class SubSyncTest {
         val dir = File(System.getProperty("subsync") ?: return)
         for (n in listOf("tdk", "shrek")) {
             val w = dir.listFiles()!!.filter { it.name.matches(Regex("$n\\.\\d+\\.wav")) }.map { f ->
-                val v = ArrayList<Float>(); val b = f.readBytes(); SubSync.Voice(16000, 2) { v += it }.add(ByteBuffer.wrap(b, 78, b.size - 78).slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer())
-                SubSync.Win(f.name.split('.')[1].toDouble(), v.toFloatArray()) }
+                VoiceNet.load { File("src/main/assets/voz.bin").inputStream() }; val tk = VoiceNet.Talk(16000, 2)
+                val v = ArrayList<Float>(); val b = f.readBytes(); tk.add(ByteBuffer.wrap(b, 78, b.size - 78).slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()); SubSync.Voice(16000, 2) { v += it }.add(ByteBuffer.wrap(b, 78, b.size - 78).slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer())
+                SubSync.Win(f.name.split('.')[1].toDouble(), v.toFloatArray(), tk.hops(v.size)).also { println("${f.name} " + it.q!!.take(400).filterIndexed { i, _ -> i % 50 == 0 }.joinToString { x -> "%.3f".format(x) }) } }
+                .map { w -> val a = 750; SubSync.Win(w.t0 + 30, w.v.copyOfRange(a, a + 375), w.q!!.copyOfRange(a, a + 375)) }.take(7) // solo 15 s de cada tramo: 105 s en total
             for (f in dir.listFiles()!!.filter { it.name.startsWith("$n.") && it.name.endsWith(".srt") }.sorted()) {
                 val c = SubSync.parse(String(SideSubs.toVtt(f.readBytes()))); val t = System.currentTimeMillis(); val x = SubSync.align(w, c)
                 println("${f.name} ${c.size} sure=${x.sure} z=%.3f 2º=%.3f r=%.4f o=%.2f latino=%.1f ${System.currentTimeMillis() - t} ms".format(x.z, x.second, x.rate, x.offset, SubSync.latinScore(c)))

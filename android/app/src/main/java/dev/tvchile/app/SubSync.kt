@@ -18,20 +18,25 @@ import kotlin.math.sqrt
  *     el diálogo) entre 300 y 3000 Hz, menos la de los costados (música y efectos).
  *  2. Se prueba correr el subtítulo de −90 a +90 s con las 7 velocidades posibles y gana donde mejor coinciden ([align]).
  *     Solo se acepta si gana por harto al segundo lugar ([Fit.sure]); si no, ese subtítulo no es de esta copia.
+ * 29-12: la voz la reconoce además [VoiceNet], una red chica que corre en el equipo: con pedazos de ~15 s repartidos por la
+ * película, ~100 s calzan el 88 % (antes, el 8 %), sin ninguno equivocado en tres películas. Sin ella, sirve igual con más sonido.
  * Medido el 28-12 con el doblaje latino de El caballero oscuro y Shrek contra 32 subtítulos: con 8 tramos de 75 s acepta los
  * buenos y ninguno equivocado. Sirve igual con el sonido en otro idioma: los turnos de habla son los mismos.
  * El mismo cálculo está en webos/js/subsync.js (LG, Samsung y la web): si se cambia uno, cambiar el otro.
  */
 object SubSync {
     const val HOP_MS = 40
-    const val MIN_SURE = 1.6   // cuántas veces mejor que el segundo lugar
+    const val MIN_SURE = 1.7   // cuántas veces mejor que el segundo lugar
+    // Sin correrlo casi nada (±3 s, a cualquier velocidad) basta menos ventaja: casi todos los buenos caen ahí
+    const val NEAR = 3.0
+    const val NEAR_SURE = 1.25
     const val MIN_Z = 0.1
 
     class Cue(val s: Double, val e: Double, val text: String)
-    /** Un tramo de sonido: [t0] segundo del video en que empieza, [v] la voz cada 40 ms. */
-    class Win(val t0: Double, val v: FloatArray) { internal val p: DoubleArray by lazy { prefix(v) }; val sec get() = v.size * HOP_MS / 1000.0 }
-    class Fit(val z: Double, val second: Double, val rate: Double, val offset: Double) {
-        val sure get() = z >= MIN_Z && z >= second * MIN_SURE
+    /** Un tramo de sonido: [t0] segundo del video en que empieza, [v] la voz cada 40 ms y [q] lo que dijo VoiceNet (si estaba). */
+    class Win(val t0: Double, val v: FloatArray, val q: FloatArray? = null) { internal val p: DoubleArray by lazy { prefix(v, q) }; val sec get() = v.size * HOP_MS / 1000.0 }
+    class Fit(val z: Double, val second: Double, val rate: Double, val offset: Double, private val need: Double = MIN_SURE) {
+        val sure get() = z >= MIN_Z && z >= second * need
         fun at(t: Double) = t * rate + offset
     }
 
@@ -80,15 +85,21 @@ object SubSync {
     }
 
     // La voz comparada con lo que hay ±8 s alrededor (una escena fuerte no pesa más que una callada), en suma acumulada
-    private fun prefix(v: FloatArray): DoubleArray {
+    private fun prefix(v: FloatArray, q: FloatArray?): DoubleArray {
         val n = v.size; val w = 8000 / HOP_MS
         val sum = DoubleArray(n + 1); for (i in 0 until n) sum[i + 1] = sum[i] + v[i]
         val r = DoubleArray(n) { i -> val a = max(0, i - w); val b = min(n, i + w); v[i] - (sum[b] - sum[a]) / (b - a) }
         fun sd() = sqrt(r.sumOf { it * it } / max(1, n)).let { if (it > 0) it else 1.0 }
         var d = sd(); for (i in r.indices) r[i] = (r[i] / d).coerceIn(-2.0, 2.0)
         val m = r.sum() / max(1, n); for (i in r.indices) r[i] -= m
-        d = sd()
-        val p = DoubleArray(n + 1); for (i in 0 until n) p[i + 1] = p[i] + r[i] / d
+        d = sd(); for (i in r.indices) r[i] /= d
+        if (q != null && q.size >= n) {
+            val mq = (0 until n).sumOf { q[it].toDouble() } / max(1, n); val dq = sqrt((0 until n).sumOf { (q[it] - mq) * (q[it] - mq) } / max(1, n))
+            for (i in r.indices) r[i] = (if (dq > 0.05) (q[i] - mq) / dq else 0.0) + 0.5 * r[i]
+            val mr = r.sum() / max(1, n); for (i in r.indices) r[i] -= mr
+            d = sd(); for (i in r.indices) r[i] /= d
+        }
+        val p = DoubleArray(n + 1); for (i in 0 until n) p[i + 1] = p[i] + r[i]
         return p
     }
 
@@ -123,16 +134,21 @@ object SubSync {
         val mid = near?.offset ?: 0.0; val steps = (span / STEP).toInt()
         val rates = if (near != null) doubleArrayOf(near.rate) else RATES
         val z = Array(rates.size) { r -> DoubleArray(steps * 2 + 1) { score(wins, s, e, rates[r], mid + (it - steps) * STEP) } }
-        var br = 0; var bi = 0
-        for (r in rates.indices) for (i in z[r].indices) if (z[r][i] > z[br][bi]) { br = r; bi = i }
-        var top = z[br][bi]; val coarse = mid + (bi - steps) * STEP; var off = coarse
-        var d = -0.2; while (d <= 0.2) { val x = score(wins, s, e, rates[br], coarse + d); if (x > top) { top = x; off = coarse + d }; d += 0.02 }
         // El segundo lugar tiene que ser OTRO calce de verdad: a más de 4 s de este en la mitad de lo escuchado
         val center = wins.sumOf { it.t0 + it.sec / 2 } / wins.size
-        fun place(r: Int, o: Double) = o + rates[r] * ((center - off) / rates[br])
-        var second = 0.0
-        for (r in rates.indices) for (i in z[r].indices) if (z[r][i] > second && abs(place(r, mid + (i - steps) * STEP) - center) > 4) second = z[r][i]
-        return Fit(top, second, rates[br], off)
+        fun best(lim: Double, need: Double): Fit {
+            var br = -1; var bi = 0
+            for (r in rates.indices) for (i in z[r].indices) if (abs(i - steps) * STEP <= lim && (br < 0 || z[r][i] > z[br][bi])) { br = r; bi = i }
+            var top = z[br][bi]; val coarse = mid + (bi - steps) * STEP; var off = coarse
+            var d = -0.2; while (d <= 0.2) { val x = score(wins, s, e, rates[br], coarse + d); if (x > top) { top = x; off = coarse + d }; d += 0.02 }
+            fun place(r: Int, o: Double) = o + rates[r] * ((center - off) / rates[br])
+            var second = 0.0
+            for (r in rates.indices) for (i in z[r].indices) if (z[r][i] > second && abs(place(r, mid + (i - steps) * STEP) - center) > 4) second = z[r][i]
+            return Fit(top, second, rates[br], off, need)
+        }
+        val all = best(1e9, if (near != null) 1.6 else MIN_SURE)
+        if (all.sure || near != null) return all
+        return best(NEAR, NEAR_SURE).takeIf { it.sure } ?: all
     }
     private val SOUND = Regex("""^[\[(♪#][\s\S]*[])♪#]$""")
 

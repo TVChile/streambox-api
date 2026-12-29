@@ -34,12 +34,16 @@ import java.nio.ByteOrder
  */
 @OptIn(UnstableApi::class)
 class VoiceTap : BaseAudioProcessor() {
-    private class Seg(val rate: Int) { val v = FloatList(); val base = ArrayList<Double>(); @Volatile var frames = 0L }
+    private class Seg(val rate: Int, val talk: VoiceNet.Talk?) { val v = FloatList(); val base = ArrayList<Double>(); @Volatile var frames = 0L }
     private val segs = ArrayList<Seg>()
     private var voice: SubSync.Voice? = null
     private var chans = 0
     private var hz = 0
     @Volatile private var cur: Seg? = null
+    /** Con un subtítulo por calzar, lo que suena pasa además por VoiceNet (en su propio hilo: el sonido no espera). */
+    @Volatile var deep = false
+    private var net: java.util.concurrent.ExecutorService? = null
+    fun release() { deep = false; net?.shutdownNow(); net = null }
 
     override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (f.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
@@ -47,14 +51,17 @@ class VoiceTap : BaseAudioProcessor() {
         return f
     }
     override fun onFlush() {
-        val s = Seg(hz.takeIf { it > 0 } ?: return); cur = s
+        val s = Seg(hz.takeIf { it > 0 } ?: return, if (deep && VoiceNet.ready) VoiceNet.Talk(hz, chans) else null); cur = s
         voice = SubSync.Voice(hz, chans) { x -> s.v.add(x) }
         synchronized(segs) { segs.removeAll { it.v.size < 250 }; segs += s; while (segs.size > 24) segs.removeAt(0) }
     }
     override fun queueInput(input: ByteBuffer) {
         val n = input.remaining(); if (n == 0) return
+        if (deep && VoiceNet.ready && cur?.talk == null) onFlush()
         val s = cur
-        if (s != null && chans > 0) { voice?.add(input.order(ByteOrder.nativeOrder()).asShortBuffer()); s.frames += n / (2 * chans) }
+        if (s != null && chans > 0) {
+            s.talk?.let { t -> val c = ShortArray(n / 2); input.order(ByteOrder.nativeOrder()).asShortBuffer().get(c); runCatching { (net ?: java.util.concurrent.Executors.newSingleThreadExecutor(Bg.factory("subs-voz")).also { x -> net = x }).execute { t.add(java.nio.ShortBuffer.wrap(c)) } } }
+            voice?.add(input.order(ByteOrder.nativeOrder()).asShortBuffer()); s.frames += n / (2 * chans) }
         val o = replaceOutputBuffer(n); o.put(input); o.flip()
     }
 
@@ -72,7 +79,7 @@ class VoiceTap : BaseAudioProcessor() {
         val b = s.base.toList().sorted().takeIf { it.size >= 3 }?.let { it[it.size / 2] / 1000 } ?: return@mapNotNull null
         val all = s.v.copy(); val step = SubSync.HOP_MS / 1000.0
         val i = ((from - b) / step).toInt().coerceIn(0, all.size); val j = ((to - b) / step).toInt().coerceIn(i, all.size)
-        if ((j - i) * step < 20) null else SubSync.Win(b + i * step, all.copyOfRange(i, j))
+        if ((j - i) * step < 20) null else SubSync.Win(b + i * step, all.copyOfRange(i, j), s.talk?.hops(all.size)?.copyOfRange(i, j))
     }
     private class FloatList { private var a = FloatArray(1024); @Volatile var size = 0; private set
         @Synchronized fun add(x: Float) { if (size == a.size) a = a.copyOf(size * 2); a[size] = x; size++ }
@@ -82,7 +89,7 @@ class VoiceTap : BaseAudioProcessor() {
 
 /**
  * Escucha tramos del video repartidos por toda la película sin que suenen ni se vean: un reproductor aparte, solo con el
- * sonido, cuya «salida» es [Ear] y avanza tan rápido como llegan los datos (75 s en 1–3 s). Le cede internet al que se está
+ * sonido, cuya «salida» es [Ear] y avanza tan rápido como llegan los datos (15 s en menos de 1 s). Le cede internet al que se está
  * viendo: mientras [allow] diga que no, espera. [plan]: (desde, largo) en ms, en el orden en que conviene escucharlos.
  */
 @OptIn(UnstableApi::class)
@@ -113,7 +120,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(ctx, r).setMediaSourceFactory(sources).setPlaybackLooper(th.looper)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(10_000, 20_000, 250, 500).setTargetBufferBytes(12 * 1024 * 1024).build()).build()
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 2_000, 250, 500) /* solo lo que se va a escuchar */.setTargetBufferBytes(12 * 1024 * 1024).build()).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredAudioLanguages("es-419", "es").setForceLowestBitrate(lowest)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         p.addListener(object : Player.Listener {
@@ -149,6 +156,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     private class Ear(private val done: (Int, SubSync.Win) -> Unit) : AudioSink {
         private var fmt: Format? = null
         private var voice: SubSync.Voice? = null
+        private var talk: VoiceNet.Talk? = null
         private var v = ArrayList<Float>()
         private var start = -1L
         private var end = AudioSink.CURRENT_POSITION_NOT_SET
@@ -162,8 +170,8 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
 
         fun expect(g: Int, ms: Long) { want = (ms / SubSync.HOP_MS).toInt(); gen = g }
         val part: Double get() = synchronized(this) { if (sent == gen || genSeen != gen || want <= 0) 0.0 else (v.size.toDouble() / want).coerceAtMost(1.0) }
-        fun finish() { synchronized(this) { if (v.size * SubSync.HOP_MS >= 20_000) send() } }
-        private fun send() { if (sent == gen) return; sent = gen; done(gen, SubSync.Win((start - offset) / 1e6, v.toFloatArray())) }
+        fun finish() { synchronized(this) { if (v.size * SubSync.HOP_MS >= 8_000) send() } }
+        private fun send() { if (sent == gen) return; sent = gen; done(gen, SubSync.Win((start - offset) / 1e6, v.toFloatArray(), talk?.hops(v.size))) }
 
         override fun setListener(listener: AudioSink.Listener) {}
         override fun supportsFormat(format: Format) = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
@@ -177,15 +185,15 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
             synchronized(this) {
                 val frames = buffer.remaining() / (2 * f.channelCount)
                 if (genSeen != gen) { genSeen = gen; clear() }
-                if (start < 0) { start = presentationTimeUs; voice = SubSync.Voice(f.sampleRate, f.channelCount) { v.add(it) } }
-                if (sent != gen) voice?.add(buffer.order(ByteOrder.nativeOrder()).asShortBuffer())
+                if (start < 0) { start = presentationTimeUs; voice = SubSync.Voice(f.sampleRate, f.channelCount) { v.add(it) }; talk = if (VoiceNet.ready) VoiceNet.Talk(f.sampleRate, f.channelCount) else null }
+                if (sent != gen) buffer.order(ByteOrder.nativeOrder()).asShortBuffer().let { voice?.add(it); talk?.add(it) }
                 end = presentationTimeUs + frames * 1_000_000L / f.sampleRate
                 buffer.position(buffer.limit())
                 if (v.size >= want && want > 0) send()
             }
             return true
         }
-        private fun clear() { v = ArrayList(); start = -1; voice = null }
+        private fun clear() { v = ArrayList(); start = -1; voice = null; talk = null }
         override fun flush() { synchronized(this) { clear(); end = AudioSink.CURRENT_POSITION_NOT_SET; toEnd = false } }
         override fun reset() = flush()
         override fun playToEndOfStream() { toEnd = true }
@@ -211,10 +219,18 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     companion object {
         private const val MAX_MS = 15 * 60_000L
 
-        /** 8 tramos de 75 s repartidos (menos en algo corto), en desorden: con los primeros ya se cubre toda la película. */
-        fun spread(durMs: Long): List<Pair<Long, Long>> {
-            val len = minOf(75_000L, durMs / 10); if (len < 20_000) return emptyList()
-            return intArrayOf(4, 1, 6, 3, 0, 5, 2, 7).map { i -> ((0.03 + 0.92 * (i + 0.5) / 8) * durMs).toLong() - len / 2 to len }
+        /**
+         * Pedazos de ~15 s: 8 repartidos por toda la película y otros 8 entremedio por si hacen falta (casi siempre bastan 6 o
+         * 7). [segs]: los trozos de la lista (desde, largo): se toman trozos enteros, así no se baja nada que no se escuche.
+         */
+        fun spread(durMs: Long, segs: List<Pair<Long, Long>> = emptyList()): List<Pair<Long, Long>> {
+            if (durMs < 300_000) return emptyList()
+            return doubleArrayOf(0.3, 0.75).flatMap { x -> intArrayOf(4, 1, 6, 3, 0, 5, 2, 7).map { i -> ((0.03 + 0.92 * (i + x) / 8) * durMs).toLong() } }.map { at ->
+                val j = segs.indexOfFirst { it.first + it.second > at }; if (j < 0) return@map at to 15_000L
+                var len = 0L; var k = j; while (k < segs.size && len < 14_000) len += segs[k++].second
+                // Un poco adentro por los dos lados: justo en el borde el reproductor pediría también el trozo vecino
+                segs[j].first + 20 to len - 150
+            }
         }
 
         /** Los pedidos esperan mientras [allow] diga que no (el video que se ve va primero). */

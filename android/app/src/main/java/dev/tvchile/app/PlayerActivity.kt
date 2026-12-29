@@ -503,7 +503,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         bufLogoBack = findViewById(R.id.bufLogoBack)
         subs.setUserDefaultStyle() // tamaño y estilo de subtítulos del sistema (Accesibilidad)
         subs.setUserDefaultTextSize()
-        ext = ExtSubs(this, subs, voiceTap, { player?.currentPosition ?: 0L }) { s, n -> extStatus(s, n) }
+        ext = ExtSubs(this, subs, voiceTap, { player?.currentPosition ?: 0L }, { k -> subfit(k, null) }, { b -> Bg.thread("subs-comparte") { runCatching { subfit(null, b) } } }) { s, n -> extStatus(s, n) }
         video.subtitleView?.visibility = View.GONE
         loading = findViewById(R.id.loading)
         spinner = findViewById(R.id.spinner)
@@ -4626,6 +4626,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val have = extKey()?.let { NetSubs.known(it) } ?: return emptyList()
         return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> !have[l].isNullOrEmpty() && !hasSub(text, l) }
     }
+    // Los calces ya hechos por otro equipo con esta misma copia (1 pedido; con cuerpo, guarda uno). Bloquea
+    private fun subfit(k: String?, body: JSONObject?): JSONObject? {
+        val base = req.optString("api").trimEnd('/').ifEmpty { return null }; val key = req.optString("key")
+        val q = listOfNotNull(k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
+        val c = URL("$base/v1/subfit?$q").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 3000; c.readTimeout = 4000
+        return try {
+            if (body != null) { c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toString().toByteArray()) } }
+            if (c.responseCode == 200) JSONObject(c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)).optJSONObject("fits") else null
+        } finally { c.disconnect() }
+    }
+
     private fun extOn(l: String, silent: Boolean = false) {
         if (!silent) saveTrackPrefs("subs" to "on", "subsLang" to l, "subsName" to if (l == "es") "Español" else "Inglés")
         extSilent = silent; pillPct = -1; pillQuiet = false; extAskedAt = SystemClock.elapsedRealtime()
@@ -4646,10 +4658,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     // Quién escucha el video por adelantado. Nunca en Nuve+ (REGLA 4), torrents ni Telegram: ahí basta con lo que va sonando.
-    // Con el sonido en lista aparte o una calidad liviana, 8 tramos repartidos por la película (4–40 MB, una vez por copia).
+    // Con el sonido en lista aparte o una calidad liviana, pedazos de ~15 s repartidos por la película (2–20 MB, una vez por copia).
     // Una sola calidad pesada o un archivo (28-12, el usuario con Bambi, 1,4 Mb/s: «queda preparando, no avanza, luego se cierra
     // solo»: esperaba que el adelanto dejara en el disco 8 tramos seguidos, varios minutos). Con wifi o cable se escuchan
-    // igual tramos repartidos (casi siempre bastan 3), por varias conexiones y dejándolos en el disco: el adelanto igual iba a
+    // igual pedazos repartidos (~100 s en total: 30 MB en Bambi, ~125 en uno de 10 Mb/s), por varias conexiones y dejándolos en el disco: el adelanto igual iba a
     // bajar la película entera, así que no se baja nada dos veces. Con datos móviles o poco espacio, lo del disco como antes
     private fun scoutFor(l: Link, p: ExoPlayer, duration: Long, skip: Int, w: (SubSync.Win) -> Unit, e: () -> Unit): VoiceScout? {
         if (l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null || !l.url.startsWith("http")) return null
@@ -4657,12 +4669,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         fun sources(up: DataSource.Factory, ok: () -> Boolean) = DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(VideoStart.wrap(this, up), ok))
         val m = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.multivariantPlaylist
         val playing = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        val segs = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.segments.orEmpty().map { it.relativeStartTimeUs / 1000 to it.durationUs / 1000 }
         val aside = m?.audios?.filter { it.url != null }?.let { a -> a.firstOrNull { it.format.label == playing?.label && it.format.language == playing?.language } ?: a.firstOrNull() }?.url
         val low = m?.variants?.filter { it.format.bitrate > 0 }?.minByOrNull { it.format.bitrate }
         val light = aside ?: low?.takeIf { it.format.bitrate <= 1_300_000 }?.url
         if (light != null) {
             val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-            return VoiceScout(this, item, sources(http) { extCalm }, VoiceScout.spread(duration).drop(skip), false, w, e)
+            return VoiceScout(this, item, sources(http) { extCalm }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
         }
         if (VideoStart.unmetered(this) && VideoStart.freeBytes(this) > 1_000_000_000L) {
             val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-baja")); val pf = HlsPrefetcher().apply { this.skip = { true } }
@@ -4671,7 +4684,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             val item = MediaItem.Builder().setUri((if (l.hls) low?.url else null) ?: android.net.Uri.parse(l.url)).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
             return VoiceScout(this, item, DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(keep) { extCalm }),
-                VoiceScout.spread(duration).take(5).drop(skip), false, w, e) { pool.shutdownNow(); pf.shutdown() }
+                VoiceScout.spread(duration, segs).drop(skip), false, w, e) { pool.shutdownNow(); pf.shutdown() }
         }
         val ra = readAhead ?: return null
         val from = p.currentPosition + 5_000 + skip * 75_000L

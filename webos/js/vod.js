@@ -1010,6 +1010,8 @@ var Vod = (function () {
     function calm() { try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) > t) return b.end(i) - t > 12 || b.end(i) > video.duration - 2; } catch (e) {} return false; }
     (l.nuve ? Promise.resolve(null) : SubSync.find({ key: extKey(), lang: lang, url: l.masterUrl || l.url, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
       text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
+      shared: function (k) { return Api.get(Api.url('/v1/subfit?k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
+      share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit'), true); x.send(JSON.stringify(b)); },
       bytes: xbytes(l), allow: calm, alive: alive, progress: function (p) { if (!silent) pill('Preparando subtítulos…', p); } })).catch(function () { return null; }).then(function (r) {
       if (!alive()) return;
       try { Report.add('subtitulos', { ok: !!r, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}

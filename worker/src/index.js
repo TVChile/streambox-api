@@ -53,7 +53,7 @@ import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
-import { oidoGet, oidoPost } from './oido.js';
+import { subfitGet, subfitPost } from './subfit.js';
 import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
@@ -806,13 +806,13 @@ async function route(req, c) {
     return json({ ...(await audiolangDiag(c, url, q.get('probar') === '1')), lastError: audiolangLastError() });
   }
 
-  // Calzar subtítulos de afuera (oido.js, 28-12): GET lo ya calzado para esta copia; POST un pedazo de sonido → sus palabras
-  if (path === '/v1/oido') {
-    if (req.method !== 'POST') { const r = await oidoGet(c, q); return r.error ? fail(400, 'bad_request', 'Falta la clave') : json(r); }
+  // Subtítulos de afuera ya calzados (subfit.js, 29-12): GET los de esta copia del video; POST uno nuevo
+  if (path === '/v1/subfit') {
+    if (req.method !== 'POST') { const r = await subfitGet(c, q); return r.error ? fail(400, 'bad_request', 'Falta la clave') : json(r); }
     const text = await req.text().catch(() => '');
     let body = null;
-    try { body = text.length <= 500_000 ? JSON.parse(text) : null; } catch { body = null; }
-    return json(body ? await oidoPost(c, body) : { ok: false });
+    try { body = text.length <= 2_000 ? JSON.parse(text) : null; } catch { body = null; }
+    return json(body ? await subfitPost(c, body) : { ok: false });
   }
 
   // ¿Cuál «Spanish» de NetMirror es la latina? (spapick.js, 07-12): GET lo ya decidido; POST con ~1 min de audio de

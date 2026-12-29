@@ -1,0 +1,29 @@
+// Calces de subtítulos de afuera, compartidos entre todos los equipos (29-12).
+//
+// La app calza sola un subtítulo escuchando ~100 s del video (VoiceNet/SubSync en el equipo: sin servicios con límite diario,
+// pedido del usuario: «no debería depender de ello»). El resultado (qué subtítulo, velocidad y desfase) sirve igual para la
+// misma copia del video en cualquier equipo: se guarda para siempre y los demás no escuchan nada.
+//
+// Consumo: 1 lectura de kv al elegir un idioma que este equipo no ha calzado; 1 lectura y 1 escritura por calce nuevo.
+const FOREVER = 100 * 365 * 24 * 3600 * 1000;
+const okKey = (k) => typeof k === 'string' && /^(movie\/tt\d+|series\/tt\d+:\d+:\d+)\|[^|]{1,80}\|\d{2,6}$/.test(k);
+const num = (x, a, b) => typeof x === 'number' && x >= a && x <= b;
+
+// ?k=<título>|<fuente>|<segundos> → { fits: { es: [url, velocidad, desfase], en: … } }
+export async function subfitGet(c, q) {
+  const k = q.get('k');
+  if (!okKey(k)) return { error: true };
+  const e = await c.cache.get(`subfit:${k}`).catch(() => null);
+  return { fits: e?.value || {} };
+}
+
+// { k, lang, u, r, o }
+export async function subfitPost(c, b) {
+  if (!okKey(b?.k) || !['es', 'en'].includes(b.lang) || typeof b.u !== 'string' || b.u.length > 300 || !/^https:\/\/[a-z0-9.-]+\.strem\.io\//.test(b.u) || !num(b.r, 0.9, 1.1) || !num(b.o, -120, 120)) return { ok: false, error: 'bad_request' };
+  const key = `subfit:${b.k}`;
+  const was = (await c.cache.get(key).catch(() => null))?.value || {};
+  const p = was[b.lang];
+  if (p && p[0] === b.u && Math.abs(p[2] - b.o) < 0.5) return { ok: true, same: true };
+  await c.cache.set(key, { ...was, [b.lang]: [b.u, b.r, b.o] }, FOREVER);
+  return { ok: true };
+}
