@@ -54,6 +54,7 @@ import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
 import { subfitGet, subfitPost } from './subfit.js';
+import { subtrPost, subtrStatus } from './subtr.js';
 import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
@@ -379,7 +380,7 @@ async function route(req, c) {
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
     const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
     const netmirrorCatalog = c.cfg.netmirrorCatalog ? await netmirrorCatStatus(c).catch(() => null) : null;
-    return json({ ok: true, index, nuveCatalog, netmirrorCatalog, traduccion: translateStatus(), fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+    return json({ ok: true, index, nuveCatalog, netmirrorCatalog, traduccion: translateStatus(), subtitulos: subtrStatus(), fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
@@ -813,6 +814,14 @@ async function route(req, c) {
     let body = null;
     try { body = text.length <= 2_000 ? JSON.parse(text) : null; } catch { body = null; }
     return json(body ? await subfitPost(c, body, q) : { ok: false });
+  }
+
+  // Subtítulos en inglés → español latino, de a pedazos (subtr.js, 29-12)
+  if (path === '/v1/subtr' && req.method === 'POST') {
+    const text = await req.text().catch(() => '');
+    let body = null;
+    try { body = text.length <= 30_000 ? JSON.parse(text) : null; } catch { body = null; }
+    return json(body ? await subtrPost(c, body) : { ok: false });
   }
 
   // ¿Cuál «Spanish» de NetMirror es la latina? (spapick.js, 07-12): GET lo ya decidido; POST con ~1 min de audio de
