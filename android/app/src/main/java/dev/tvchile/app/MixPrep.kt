@@ -35,6 +35,7 @@ object MixPrep {
     private class Job(val latinUrl: String, val task: FutureTask<Got>, val dead: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()) { val at = SystemClock.elapsedRealtime() }
 
     const val MIN_MBPS = 9.0
+    private const val NO = "no2: "
     private const val FRESH_MS = 20 * 60_000L
     private val jobs = ConcurrentHashMap<String, Job>()
     private val hosts = ConcurrentHashMap<String, Pair<java.lang.ref.WeakReference<Activity>, JSONObject>>()
@@ -54,7 +55,7 @@ object MixPrep {
 
     /** La copia latina quedó lista (Prep). */
     fun kick(item: String, r: Prep.Ready) {
-        val (ref, req) = hosts[item] ?: return; val a = ref.get() ?: return
+        val (ref, req) = hosts[item] ?: return; val a = ref.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: return
         if (!r.hls || !r.url.startsWith("http") || r.sourceId == "app.nuvehub.plus") return
         if (SourceMemory.pinned(a, req.optString("path"))?.let { it != r.sourceId } == true) return
         jobs[item]?.let { if (it.latinUrl == r.url && !it.task.isCancelled && !it.interrupted() && SystemClock.elapsedRealtime() - it.at < FRESH_MS) return }
@@ -138,11 +139,7 @@ object MixPrep {
             val speed = go { LatinMix.speed(en, need) }
             try {
                 val x = opened.out(); val y = LatinMix.open(en)
-                val id = "${c.name}:${y.dur.toInt()}"; val saved = a.getSharedPreferences("mezcla", Context.MODE_PRIVATE); val local = "2|${shareKey(req, lat, x)}|$id"
-                val known = saved.getString(local, null) ?: shared.out()?.optString(id)?.takeIf { it.isNotEmpty() }
-                val off = if (known != null) known.toLongOrNull()?.also { steps += "ya calzada $it ms" } ?: throw LatinMix.No(known)
-                    else try { (LatinMix.offset(x, y, if (weak) 1 else 3) { steps += it } * 1000).toLong().also { keep(saved, req, lat, x, local, id, it.toString(), key) } }
-                    catch (e: LatinMix.No) { if (e.final) keep(saved, req, lat, x, local, id, e.message ?: "no calza", key); throw e }
+                val off = shift(a, req, lat, x, y, c.name, key, weak, steps) { shared.out() }
                 val mbps = speed.out(); steps += "${mbps.toInt()} Mb/s"
                 if (mbps < need) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")
                 MasterTrim.startAt[c.url] = 6_500_000L // parte en 1080p
@@ -166,6 +163,26 @@ object MixPrep {
         for (t in if (uhd) order.take(1) + rock + order.drop(1) else order) attempt(t)?.let { return it }
         if (!window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
         throw LatinMix.No(steps.lastOrNull() ?: "nadie la tiene con mejor imagen")
+    }
+
+    // Cuántos ms más tarde va [y] que [x]: lo ya calzado (aquí o en otro equipo) o se calza ahora. Lanza [LatinMix.No] si no calzan
+    private fun shift(a: Context, req: JSONObject, lat: Latin, x: LatinMix.Opened, y: LatinMix.Opened, name: String, key: String, weak: Boolean, steps: MutableList<String>, shared: () -> JSONObject?): Long {
+        val id = "${name.filter { it in 'A'..'Z' || it in 'a'..'z' }.ifEmpty { "otra" }.take(20)}:${y.dur.toInt()}"; val saved = a.getSharedPreferences("mezcla", Context.MODE_PRIVATE); val local = "3|${shareKey(req, lat, x)}|$id"
+        val known = saved.getString(local, null) ?: shared()?.optString(id)?.takeIf { it.toLongOrNull() != null || it.startsWith(NO) } // los «no» de antes pedían demasiado: no valen
+        if (known != null) return known.toLongOrNull()?.also { steps += "ya calzada $it ms" } ?: throw LatinMix.No(known.removePrefix(NO))
+        return try { (LatinMix.offset(x, y, if (weak) 1 else 3) { steps += it } * 1000).toLong().also { keep(saved, req, lat, x, local, id, it.toString(), key) } }
+        catch (e: LatinMix.No) { if (e.final) keep(saved, req, lat, x, local, id, NO + (e.message ?: "no calza"), key); throw e }
+    }
+
+    /** Dos copias ya conocidas del mismo título (la latina que suena y otra en inglés): cuánto va corrida la inglesa (ms) y sus calidades. */
+    fun pair(a: Activity, req: JSONObject, lat: Latin, en: Latin, ok: () -> Boolean): Pair<Long, List<Pair<Int, Int>>> {
+        val weak = LiveLight.weakDevice(a)
+        fun copy(l: Latin, english: Boolean) = LatinMix.Copy(l.url, VoiceScout.gate(VideoStart.wrap(a, OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers).setGate(1)), ok), if (english) null else SpaPick.known(l.url) ?: l.audio, english)
+        val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
+        val e = copy(en, true); val other = FutureTask(Callable { LatinMix.open(e) }).also { t -> Bg.thread("mejor-imagen") { t.run() } }
+        val x = LatinMix.open(copy(lat, false)); val y = try { other.get() } catch (z: ExecutionException) { throw z.cause ?: z }
+        val off = shift(a, req, lat, x, y, en.sourceId ?: en.source ?: "otra", key, weak, ArrayList()) { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, x), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
+        return off to LatinMix.sizes(LatinMix.master(e))
     }
 
     private fun shareKey(req: JSONObject, lat: Latin, x: LatinMix.Opened) = "${if (req.has("season")) "series" else "movie"}/${req.optString("path").substringAfterLast('/')}${if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else ""}|${lat.sourceId ?: Uri.parse(lat.url).host}|${x.dur.toInt()}"

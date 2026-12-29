@@ -59,7 +59,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     /** Se eligió uno y todavía se busca o se confirma con el sonido. */
     val pending get() = lang != null && (cues == null || hyps != null)
     /** El video siguió con otra copia sin cortarse (el relevo de la imagen): el mismo subtítulo sigue puesto, [offSec] después. */
-    fun moved(copyId: String, durMs: Long, offSec: Double, newTap: VoiceTap, scoutOf: (Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?) {
+    fun moved(copyId: String, durMs: Long, offSec: Double, newTap: VoiceTap, fresh: Boolean = false, scoutOf: (Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?) {
         val l = lang; val f = fit; val c = cues
         val u = if (hyps != null) cur?.h?.x?.url else url
         if (l == null || f == null || c == null) stop() else {
@@ -69,7 +69,8 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         tap.release(); tap = newTap; wins.clear(); scoutDone = false
         copy = copyId; durSec = durMs / 1000.0; makeScout = scoutOf; lastFix = System.currentTimeMillis()
         if (l == null) return
-        if (f == null || c == null) { choose(l); return }
+        // Otra copia sin saber cuánto va corrida (el cambio de idioma): sigue puesto y se confirma de nuevo con su sonido
+        if (f == null || c == null || fresh) { choose(l); return }
         fit = SubSync.Fit(f.z, f.second, f.rate, f.offset + offSec); u?.let { save(it, fit!!) }
     }
 

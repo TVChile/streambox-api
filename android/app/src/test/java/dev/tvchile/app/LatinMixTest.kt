@@ -144,7 +144,7 @@ class LatinMixTest {
             assertTrue("la latina no partió ${f(act, "playErrors")}", run(30_000) { pos(act) > 4_000 })
             val lat = f(act, "link")!!
             val mixC = lat.javaClass.declaredClasses.firstOrNull { it.simpleName == "Mix" } ?: PlayerActivity::class.java.declaredClasses.first { it.simpleName == "Mix" }
-            val mix = mixC.declaredConstructors.maxBy { it.parameterCount }.apply { isAccessible = true }.newInstance(lat, offMs, "VidNest", 1080)
+            val mix = mixC.declaredConstructors.first { it.parameterCount == 6 }.apply { isAccessible = true }.newInstance(lat, offMs, "VidNest", 1080, false, false)
             val link = lat.javaClass.declaredConstructors.filter { k -> k.parameterTypes.none { it.simpleName == "DefaultConstructorMarker" } }.maxBy { it.parameterCount }.apply { isAccessible = true }
                 .newInstance("http://127.0.0.1:$port/en/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, mix)
             if (relevo) {
@@ -152,7 +152,7 @@ class LatinMixTest {
                 val old = f(act, "player") as androidx.media3.exoplayer.ExoPlayer; val t0 = pos(act)
                 // En la prueba la película corre a saltos de ~3 s entre una revisión y otra (el sonido de mentira no espera)
                 PlayerActivity::class.java.getDeclaredField("sideLateMs").apply { isAccessible = true }.set(act, 4_000L)
-                PlayerActivity::class.java.getDeclaredMethod("mixAside", lat.javaClass).apply { isAccessible = true }.invoke(act, link)
+                PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 4 }.apply { isAccessible = true }.invoke(act, link, null, false, false)
                 assertTrue("no se armó de fondo", f(act, "side") != null); assertTrue("cortó al empezar", f(act, "player") === old)
                 val logo = f(act, "buffering") as android.view.View; var carga = false; var last = t0; var salto = 0L; var en = -1L
                 val ok = run(60_000) {
@@ -163,7 +163,7 @@ class LatinMixTest {
                 val d = "pos=${pos(act)} en=$en salto=$salto side=${f(act, "side")} errores=${f(act, "playErrors")} pedidos=${srv.paths.filter { it.startsWith("/en/") }}"
                 assertTrue("no terminó · $d", ok); assertTrue("salió la carga · $d", !carga)
                 if (muere) { assertTrue("dejó la latina · $d", f(act, "player") === old && f(act, "link") === lat) }
-                else { assertTrue("no cambió · $d", g(f(act, "link")!!, "mix") != null); assertTrue("saltó en el tiempo · $d", kotlin.math.abs(salto) < 6_000)
+                else { assertTrue("no cambió · $d", g(f(act, "link")!!, "mix") != null); assertTrue("saltó en el tiempo · $d", kotlin.math.abs(f(act, "swapLate") as Long) <= 4_000)
                     assertEquals("una imagen y un sonido", 2, (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).currentTracks.groups.count { it.isSelected }) }
                 c.pause().stop().destroy(); return
             }
@@ -216,12 +216,45 @@ class LatinMixTest {
             while (System.currentTimeMillis() < t && pos(act) < 3_000) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
             val d = "pos=${pos(act)} errores=${f(act, "playErrors")} pedidos=${srv.paths}"
             assertTrue("no partió · $d", pos(act) >= 3_000); assertTrue("no es la mejor imagen · $d", g(f(act, "link")!!, "mix") != null)
+            val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
+            fun audio() = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            assertEquals("las dos pistas", 2, audio().size); assertTrue("suena la latina", audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("1:"))
+            val en = audio().first { it.mediaTrackGroup.id.startsWith("0:") }; val before = pos(act)
+            PlayerActivity::class.java.declaredMethods.first { it.name == "select" }.apply { isAccessible = true }.invoke(act, en, 0)
+            val t2 = System.currentTimeMillis() + 15_000; while (System.currentTimeMillis() < t2 && pos(act) < before + 4_000) { loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
+            assertTrue("no siguió · ${pos(act)}", pos(act) >= before + 4_000); assertTrue("se abrió de nuevo", f(act, "player") === p); assertTrue(audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("0:"))
             assertTrue("preguntó a la API · $d", srv.paths.none { it.contains("/play") }); assertEquals("latina", f(act, "sourceId"))
             c.pause().stop().destroy()
         } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
     }
     @Test fun claveDeLosTrozos() {
         assertEquals(16, LatinMix.iv("2a").size); assertEquals(0x2a.toByte(), LatinMix.iv("2a")[15]); assertEquals(0x01.toByte(), LatinMix.iv("0x01000000000000000000000000000002")[0])
+    }
+    /** La latina se ve mejor y se pide el inglés: su video sigue y el sonido sale de la otra copia; volver al español es otra pista. */
+    @Test fun videoLatinoConSonidoEnIngles() {
+        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
+        val port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix").put("directUrl", "http://127.0.0.1:$port/lat/lista.m3u8")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            fun run(ms: Long, until: () -> Boolean): Boolean { val t = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < t && !until()) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }; return until() }
+            assertTrue("no partió", run(20_000) { pos(act) > 2_000 })
+            val lat = f(act, "link")!!; val linkC = lat.javaClass; val mixC = PlayerActivity::class.java.declaredClasses.first { it.simpleName == "Mix" }
+            val make = linkC.declaredConstructors.filter { k -> k.parameterTypes.none { it.simpleName == "DefaultConstructorMarker" } }.maxBy { it.parameterCount }.apply { isAccessible = true }
+            val en = make.newInstance("http://127.0.0.1:$port/en/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, null)
+            val mix = mixC.declaredConstructors.first { it.parameterCount == 6 }.apply { isAccessible = true }.newInstance(en, -900L, "VidRock", 720, true, true)
+            val both = make.newInstance("http://127.0.0.1:$port/lat/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, mix)
+            PlayerActivity::class.java.getDeclaredField("sideLateMs").apply { isAccessible = true }.set(act, 4_000L)
+            PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 4 }.apply { isAccessible = true }.invoke(act, both, null, true, true)
+            assertTrue("no tomó el relevo", run(30_000) { g(f(act, "link")!!, "mix") != null })
+            val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
+            fun on(t: Int) = p.currentTracks.groups.filter { it.type == t && it.isSelected }.map { it.mediaTrackGroup.id.take(2) }
+            assertTrue("no siguió", run(20_000) { pos(act) > 0 && on(androidx.media3.common.C.TRACK_TYPE_AUDIO).isNotEmpty() })
+            assertEquals("sonido en inglés", listOf("1:"), on(androidx.media3.common.C.TRACK_TYPE_AUDIO)); assertEquals("video latino", listOf("0:"), on(androidx.media3.common.C.TRACK_TYPE_VIDEO))
+            assertEquals(true, f(act, "mixOriginal"))
+            c.pause().stop().destroy()
+        } finally { srv.close() }
     }
     @Test fun relevoSinCorte() = mezcla(900, false, relevo = true)
     @Test fun relevoSinCorteAtras() = mezcla(-1900, false, relevo = true)

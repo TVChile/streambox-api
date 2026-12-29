@@ -322,7 +322,7 @@ class TvActivity : FragmentActivity() {
     override fun onStart() { super.onStart(); stopped = false; ahead?.resume() }
 
     override fun onResume() {
-        super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
+        super.onResume(); dev.tvchile.app.FourKProbe.later(this); paused = false; if (::banner.isInitialized) banner.active = !heroAway
         TvSidebar.noteSection(this, false) // 13-12: «donde lo dejé» (la próxima vez abre en el Catálogo)
         if (isTaskRoot) TvSidebar.setLiveBase(false)
         if (home.isNotEmpty()) render()

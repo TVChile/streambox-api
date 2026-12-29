@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        FourKProbe.later(this)
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
         // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@MainActivity).let { b -> if (b?.id != because?.id && !(isFinishing || isDestroyed)) { because = b; if (home.isNotEmpty()) render(bg = true) } } }

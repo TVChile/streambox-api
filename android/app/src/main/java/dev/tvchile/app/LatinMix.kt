@@ -221,7 +221,7 @@ object LatinMix {
         if (gap > maxOf(150.0, a.dur * 0.05)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min", true)
         fun <T> go(f: () -> T) = java.util.concurrent.FutureTask(java.util.concurrent.Callable { f() }).also { t -> if (par <= 1) t.run() else Bg.thread("mejor-imagen") { t.run() } }
         fun <T> out(t: java.util.concurrent.FutureTask<T>): T = try { t.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
-        fun at(f: Double, near: Double?, wide: Double = 15.0): Double {
+        fun at(f: Double, near: Double?, wide: Double = 15.0): Part {
             val from = a.dur * f; val room = if (near == null) wide else 8.0
             // La inglesa se puede ir bajando mientras llega la latina: se sabe más o menos dónde cae (±1 trozo)
             val early = if (par > 1) go { b.segs.filter { it.t + it.d > from + (near ?: 0.0) - room && it.t < from + (near ?: 0.0) + 24 + room }.let { l -> l.map { s -> go { bytes(en.c, s) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } } else null
@@ -229,18 +229,33 @@ object LatinMix {
             val y = hear(en.c, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room, early?.let { out(it) })
             val (at, s, z) = place(shape(y.a), sx); val off = y.t0 + at - x.t0
             say("${(f * 100).toInt()}%: ${"%.2f".format(java.util.Locale.ROOT, off)} s (${"%.1f".format(java.util.Locale.ROOT, s)}/${"%.1f".format(java.util.Locale.ROOT, z)})")
-            // Con la primera parte ya segura, que otra caiga en la misma hora vale mucho: se pide menos parecido (X-Men: Primera
-            // generación se descartó con −1,11 y −1,17 s por un 5,7 en una escena casi sin música)
-            val same = near != null && abs(off - near) <= 0.3
-            if (s < (if (same) 4.2 else 6.5) || s < z * (if (same) 1.15 else 1.4)) throw No("no se parecen", true)
-            if (near != null && abs(off - near) > 0.3) throw No("cambia a lo largo de la película", true)
-            return off
+            return Part(off, s, z)
         }
-        // Si no está cerca y duran distinto, puede ir corrida lo que duran de más (un resumen o un logo al comienzo)
-        val first = try { at(PLACES[0], null) } catch (e: No) { if (e.final && gap > 12) at(PLACES[0], null, minOf(gap + 12, 160.0)) else throw e }
-        return (listOf(first) + PLACES.drop(1).map { p -> go { at(p, first) } }.map { out(it) }).average()
+        // Votan varias partes (29-12: Matilda y X-Men se descartaban por UNA escena casi sin música): vale la hora en que caen al
+        // menos dos, y la suma de lo que se parecen tiene que ser clara. Que dos coincidan por azar a ±0,3 s es 1 en 50
+        val got = ArrayList<Part>()
+        fun agree(): List<Part> = got.map { p -> got.filter { abs(it.off - p.off) <= 0.3 && it.s >= 4 } }.maxByOrNull { l -> l.sumOf { it.s } }.orEmpty()
+        fun done(): Boolean = agree().let { l -> l.size >= 3 && l.sumOf { it.s } >= 14 }
+        got += at(PLACES[0], null)
+        if (got[0].s >= 6.5 && got[0].s >= got[0].z * 1.4) got += PLACES.slice(1..2).map { p -> go { at(p, got[0].off) } }.map { out(it) }
+        else {
+            // La primera no fue clara: las demás buscan por su cuenta; y si duran distinto, puede ir corrida lo que duran de más
+            val wide = if (gap > 12) minOf(gap + 12, 160.0) else 15.0
+            if (wide > 15) got[0] = at(PLACES[0], null, wide)
+            got += PLACES.slice(1..2).map { p -> go { at(p, null, wide) } }.map { out(it) }
+        }
+        if (!done()) { val near = agree().takeIf { it.size >= 2 }?.map { it.off }?.average(); got += PLACES.slice(3..4).map { p -> go { at(p, near) } }.map { out(it) } }
+        val l = agree()
+        if (l.size < 3 || l.sumOf { it.s } < 14) {
+            // Partes claras pero en horas distintas: la copia trae escenas de más o de menos
+            throw No(if (got.count { it.s >= 9 } >= 2) "cambia a lo largo de la película" else "no se parecen", true)
+        }
+        // Una parte muy clara en otra hora: ahí el sonido iría corrido
+        if (got.any { p -> p.s >= 10 && p.s >= p.z * 2 && abs(p.off - l[0].off) > 0.6 }) throw No("cambia a lo largo de la película", true)
+        return l.sumOf { it.off * it.s } / l.sumOf { it.s }
     }
-    private val PLACES = doubleArrayOf(0.3, 0.62, 0.88)
+    private class Part(val off: Double, val s: Double, val z: Double)
+    private val PLACES = doubleArrayOf(0.3, 0.62, 0.88, 0.46, 0.75)
     private const val PIECE = 24 * FPS
 
     /** Megabits por segundo que da su servidor AQUÍ con la calidad de ~1080p (baja un trozo del medio). */

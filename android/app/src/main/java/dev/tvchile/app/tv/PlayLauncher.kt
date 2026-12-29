@@ -119,6 +119,7 @@ object PlayLauncher {
         .put("logoDark", d.logoDark) // 1.9.247: el reproductor lo aclara igual que la ficha
         // Pantalla de pausa (1.9.211): resumen, año y duración (0 peticiones: ya vienen en la ficha)
         .put("overview", d.overview ?: "")
+        .put("lang", d.language ?: "") // idioma original: cómo se llama la pista de la copia de mejor imagen
         .put("year", d.year ?: 0)
         .put("runtime", d.runtime ?: 0)
         .put("rating", d.rating ?: 0.0) // nota de IMDb para la pantalla de pausa (1.9.294)
