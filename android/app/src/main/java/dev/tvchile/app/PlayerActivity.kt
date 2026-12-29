@@ -4803,9 +4803,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun mixFind(l: Link, had: Pair<Int, Int>, duration: Long, steps: MutableList<String>): Link {
         val top = if (mix4k()) 2160 else 1080
         fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
-        val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+        val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+        // fresh=1: sin él la API se salta las fuentes que «no tienen latino», justo las que aquí sirven (1.9.556: «nadie la tiene»)
         var all = Prep.plan(this, itemKey()).orEmpty()
-        if (VidNest.id(all) == null) all = httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) list(JSONObject(b)) else all }
+        if (VidNest.id(all) == null || all.none { it.has("netmirror") }) all = httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) list(JSONObject(b)) else all }
         fun http(ua: String, h: Map<String, String>) = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(h).setGate(1)
         // De a una y nunca a costa de lo que se está viendo (gate: solo con harto guardado)
         val lat = LatinMix.Copy(l.url, VoiceScout.gate(VideoStart.wrap(this, http(l.ua, l.headers))) { extSome }, SpaPick.known(l.url) ?: l.latino ?: latinoHint)
@@ -4976,14 +4977,17 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             suspend fun search(all: List<JSONObject>): Alt? {
                 val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
                 fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
+                // 29-12 (el usuario: «tampoco aparece la nueva fuente como pista de inglés»): VidNest, solo películas (una vez por título)
+                fun nest(l: List<JSONObject>) = VidNest.id(l)?.takeIf { !req.has("season") && tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
+                    ?.let { Alt(item, Link(it.url, true, it.headers, CineCalidad.UA, spoken = "en"), "VidNest", "vidnest") }
                 val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
-                lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
+                lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it, any = true) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }) }
-                return got.receive() ?: got.receive() ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
+                return got.receive() ?: got.receive() ?: nest(all) ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
             }
             fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
             Prep.plan(this@PlayerActivity, item)?.let { search(it) }?.let { return@withContext it }
-            val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+            val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
             runCatching { httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) JSONObject(b) else null } }.getOrNull()?.let { search(list(it)) }
         }
         // Para saber cuánto falta: ¿se encontró el inglés?, ¿quién lo tenía?
