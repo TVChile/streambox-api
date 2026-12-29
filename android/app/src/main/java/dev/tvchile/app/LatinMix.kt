@@ -49,11 +49,18 @@ object LatinMix {
     private class Track(val init: DataSpec?, val segs: List<Seg>) { val dur get() = segs.last().let { it.t + it.d } }
     internal class Pcm(val t0: Double, val a: FloatArray)
 
-    private fun bytes(c: Copy, spec: DataSpec): ByteArray = DataSourceInputStream(c.sources.createDataSource(), spec).use { it.readBytes() }
+    /** Esos servidores a ratos responden 502 y a la vuelta entregan bien (GOAT, 29-12): se insiste antes de darse por vencido. */
+    internal var pauseMs = 700L
+    internal fun <T> insist(f: () -> T): T {
+        for (i in 1..4) try { return f() } catch (e: IOException) { if (Thread.interrupted()) throw e; Thread.sleep(pauseMs * i) }
+        return f()
+    }
+    private fun bytes(c: Copy, spec: DataSpec): ByteArray = insist { DataSourceInputStream(c.sources.createDataSource(), spec).use { it.readBytes() } }
 
+    private fun list(c: Copy, u: Uri) = insist { DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(u).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(u, it) } }
     private fun track(c: Copy): Track {
         val uri = Uri.parse(c.url)
-        fun read(u: Uri) = DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(u).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(u, it) }
+        fun read(u: Uri) = list(c, u)
         val m = read(uri)
         val p = if (m is HlsMultivariantPlaylist) {
             // Sonido en lista aparte; si va dentro del video, la calidad más liviana (el sonido es el mismo)
@@ -209,14 +216,21 @@ object LatinMix {
     private const val PIECE = 24 * FPS
 
     /** Megabits por segundo que da su servidor AQUÍ con la calidad de ~1080p (baja un trozo del medio). */
-    fun speed(en: Copy): Double {
+    fun speed(en: Copy, enough: Double = 0.0): Double {
         val u = Uri.parse(en.url)
-        fun read(x: Uri) = DataSourceInputStream(en.sources.createDataSource(), DataSpec.Builder().setUri(x).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(x, it) }
+        fun read(x: Uri) = list(en, x)
         val m = read(u) as? HlsMultivariantPlaylist ?: throw No("lista rara")
         val v = m.variants.filter { it.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 && tall(it.format.width, it.format.height) <= 1088 }.maxByOrNull { it.format.width } ?: throw No("sin 1080p")
-        val p = read(v.url) as? HlsMediaPlaylist ?: throw No("lista rara"); val g = p.segments[p.segments.size / 2]
-        val t = System.nanoTime(); val n = bytes(en, DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (g.byteRangeLength >= 0) g.byteRangeLength else C.LENGTH_UNSET.toLong()).build()).size
-        return n * 8e3 / (System.nanoTime() - t)
+        val p = read(v.url) as? HlsMediaPlaylist ?: throw No("lista rara")
+        // El primero abre la conexión y sale lento: hasta 3 trozos y vale el mejor; el reloj cuenta solo el intento que llegó
+        var best = 0.0
+        for (k in 0 until 3) {
+            val g = p.segments[minOf(p.segments.size / 2 + k, p.segments.size - 1)]
+            val spec = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (g.byteRangeLength >= 0) g.byteRangeLength else C.LENGTH_UNSET.toLong()).build()
+            best = maxOf(best, insist { val t = System.nanoTime(); DataSourceInputStream(en.sources.createDataSource(), spec).use { it.readBytes() }.size * 8e3 / (System.nanoTime() - t) })
+            if (best >= enough) break
+        }
+        return best
     }
 
     /** Las calidades de una lista principal: alto contado en 16:9 (1920x800 = 1080) y bits por segundo. */

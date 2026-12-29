@@ -187,6 +187,17 @@ class LatinMixTest {
     }
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAdelante() = mezcla(900, false)
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAtras() = mezcla(-1900, false)
+    /** 29-12 (GOAT): el servidor de la copia responde 502 a ratos; se insiste y no se toma por internet lento. */
+    @Test fun insisteConLos502() {
+        val n = java.util.concurrent.atomic.AtomicInteger()
+        val main = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080\nlista.m3u8\n".toByteArray()
+        val srv = Srv { path, out, s ->
+            if (n.incrementAndGet() % 2 == 1) { out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); s.close() }
+            else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[3]) else send(out, s, "application/vnd.apple.mpegurl", if (path.contains("lista")) lista else main)
+        }
+        val was = LatinMix.pauseMs; LatinMix.pauseMs = 5
+        try { assertTrue(LatinMix.speed(LatinMix.Copy("http://127.0.0.1:${srv.port}/master.m3u8", OkDataSource.Factory()), 0.1) > 0) } finally { LatinMix.pauseMs = was; srv.close() }
+    }
     @Test fun relevoSinCorte() = mezcla(900, false, relevo = true)
     @Test fun relevoSinCorteAtras() = mezcla(-1900, false, relevo = true)
     @Test fun relevoQueMuereNoSeNota() = mezcla(300, true, relevo = true)

@@ -4843,13 +4843,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             steps += "$name ${hs.map { it.first }.sorted()}"
             if (!LatinMix.better(had, best)) { steps += "$name: no mejora ${had.first}p"; return null }
             // El internet de la casa tiene que alcanzar con holgura para el 1080p más la copia latina
-            val mbps = runCatching { LatinMix.speed(LatinMix.Copy(url, http(ua, h))) }.getOrDefault(0.0); steps += "${mbps.toInt()} Mb/s"
+            val mbps = runCatching { LatinMix.speed(LatinMix.Copy(url, http(ua, h)), MIX_MIN_MBPS) }.getOrElse { steps += "$name: no responde (${it.message?.take(60)})"; return null }; steps += "${mbps.toInt()} Mb/s"
             if (mbps < MIX_MIN_MBPS) { steps += "$name: el internet no alcanza (${mbps.toInt()} Mb/s)"; return null }
             // Lo ya calculado para esta misma copia se usa directo
             val saved = getSharedPreferences("mezcla", MODE_PRIVATE); val key = "${itemKey()}|$sourceId|${duration / 1000}|$name"
             val off = if (saved.contains(key)) saved.getLong(key, 0).also { steps += "guardado $it ms" } else try {
                 (LatinMix.offset(lat, LatinMix.Copy(url, VoiceScout.gate(http(ua, h)) { extSome }, english = true)) { steps += it } * 1000).toLong().also { saved.edit().putLong(key, it).apply() }
-            } catch (e: LatinMix.No) { steps += "$name: ${e.message}"; return null }
+            } catch (e: Exception) { steps += "$name: ${e.message?.take(80)}"; return null }
             return Link(url, true, h, ua, latino = l.latino, mix = Mix(l, off, name, best.first))
         }
         fun nest() = VidNest.id(all)?.let { id ->
