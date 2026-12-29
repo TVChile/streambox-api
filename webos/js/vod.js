@@ -280,7 +280,7 @@ var Vod = (function () {
         // Una opción que la LG no sabe abrir: no se sabe si lo tiene (nunca /dead)
         else unsure = true;
       });
-      opts.sort(function (x, y) { return x.a - y.a; });
+      SrcBad.sort(d.id, opts);
       // Todas a la vez (como la carrera de Android); gana la de más arriba que esté lista
       // Nuve+ NO (REGLA 4) ni los torrents: solo cuando les toca (pickNext), así si otra fuente lo tiene no se les pide nada
       pickNext(me);
@@ -539,7 +539,8 @@ var Vod = (function () {
       stallEnd(false); // volvió tras reabrir el mismo enlace (si no había trabada, no hace nada)
       loaded = true; started = true;
       setFill(1);
-      timing(true);
+      timing(true, null, failures.length ? failures.slice(0, 6).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 120); }) : null);
+      SrcBad.ok(d.id, cur.sourceId);
       setTimeout(function () { showLoad(false); art(false); }, 120);
       if (!cur.alt) reportSeen(); // el inglés de otra fuente no reemplaza a la fuente del título
       autoEn(my);
@@ -605,6 +606,7 @@ var Vod = (function () {
     return null;
   }
   function rescue() {
+    if (cur) SrcBad.note(d.id, cur.sourceId);
     var x = readyAlt(), s = Math.round((Date.now() - startAt) / 1000);
     unsure = true; failures.push({ src: cur && cur.sourceId, nf: false, why: 'lenta al partir (' + s + ' s), se pasó a otra ya lista' });
     if (!slowBack) slowBack = { l: cur, at: req.start || 0 };
@@ -637,6 +639,7 @@ var Vod = (function () {
     if (!Net.online()) return showErr('offline');
     if (nuveRenew()) return;
     if (cur && cur.good) return goodFailed();
+    if (!loaded && cur) SrcBad.note(d.id, cur.sourceId);
     var at = loaded ? video.currentTime : (req.start || 0);
     unsure = true; failures.push({ src: cur && cur.sourceId, nf: false, why: (loaded ? 'se cortó' : 'no partió') + ' (' + Math.round((Date.now() - startAt) / 1000) + ' s sin video)' + (cur && cur.telegram ? ' · telegram' : '') });
     cur = null; stopVideo(); loaded = false; showLoad(true); art(true);
@@ -666,7 +669,7 @@ var Vod = (function () {
       return;
     }
     // Un enlace que el reproductor de la TV no puede abrir: la siguiente opción (no es «no lo tiene»: no cuenta para /dead)
-    if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false, why: videoWhy() }); cur = null; stopVideo(); return pickNext(my); }
+    if (!loaded) { SrcBad.note(d.id, cur.sourceId); unsure = true; failures.push({ src: cur.sourceId, nf: false, why: videoWhy() }); cur = null; stopVideo(); return pickNext(my); }
     // A mitad: Nuve+ pide su enlace de nuevo (venció); lo demás se vuelve a abrir una vez en el mismo punto; si vuelve a
     // fallar, la siguiente opción
     if (nuveRenew()) return;

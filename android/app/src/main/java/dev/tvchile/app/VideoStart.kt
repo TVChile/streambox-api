@@ -164,7 +164,7 @@ object VideoStart {
     fun kickstart(ctx: Context, url: String, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
         if (!url.startsWith("http")) return
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
+            .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers).setGate(0)
         // 1.9.287: los trozos se bajan IGUAL que en el reproductor: por partes de 1 MB y, si una se queda goteando
         // (videoapi.la: 1 de cada 5), se pide otra vez por otra conexión (ParallelHttpDataSource.hedged). Antes iban por
         // UNA conexión sin respaldo y el reproductor quedaba esperando ese trozo lento. Las listas van por la conexión normal
@@ -249,7 +249,7 @@ object VideoStart {
         // 14-12: primero las imágenes de la ficha (fondo y logo); el video espera como mucho 3 s
         while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50)
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
+            .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers).setGate(1)
         // 26-12: los trozos HLS por varias conexiones, como el reproductor (antes por UNA: con un servidor lejano el comienzo no
         // alcanzaba a quedar listo antes de tocar Reproducir)
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(if (!hls) http else

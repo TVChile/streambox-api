@@ -54,7 +54,11 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Colchón según el ritmo** (`nuveStartGate`): si el servidor entrega menos de lo que pide el video, se junta más antes
   de partir (8–20 s) en vez de partir y pegarse al segundo. Como el primer trozo suele llegar de golpe (el video parte
   antes de alcanzar a medir), desde el 16-12 se usa mientras tanto lo recordado del servidor (`priorGate`).
-- **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s). Un enlace mudo
+- **No partir a ciegas** (29-12, 1.9.538): casi todas las trabadas de los reportes eran a los 2–9 s de partir. Mientras no se
+  pueda medir si el servidor alcanza se juntan 4 s (no 1,5); si alcanza de sobra (2 veces lo que pide) parte ya; justo
+  (< 1,25), 8 s; menos, hasta 20 s. Lo que pide el video sale de la lista: antes se calculaba con todo lo que llegaba,
+  también lo del adelanto, y a veces se esperaban 20 s sin motivo.
+- **Rescate** (`rescueTo`, `startWatch`): si llega bien y ya junta video, no se cambia (29-12). Un enlace que no parte se deja por otro ya listo (9–20 s). Un enlace mudo
   (sin imagen a los 9 s y sin llegar nada en 7 s, o sin partir a los 30 s) se deja aunque no haya otro listo (19-12;
   antes 20 s / 10 s / 45 s; LG igual).
 - **Lo que no contesta no frena** (25-12): Peerflix caído se suspende solo 20 min (API, app y LG); un enlace que gotea
@@ -76,6 +80,13 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
     **ventana que avanza** (4 partes, ~5 MB; nunca el archivo entero en memoria), las siguientes directo a la dirección
     final (sin repetir los saltos del servidor), cada una comprobada (la parte pedida y entera). Vuelve sola a UNA
     conexión si el servidor no entrega por partes, no dice el tamaño o responde 403/429/503 con varias.
+- **Portero por servidor** (`HostGate.kt`, 29-12, 1.9.538; One Piece en mp4upload: 22 rechazos, «disco 0», trabado 32 s): un
+  rechazo con varias conexiones baja el tope de ese servidor a las que quedaron andando (se recuerda un día y sube de a
+  una), la parte se pide otra vez y el adelanto le deja siempre una al reproductor. Con una sola conexión el rechazo es de
+  verdad (enlace vencido) y se avisa en < 5 s. Medido (servidor que acepta 3, 12 MB a 5,6 Mb/s por conexión): 8 s, sin que
+  el reproductor vea un error. mp4upload parte en 3. Reporte de trabadas: `tope`, `pista`, `salto`, `vuelta`.
+- **Todos los archivos por partes compartidas** (`FileParts`, 29-12): abrir y cerrar el archivo ya no bota lo que viene en
+  camino (antes solo en los servidores lentos).
 - **Adelanto al disco** (`ReadAhead`): con wifi el video ENTERO por delante (si cabe), con datos 5 min. Trozos HLS
   varios a la vez (4–8 según lo que rinde una conexión; con poco cargado, los más cercanos). **Archivos directos: varios
   pedazos de 4 MB a la vez (nuevo 15-12; antes de a uno)**, partiendo 8 MB más allá de lo que baja el reproductor.
@@ -171,6 +182,10 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
   calidad de partida (`HostSpeed` de Android) no se puede: la calidad la
   elige el reproductor de la TV.
+- **Rechazos** (29-12, LG 1.11.86): si el servidor rechaza el trozo que el reproductor necesita, se cortan los del adelanto y
+  se pide otra vez (antes el reproductor recibía el error); el adelanto sigue con una conexión menos por 3 min.
+- **Fuente que esta TV no puede ver** (29-12, `SrcBad` en `prep.js`): queda al final en ese título por 7 días («Miraculous»:
+  esperaba 4–22 s a StreamWish en cada capítulo).
 - Lo que no se puede: el salto al comienzo de trozo (lo decide el reproductor de la TV) y archivos directos por varias
   conexiones (el servicio los pasa tal cual: se necesita para sacar los subtítulos internos). Pendiente si se ve lento.
 

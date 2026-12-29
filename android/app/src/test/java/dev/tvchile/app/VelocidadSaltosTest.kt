@@ -31,7 +31,7 @@ class VelocidadSaltosTest {
 
     private val vod = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nhttps://cdn.ejemplo/s0.ts\n#EXTINF:10.0,\ns1.ts\n#EXT-X-ENDLIST\n"
 
-    @Before fun limpio() { HlsVodFix.forget(); ParallelFileDataSource.forget() }
+    @Before fun limpio() { HostGate.forget(); HlsVodFix.forget(); ParallelFileDataSource.forget() }
 
     @Test fun marcaEnListasDePeliculas() {
         val out = HlsVodFix.fix(vod, "https://cdn.ejemplo/lista.m3u8")

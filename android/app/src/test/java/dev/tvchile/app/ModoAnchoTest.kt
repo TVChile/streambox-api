@@ -33,7 +33,7 @@ class ModoAnchoTest {
     private fun seg(i: Int) = ByteArray(3_000_000 - i * 40_000) { ((it * 31 + i * 7 + it / 1000) % 251).toByte() }
     private val audio = ByteArray(126_000) { (it % 199).toByte() }
 
-    @Before fun up() {
+    @Before fun up() { HostGate.forget();
         ParallelHttpDataSource.forgetWholeOnly(); ParallelHttpDataSource.forgetWide()
         srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         thread(isDaemon = true) { while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break; thread(isDaemon = true) { runCatching { so.use { serve(it) } } } } }
@@ -90,7 +90,8 @@ class ModoAnchoTest {
         denyAt = asked.get() + 3
         assertArrayEquals(seg(2), readAll(url(2)))
         assertEquals(1, denied.get())
-        assertTrue(ParallelHttpDataSource.isCool("127.0.0.1")); assertTrue(!ParallelHttpDataSource.isWide("127.0.0.1", emptyMap()))
+        // 29-12: un rechazo suelto se pide otra vez y no cambia nada (con varios seguidos, HostGate pone un tope)
+        assertTrue(ParallelHttpDataSource.isWide("127.0.0.1", emptyMap())); assertEquals(HostGate.FREE, HostGate.limit("127.0.0.1"))
         assertArrayEquals(seg(3), readAll(url(3)))
     }
 

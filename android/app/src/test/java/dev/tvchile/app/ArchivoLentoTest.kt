@@ -57,7 +57,7 @@ class ArchivoLentoTest {
     private val open = ArrayList<Srv>()
     private fun srv(rate: Int, status: Int = 206, content: ByteArray = body) = Srv(rate, status, content).also { open += it }
 
-    @Before fun limpio() { ParallelFileDataSource.forget(); ParallelHttpDataSource.forgetWide(); FileParts.clearAll(); ParallelHttpDataSource.forceWide("127.0.0.1") }
+    @Before fun limpio() { HostGate.forget(); ParallelFileDataSource.forget(); ParallelHttpDataSource.forgetWide(); FileParts.clearAll(); ParallelHttpDataSource.forceWide("127.0.0.1") }
     @After fun fin() { FileParts.testTwin = null; FileParts.clearAll(); ParallelHttpDataSource.forgetWide(); open.forEach { it.s.close() } }
 
     private fun ds() = ParallelFileDataSource("prueba", emptyMap(), Executors.newFixedThreadPool(2), DefaultHttpDataSource.Factory().createDataSource())
