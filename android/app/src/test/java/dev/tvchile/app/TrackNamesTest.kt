@@ -14,6 +14,13 @@ import org.robolectric.annotation.Config
 class TrackNamesTest {
     private fun f(lang: String, label: String) = Format.Builder().setLanguage(lang).setLabel(label).build()
 
+    @Test fun pistaVaciaDeMedia3NoSeLista() {
+        fun g(f: Format) = androidx.media3.common.Tracks.Group(androidx.media3.common.TrackGroup(f), false, intArrayOf(4), booleanArrayOf(false))
+        assertFalse(TrackNames.isText(g(Format.Builder().setSampleMimeType("application/cea-608").build())))
+        assertTrue(TrackNames.isText(g(Format.Builder().setSampleMimeType("application/cea-608").setLanguage("en").build())))
+        assertTrue(TrackNames.isText(g(Format.Builder().setSampleMimeType("text/vtt").build())))
+    }
+
     @Test fun codigos() {
         assertEquals("en", TrackNames.code("en.[cc]"))
         assertEquals("en-gb", TrackNames.code("en-gb.[cc]"))

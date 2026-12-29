@@ -4582,7 +4582,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         subsList.removeAllViews()
         val groups = p?.currentTracks?.groups.orEmpty()
         val audio = groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val text = groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val text = groups.filter(TrackNames::isText)
         val params = p?.trackSelectionParameters
 
         val audioNames = Uniq()
@@ -4947,7 +4947,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
     }
 
-    private fun textGroups(): List<Tracks.Group> = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }
+    private fun textGroups(): List<Tracks.Group> = player?.currentTracks?.groups.orEmpty().filter(TrackNames::isText)
 
     private fun subsOff() {
         saveTrackPrefs("subs" to "off")
@@ -4966,9 +4966,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun pickSubs(tracks: Tracks) {
         if (subsPicked || trackPref("subs") != "on") return
         if (tracks.isEmpty) return
-        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val text = tracks.groups.filter(TrackNames::isText)
         // 28-12: este video no trae el idioma que se dejó activado (español o inglés): el de afuera, calzado solo
-        val want = trackPref("subsLang").orEmpty().lowercase(Locale.ROOT).let { if (it.startsWith("es") || it.startsWith("spa")) "es" else if (it.startsWith("en")) "en" else null }
+        val want = trackPref("subsLang").orEmpty().lowercase(Locale.ROOT).let { if (it.isEmpty() && trackPref("subsName", "").isNullOrEmpty() /* quedó elegida la pista vacía */ || it.startsWith("es") || it.startsWith("spa")) "es" else if (it.startsWith("en")) "en" else null }
         if (want != null && !req.optBoolean("live") && !hasSub(text, want)) {
             subsPicked = true; extAuto = want
             extKey()?.let { k -> Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } } // listos para cuando parta la imagen
@@ -4994,7 +4994,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Botón de subtítulos del control (CC): activa (los recordados o en español) o desactiva
     private fun toggleSubs() {
         val p = player ?: return
-        val text = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val text = p.currentTracks.groups.filter(TrackNames::isText)
         val on = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT).not() &&
             text.any { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
         if (on || ext.on) {

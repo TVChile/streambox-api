@@ -15,6 +15,13 @@ object TrackNames {
     // Media3 pasa algunos idiomas a su «idioma madre»: se vuelve al que dice de verdad qué es
     private val ALIAS = mapOf("ms-ind" to "id", "hbs-hrv" to "hr", "hbs-srp" to "sr", "hbs-bos" to "bs", "no-nob" to "no", "no-nno" to "nn", "zh-cmn" to "zh")
 
+    /**
+     * Un grupo de subtítulos de verdad. En los videos .ts cuya lista no dice nada de subtítulos, Media3 agrega siempre una pista
+     * CEA-608 sin idioma ni nombre, por si la hubiera: salía como «Subtítulos 1» y no mostraba nada (29-12, foto de Miraculous).
+     */
+    fun isText(g: androidx.media3.common.Tracks.Group) = g.type == androidx.media3.common.C.TRACK_TYPE_TEXT && (0 until g.length).any { !isPhantom(g.getTrackFormat(it)) }
+    fun isPhantom(f: Format) = f.language.isNullOrBlank() && f.label.isNullOrBlank() && listOf(f.sampleMimeType, f.codecs).any { it?.contains("cea-608") == true || it?.contains("cea-708") == true }
+
     /** «en.[cc]» → «en»; «ms-ind» → «id». */
     fun code(lang: String): String = lang.substringBefore(".[").let { ALIAS[it] ?: it }
 
