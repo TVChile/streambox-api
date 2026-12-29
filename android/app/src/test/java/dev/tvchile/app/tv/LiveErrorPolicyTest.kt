@@ -56,4 +56,22 @@ class LiveErrorPolicyTest {
         assertEquals(LiveErrorPolicy.PLAYING_RETRIES, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA))
         assertEquals(LiveErrorPolicy.PLAYING_RETRIES, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST))
     }
+
+    // 29-12 (TVN 66 s pegado pidiendo un trozo que el servidor ya había botado): ya visto el canal, un TROZO con 404 se
+    // pide 10 veces y se deja; la lista y los demás errores, como siempre
+    @Test fun trozoQueElServidorYaBotoNoSeInsisteParaSiempre() {
+        val spec = DataSpec(Uri.parse("http://ejemplo/s7.ts"))
+        val e = HttpDataSource.InvalidResponseCodeException(404, "x", IOException(), emptyMap(), spec, ByteArray(0))
+        fun seg(n: Int) = LoadErrorHandlingPolicy.LoadErrorInfo(LoadEventInfo(0, spec, 0), MediaLoadData(C.DATA_TYPE_MEDIA), e, n)
+        val p = LiveErrorPolicy()
+        assertEquals(1000L, p.getRetryDelayMsFor(seg(1)))
+        assertEquals(1000L, p.getRetryDelayMsFor(seg(10)))
+        assertEquals(C.TIME_UNSET, p.getRetryDelayMsFor(seg(11)))
+        assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404, 11))) // la lista
+        org.junit.Assert.assertTrue(LiveErrorPolicy.goneSegment(IOException(e)))
+        org.junit.Assert.assertFalse(LiveErrorPolicy.goneSegment(info(404).exception))
+        val b = LiveErrorPolicy.Budget(2, 60_000L)
+        org.junit.Assert.assertTrue(b.take() && b.take())
+        org.junit.Assert.assertFalse(b.take())
+    }
 }

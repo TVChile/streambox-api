@@ -900,6 +900,24 @@ if (Service) {
       });
     });
   });
+  // 29-12 (reporte de una LG: «bajar: EPROTO», pegada en una versión vieja): la conexión segura de este servicio (el Node
+  // de la TV) a veces no se entiende con Pages, pero el navegador de la app sí. Si updDownload falla, la app baja la
+  // .ipk ella misma y la entrega aquí en pedazos (base64); al llegar el último se comprueba igual (tamaño y SHA-256)
+  var updParts = null;
+  service.register('updPut', function (message) {
+    var p = message.payload || {}, size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase(), i = +p.i || 0;
+    if (!size || size > 30 * 1048576 || !/^[0-9a-f]{64}$/.test(sha)) return message.respond({ returnValue: false, errorText: 'datos malos' });
+    if (i === 0) updParts = { sha: sha, list: [], n: 0 };
+    if (!updParts || updParts.sha !== sha || updParts.list.length !== i) { updParts = null; return message.respond({ returnValue: false, errorText: 'pedazos fuera de orden' }); }
+    var part = buf(String(p.data || ''), 'base64');
+    updParts.list.push(part); updParts.n += part.length;
+    if (updParts.n > size) { updParts = null; return message.respond({ returnValue: false, errorText: 'no calza' }); }
+    if (!p.last) return message.respond({ returnValue: true });
+    var b = Buffer.concat(updParts.list, updParts.n); updParts = null;
+    if (b.length !== size || crypto.createHash('sha256').update(b).digest('hex') !== sha) return message.respond({ returnValue: false, errorText: 'no calza (se está publicando)' });
+    try { fs.writeFileSync(UPD_FILE, b); } catch (e) { return message.respond({ returnValue: false, errorText: 'sin espacio: ' + e.code }); }
+    message.respond({ returnValue: true, path: UPD_FILE });
+  });
   // 09-12 (el usuario: «al actualizar dice "No se pudo actualizar"»): el servicio de una app del modo desarrollador NO
   // tiene permiso para llamar al instalador por su propio canal (la TV lo rechaza). Homebrew Channel, sin root, lo pide
   // con el comando del sistema `luna-send-pub -i` (canal público) y con id «testing»: se hace igual. Si ese comando no

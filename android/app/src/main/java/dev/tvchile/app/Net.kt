@@ -107,6 +107,9 @@ object Net {
         return a.isAnyLocalAddress || a.isLoopbackAddress
     }
 
+    private fun secureLookup(host: String): List<InetAddress>? =
+        runCatching { cloudflare.lookup(host) }.recoverCatching { google.lookup(host) }.getOrNull()?.takeIf { it.isNotEmpty() }
+
     val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             if (!isBlocked(hostname)) {
@@ -121,8 +124,7 @@ object Net {
                 markBlocked(hostname)
             }
             cache[hostname]?.let { (at, ips) -> if (System.currentTimeMillis() - at < CACHE_MS) return ips }
-            val ips = runCatching { cloudflare.lookup(hostname) }.recoverCatching { google.lookup(hostname) }.getOrNull()
-                ?.takeIf { it.isNotEmpty() } ?: return Dns.SYSTEM.lookup(hostname)
+            val ips = secureLookup(hostname) ?: return Dns.SYSTEM.lookup(hostname)
             cache[hostname] = System.currentTimeMillis() to ips
             return ips
         }
@@ -140,6 +142,13 @@ object Net {
             // al rechazar transmisiones de más, y la app mandaba a GTD por DNS cifrado para siempre
             val looksBlocked = (e is SSLPeerUnverifiedException || e is UnknownHostException || e is SSLHandshakeException) && !untrusted(e)
             if (!looksBlocked || isBlocked(host) || isIp(host)) throw e
+            // 29-12 (registro de la TV box: un servidor de Claro quedó «bloqueado por el proveedor» para siempre): un nombre
+            // que no se encontró puede ser un corte de un momento. Solo es bloqueo si el DNS cifrado lo encuentra y el de
+            // siempre sigue sin encontrarlo
+            if (e is UnknownHostException) {
+                if (secureLookup(host) == null) throw e // sin internet, o el sitio no existe
+                if (runCatching { Dns.SYSTEM.lookup(host) }.getOrNull()?.isNotEmpty() == true) return@Interceptor chain.proceed(chain.request())
+            }
             markBlocked(host)
             chain.proceed(chain.request())
         }
@@ -298,7 +307,7 @@ object Net {
             if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t
         }
         // 1.9.401: GTD pudo quedar marcado por el certificado de su filtro (ver `unblock`): se olvida, una vez
-        if (blocked.keys.removeAll { it == "gtd.cl" || it.endsWith(".gtd.cl") })
+        if (blocked.keys.removeAll { it == "gtd.cl" || it.endsWith(".gtd.cl") || it.endsWith(".clarovideo.com") }) // 29-12: Claro, por un corte de un momento
             prefs?.edit()?.putString("blocked", blocked.entries.joinToString(",") { "${it.key}|${it.value}" })?.apply()
         if (android.os.Build.FINGERPRINT == "robolectric") return // en las pruebas, sin tocar las conexiones de la JVM
         // Protección: primero se arma todo y se abre una conexión de prueba (sin conectarse). Si algo falla (una pieza

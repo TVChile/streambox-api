@@ -176,8 +176,17 @@
   function reportDown(ch, why) {
     try {
       var u = String(ch.url || ''), m = /^https?:\/\/([^\/:?#]+)/i.exec(u);
-      Report.add('caido', { canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
-        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: (window.TVPLAT && TVPLAT.ui) || 'lg' }, true);
+      var ev = { canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
+        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: (window.TVPLAT && TVPLAT.ui) || 'lg' };
+      // 29-12: qué responde cada enlace en ese momento (reportes de una Samsung: «no se vio en 20 s» en canales de Claro,
+      // sin saber si el servidor rechaza, no contesta o es la TV la que no sabe abrirlo). 1 pedido chico por enlace
+      var links = [{ url: u, headers: ch.headers }].concat(ch.backups || []).filter(function (l) { return /^https?:\/\//i.test(l.url) && !/\.flv/i.test(l.url); }).slice(0, 3);
+      Promise.all(links.map(function (l) {
+        var t = Date.now(), h = l.url.split('/')[2];
+        return Local.text(l.url, l.headers || {}, { timeout: 7000, stop: '#EXT' }).then(function (r) {
+          return h + ': HTTP ' + r.status + ' en ' + (Date.now() - t) + ' ms' + (/#EXTM3U|<MPD/.test(r.text) ? '' : ' (no es una lista)');
+        }, function (e) { return h + ': ' + (e && e.message) + ' en ' + (Date.now() - t) + ' ms'; });
+      })).then(function (s) { ev.sonda = s.join(' | ').slice(0, 300); Report.add('caido', ev, true); });
     } catch (e) {}
   }
   function showDown(ch, offline) {

@@ -132,6 +132,21 @@ class LiveEdgesTest {
         }
     }
 
+    // 29-12 (TVN 66 s pegado con 404 mientras el redirector contestaba): si ningún servidor de video lo tiene, se le
+    // pregunta al redirector por la misma ruta; el reproductor sigue viendo la dirección de siempre
+    @Test fun siNingunoLoTieneSePreguntaAlRedirector() {
+        LiveEdges.families = listOf(LiveEdges.Family(setOf("otro.test"), listOf("e2.test")))
+        get("e2.test", "/solo-a.m3u8").use { r ->
+            assertEquals(200, r.code)
+            assertTrue(r.body!!.string().contains("#A "))
+            assertEquals("e2.test", r.request.url.host)
+        }
+        // Como mucho 1 vez cada 2 s: el pedido siguiente recibe el 404 de siempre, sin otra vuelta
+        val n = hits["A"]!!.get()
+        get("e2.test", "/solo-a.m3u8").use { r -> assertEquals(404, r.code) }
+        assertEquals(n, hits["A"]!!.get())
+    }
+
     @Test fun otrosServidoresNoSeTocan() {
         get("otro.test", "/live/index.m3u8").use { r -> assertEquals(200, r.code); assertEquals(null, r.header(LiveEdges.HEADER)) }
         assertEquals(0, LiveEdges.switches)

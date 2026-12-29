@@ -43,6 +43,29 @@ var Updater = (function () {
     } catch (e) {}
   }
 
+  // Baja la .ipk con el navegador de la app y se la pasa al servicio en pedazos de 150 KB (el servicio la comprueba)
+  function viaBrowser(v, cb) {
+    var x = new XMLHttpRequest();
+    x.open('GET', v.url, true); x.responseType = 'arraybuffer'; x.timeout = 120000;
+    x.onerror = function () { cb({ returnValue: false, errorText: 'red' }); };
+    x.ontimeout = function () { cb({ returnValue: false, errorText: 'tiempo' }); };
+    x.onload = function () {
+      if (x.status !== 200 || !x.response) return cb({ returnValue: false, errorText: 'HTTP ' + x.status });
+      var b = new Uint8Array(x.response), STEP = 150000, i = 0;
+      if (b.length !== v.size) return cb({ returnValue: false, errorText: 'no calza (se está publicando)' });
+      (function next() {
+        var part = b.subarray(i * STEP, (i + 1) * STEP), s = '';
+        for (var k = 0; k < part.length; k += 8192) s += String.fromCharCode.apply(null, part.subarray(k, k + 8192));
+        var last = (i + 1) * STEP >= b.length;
+        luna('luna://tv.chile.service/updPut', { i: i, last: last, size: v.size, sha256: v.sha256, data: btoa(s) }, function (r) {
+          if (!r.returnValue || last) return cb(r);
+          i++; next();
+        }, 20000);
+      })();
+    };
+    try { x.send(); } catch (e) { cb({ returnValue: false, errorText: String(e && e.message) }); }
+  }
+
   // Revisa y, si hay versión nueva, la baja. manual: desde Configuración (avisa todo y pregunta aunque haya dicho «Más tarde»)
   function check(manual, force) {
     // Samsung: el código nuevo de la app se baja solo y se usa al reiniciarla (tizen/boot.js)
@@ -57,11 +80,16 @@ var Updater = (function () {
       if (!onTv) { busy = false; if (manual) App.toast('Hay una versión nueva (' + v.version + '). Se instala sola en la TV.', 5000); return; }
       if (manual) App.toast('Bajando la versión ' + v.version + '…', 5000);
       luna('luna://tv.chile.service/updDownload', { url: v.url, size: v.size, sha256: v.sha256 }, function (r) {
+        // 29-12: el servicio no pudo (reporte «EPROTO»): la baja la propia app y se la entrega al servicio
+        if (r.returnValue) return got(r);
+        viaBrowser(v, function (r2) { got(r2.returnValue ? r2 : { returnValue: false, errorText: 'servicio: ' + r.errorText + ' | app: ' + r2.errorText }); });
+      });
+      function got(r) {
         busy = false;
         if (!r.returnValue) { report('bajar', r.errorText, v.version); if (manual) App.toast('No se pudo bajar. Prueba de nuevo en un rato.', 4000); return; }
         ready = v;
         if (manual) offer(); else arm();
-      });
+      }
     }).catch(function () { busy = false; if (manual) App.toast('No se pudo revisar. Prueba de nuevo en un rato.', 3500); });
   }
 

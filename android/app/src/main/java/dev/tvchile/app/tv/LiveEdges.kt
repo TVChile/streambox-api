@@ -42,6 +42,7 @@ object LiveEdges {
     // de toda la red de GTD gastaba 5 s por hermano antes de que el reproductor supiera del error (1.9.426)
     private const val SIBLING_CONNECT_S = 2
     private const val MAX_TRIES = 3
+    private const val FRONT_EVERY_MS = 2_000L
     private const val MAX_REPORTS = 10
 
     private val downUntil = ConcurrentHashMap<String, Long>()
@@ -183,6 +184,9 @@ object LiveEdges {
             if (h != from) switched(f, from, h, lastErr?.let { reason(it) } ?: keep?.let { "HTTP ${it.code()}" } ?: "falló hace poco")
             return r.newBuilder().request(req).header(HEADER, h).build()
         }
+        // 29-12 (TVN 66 s pegado: el servidor pedido respondía 404/403 a todo y los hermanos también, mientras el redirector
+        // contestaba en 47 ms): se le pregunta al redirector por la misma ruta; él dice qué servidor la tiene AHORA
+        if (keep != null && !canceled(chain)) viaRedirector(chain, req, f, asked)?.let { keep.close(); return it }
         // Si el de siempre no contestó y los hermanos solo dijeron «no lo tengo», el reproductor recibe el error del de
         // siempre (no un 403 de un hermano: el reporte decía «HTTP 403» cuando en verdad era un corte de red)
         if (askedErr != null && keep != null && keep.request().url().host() != asked) {
@@ -190,6 +194,21 @@ object LiveEdges {
         }
         keep?.let { return it.newBuilder().request(req).build() }
         throw lastErr ?: IOException("Canceled")
+    }
+
+    private val askedFrontAt = ConcurrentHashMap<Family, Long>()
+    /** Ningún servidor de video lo tiene: el redirector manda al que corresponde ahora. null = tampoco. Como mucho 1 vez
+     *  cada 2 s (el reproductor repite el trozo cada 1 s). */
+    private fun viaRedirector(chain: Interceptor.Chain, req: Request, f: Family, asked: String): Response? {
+        val front = f.front.firstOrNull() ?: return null
+        val last = askedFrontAt[f]
+        if (last != null && now() - last < FRONT_EVERY_MS) return null
+        askedFrontAt[f] = now()
+        val r = try { chain.withConnectTimeout(SIBLING_CONNECT_S, TimeUnit.SECONDS).proceed(to(req, front)) } catch (_: IOException) { return null }
+        val got = r.request().url().host()
+        if (failed(r.code())) { note("redirector → $got: HTTP ${r.code()}"); runCatching { r.close() }; return null }
+        if (got in f.edges) { noStreamUntil.remove(got); downUntil.remove(got); if (got != asked) switched(f, asked, got, "redirector") }
+        return r.newBuilder().request(req).header(HEADER, got).build()
     }
 
     /** Pedido al redirector: como siempre; si no contesta (él o el servidor al que manda), se va directo a un servidor
@@ -227,5 +246,5 @@ object LiveEdges {
     }
 
     /** Solo pruebas: vuelve a empezar. */
-    internal fun resetForTests() { downUntil.clear(); noStreamUntil.clear(); good.clear(); synchronized(log) { log.clear() }; switches = 0; reports = 0 }
+    internal fun resetForTests() { downUntil.clear(); noStreamUntil.clear(); good.clear(); askedFrontAt.clear(); synchronized(log) { log.clear() }; switches = 0; reports = 0 }
 }

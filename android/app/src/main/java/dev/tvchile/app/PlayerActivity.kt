@@ -120,6 +120,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 25-12: GnulaHD buscando el título en su sitio (después de encontrarlo se la espera como siempre, GNULA_TIMEOUT_MS)
         private const val GN_SEARCH_GRACE_MS = 6_000L
         private const val RACE_TIMEOUT_MS = 8_000L
+        private const val WINDOW_MAX_MS = 48_000L // 29-12: tope de una opción cuya ventana escondida sigue avanzando
         // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s). 15-12: también
         // StreamWish (su servidor arma la lista en el momento y a veces tarda más de 8 s). 20-12: también Filemoon (su ventana escondida tarda 5–9 s)
         private const val GNULA_TIMEOUT_MS = 20_000L
@@ -1061,6 +1062,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     // Tope para sacar el enlace de una opción (Nuve+ y los torrents tienen el suyo). 26-12: Mi fuente, 25 s como en la LG
     // («Mr. Bean» 1x7, en archive.org: tardó más de 8 s en contestar y la app la dio por mala; nadie más lo tenía)
+    /** ¿Esta opción puede estar esperando a la ventana escondida (Filemoon)? */
+    private fun usesWindow(e: JSONObject) = e.optJSONObject("cinecalidad") != null || e.optJSONObject("gnula") != null ||
+        e.optJSONObject("hoster")?.optString("host") == "filemoon"
+
     private fun raceLimit(e: JSONObject): Long = when {
         e.optJSONObject("cinecalidad") != null -> 30_000L
         e.optString("sourceId") == "mifuente" -> 25_000L
@@ -1340,7 +1345,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     if (now - t0 < grace) break else continue
                 }
                 if (!run.done) {
-                    if (now - run.at > timeout(e)) continue // no respondió a tiempo: se da por fallida
+                    if (now - run.at > timeout(e)) { // no respondió a tiempo: se da por fallida
+                        // 29-12: salvo que su ventana escondida siga avanzando (TV box lenta: 27 s) y no haya nada más listo;
+                        // no frena a ninguna otra (las de abajo ganan apenas estén)
+                        if (usesWindow(e) && CineCalidad.windowAlive() && now - run.at < WINDOW_MAX_MS) waiting = true
+                        continue
+                    }
                     waiting = true; if (!isTorrent(e)) othersLeft = true
                     // Respeta la prioridad (pedido del usuario 03-12: «ir directo a la fuente de más prioridad que TIENE el
                     // título»): mientras una fuente de prioridad alta sigue sacando su enlace, las de menor prioridad
@@ -2738,7 +2748,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (run != null && !run.done) {
                 lifecycleScope.launch {
                     val lim = raceLimit(run.entry) // CineCalidad: no abrir otra ventana
-                    withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < lim && !isFinishing) Thread.sleep(40) }
+                    withContext(Dispatchers.IO) { while (!run.done && (SystemClock.elapsedRealtime() - run.at).let { it < lim || (it < WINDOW_MAX_MS && usesWindow(run.entry) && CineCalidad.windowAlive()) } && !isFinishing) Thread.sleep(40) }
                     if (isFinishing || attempt != n) return@launch
                     val got = run.link
                     if (got != null) { pendingSource = run.source; pendingSourceId = run.sourceId; latinoHint = got.latino; play(got) }

@@ -279,6 +279,9 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             val savedList = all
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live(this@LiveActivity) } catch (e: Exception) { all.ifEmpty { emptyList() } }
+            // 29-12: se salió de En vivo mientras llegaba la lista (cancelar la tarea también cae en el catch de arriba y
+            // seguía con la pantalla cerrada: se cerraba la app)
+            if (isFinishing || isDestroyed) return@launch
             openAskedOverlay()
             // logos blancos: guardados en el equipo, se bajan solo si faltan. Al terminar, si la pantalla de carga sigue
             // sin logo (no estaba guardado o falló al abrir), se pone (1.9.177)
@@ -856,6 +859,11 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 // Tras un corte largo de la señal el reproductor quedó detrás de lo que guarda el servidor: sigue en el vivo
                 // con el mismo reproductor y la misma conexión (no es una reconexión: es lo que hace al volver la señal)
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
+                // 29-12 (reporte «vivo-trabado» de TVN: 66 s pegado pidiendo un trozo que el servidor ya había botado, 404):
+                // lo mismo, sigue en el vivo con el mismo reproductor. Hasta 2 veces por minuto; si no, lo de abajo
+                if (everReady && cur?.let { !SimChannel.isSim(it.url) } == true && LiveErrorPolicy.goneSegment(error) && goneSkip.take()) {
+                    keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return
+                }
                 noteErr(error)
                 lastErr = error
                 val base = playing
@@ -1045,6 +1053,9 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
+        // 29-12 (3 cierres de la app: «You cannot start a load for a destroyed activity»): la lista que llega de internet o
+        // un reproductor que falla al soltarse no pueden abrir un canal en una pantalla que ya se cerró
+        if (isFinishing || isDestroyed) return
         val again = playing === base
         if (!again) { simShiftNext = 0L; ts.reset(); tsUser = false } // pausar y retroceder: otro canal parte en el vivo (1.9.300)
         val leaving = if (again) null else cur // el enlace que sonaba (para estacionarlo, 1.9.184)
@@ -1485,6 +1496,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // de la app, o el siguiente enlace no existe) se vuelve a abrir solo, lo mismo que salir y volver; el aviso de caído sale
     // solo si al reabrirlo tampoco se ve. NO es un vigilante: el reproductor ya se rindió y si no quedaría el aviso puesto.
     // Hasta 2 veces cada 5 min
+    private val goneSkip = LiveErrorPolicy.Budget(2, 60_000L) // trozos que el servidor ya botó (29-12)
     private val seenRetries = ArrayDeque<Long>()
     private fun seenRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -2007,6 +2019,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // Logo de la franja ya en memoria para el canal que va a sonar y sus vecinos (a donde se hace zapping) (1.9.152):
     // la franja sale con el logo en el mismo cuadro. Solo esos pocos (los demás siguen en el disco): 0 peticiones
     private fun warmZap(ch: Api.Channel) {
+        if (isFinishing || isDestroyed) return // 29-12: Glide cierra la app si se le pide algo con la pantalla cerrada
         val i = all.indexOfFirst { it.id == ch.id }
         val near = if (i < 0) listOf(ch) else listOf(ch, all[(i + 1) % all.size], all[(i - 1 + all.size) % all.size])
         val rm = Glide.with(this)
@@ -2776,7 +2789,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         ui.removeCallbacksAndMessages(null)
         dropStandby()
         spare?.p?.release(); spare = null
-        main?.p?.release(); main = null
+        main.also { main = null }?.p?.release() // 29-12: ya sin principal, un error al soltarlo no hace nada
     }
 
     // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)
