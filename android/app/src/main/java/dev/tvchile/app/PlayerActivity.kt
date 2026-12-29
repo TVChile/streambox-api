@@ -4912,15 +4912,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private var pill: LinearLayout? = null
     private val pillHide = Runnable { hidePill() }
-    private val pillSlow = Runnable { if (ext.on && !ext.showing) showPill("Preparando subtítulos…", -1) }
-    private fun hidePill() { ui.removeCallbacks(pillHide); ui.removeCallbacks(pillSlow); pill?.visibility = View.GONE }
+    private fun hidePill() { ui.removeCallbacks(pillHide); pill?.visibility = View.GONE }
     private fun extStatus(s: ExtSubs.Status, pct: Int) {
         when (s) {
-            // Salen casi al tiro; el aviso solo si la red demora
-            ExtSubs.Status.WORKING -> { ui.removeCallbacks(pillSlow); if (!extSilent) ui.postDelayed(pillSlow, 1_200) }
+            // Sin aviso mientras llegan (29-12, el usuario: «no me gusta ese mensaje de Preparando subtítulos»): aparecen y ya
+            ExtSubs.Status.WORKING -> Unit
             ExtSubs.Status.READY, ExtSubs.Status.NONE -> {
                 if (s == ExtSubs.Status.NONE) extNo += extId(if (pct == 1) "en" else "es")
-                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { ui.removeCallbacks(pillSlow); showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
+                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
                 TimingReport.add(this, "subtitulos", JSONObject().put("ok", s == ExtSubs.Status.READY).put("lang", ext.lang ?: if (pct == 1) "en" else "es").put("ms", TimingReport.since(extAskedAt))
                     .put("solos", extSilent).put("fuente", source).put("titulo", req.optString("title").take(80)))
             }

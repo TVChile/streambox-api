@@ -246,9 +246,7 @@ export class PlayerUI {
     this.side = mine;
     this.startSubtitles();
     const alive = () => this.outPick === mine && this.side === mine;
-    const slow = setTimeout(() => { if (alive() && !mine.cues) this.outText('Preparando subtítulos…'); }, 1200);
-    await o.get(lang, (cues) => { if (!alive()) return; mine.cues = cues; clearTimeout(slow); this.outText(''); }, alive).catch(() => null);
-    clearTimeout(slow);
+    await o.get(lang, (cues) => { if (!alive()) return; mine.cues = cues; this.outText(''); }, alive).catch(() => null);
     if (!alive() || mine.cues) return;
     this.side = null;
     this.outPick = null;

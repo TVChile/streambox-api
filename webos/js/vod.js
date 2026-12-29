@@ -1020,10 +1020,9 @@ var Vod = (function () {
     var n = ++extN, me = my, l = cur, t0 = Date.now(), name = lang === 'es' ? 'Español' : 'Inglés';
     if (!silent) Subs.remember({ lang: lang, name: name }, showKey());
     Subs.show(null, video, $('vSubsHolder')); ext = { lang: lang, n: n };
-    // Salen casi al tiro; el aviso solo si la red demora
-    var slow = setTimeout(function () { if (!silent && alive()) pill('Preparando subtítulos…'); }, 1200), ok = false;
+    var ok = false; // sin aviso mientras llegan (pedido del usuario, 29-12)
     function show(r) { // null: resultó que no calza
-      if (!alive()) return; clearTimeout(slow);
+      if (!alive()) return;
       if (!r) { ext = null; Subs.show(null, video, $('vSubsHolder')); return; }
       pill(null); Subs.show({ lang: lang, name: name, cues: r.cues, url: 'ext:' + lang + ':' + r.offset + ':' + r.rate }, video, $('vSubsHolder'));
       if (!ok) { ok = true; try { Report.add('subtitulos', { ok: true, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {} }
@@ -1040,7 +1039,7 @@ var Vod = (function () {
       pos: function () { return video.currentTime; },
       translate: function (t) { return subtr({ title: String(d.name || d.title || ''), texts: t }); },
       bytes: xbytes(l), allow: calm, alive: alive, show: show }).catch(function () { return null; }).then(function () {
-      clearTimeout(slow); if (!alive() || ok) return;
+      if (!alive() || ok) return;
       try { Report.add('subtitulos', { ok: false, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
       ext = null; extNo[extId(lang)] = 1; repaint(itemKey()); if (silent) pill(null); else pill('Subtítulos no disponibles para este video', null, 5000);
     });

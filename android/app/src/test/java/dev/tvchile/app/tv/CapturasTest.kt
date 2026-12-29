@@ -228,11 +228,6 @@ class CapturasTest {
     }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorSubtitulosDeAfuera() = capturaControles("tv-reproductor-subtitulos-afuera", true) { afuera(it) }
-    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    @Test fun tvReproductorPreparandoSubtitulos() = capturaControles("tv-reproductor-preparando-subtitulos", true) { a ->
-        val k = dev.tvchile.app.PlayerActivity::class.java
-        k.getDeclaredMethod("showPill", String::class.java, Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, "Preparando subtítulos…", 62)
-    }
     @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
     @Test fun celReproductorSubtitulosDeAfuera() = capturaControles("cel-reproductor-subtitulos-afuera", false) { afuera(it) }
 
