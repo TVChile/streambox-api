@@ -412,6 +412,7 @@ anota aquí abajo y se avisa al usuario.
 `android/lgprueba` («LG de prueba», ver CLAUDE.md) corre esta misma .ipk en Android, con el servicio en Node de verdad, y se actualiza sola a la versión más nueva publicada. Sirve para revisar una versión sin tener una LG (desde la 1.11.56 las LG ya no esperan aprobación); el video lo reproduce Android, no el reproductor de la TV LG.
 
 ### Pendiente de pasar de Android
+- Preparación por partes (Android 1.9.548, `prep=1&stream=1`): la LG espera la respuesta entera de la API (que igual quedó más rápida).
 - Sendvid (Android 1.9.508): a veces entrega un video de relleno de 36 KB; Android lo mira antes por el tamaño, la LG no lo ofrece.
 - Juegos / Trivia (Android 1.9.405, solo en modo prueba).
 - Vidhide (Android 1.9.476, `EmbedHosts.vidhide`): en Android se abre con la ventana escondida (su reproductor nuevo arma el video con código cifrado); la LG no tiene ventana escondida. StreamWish y Voe sí están en la LG (1.11.39).

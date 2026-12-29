@@ -125,7 +125,11 @@ object CineCalidad {
     internal fun codeFor(base: String, info: JSONObject): String {
         val k = base + "|" + info.optString("name") + "|" + info.optString("original") + "|" + info.optInt("year", 0)
         codes[k]?.takeIf { SystemClock.elapsedRealtime() - it.first < REUSE_MS }?.let { return it.second }
-        return filemoonCode(base, info).also { codes[k] = SystemClock.elapsedRealtime() to it }
+        // Dos a la vez (la búsqueda adelantada y la carrera): la segunda espera a la primera, no se busca dos veces
+        return synchronized(locks.getOrPut(k) { Any() }) {
+            codes[k]?.takeIf { SystemClock.elapsedRealtime() - it.first < REUSE_MS }?.second
+                ?: filemoonCode(base, info).also { codes[k] = SystemClock.elapsedRealtime() to it }
+        }
     }
 
     /**

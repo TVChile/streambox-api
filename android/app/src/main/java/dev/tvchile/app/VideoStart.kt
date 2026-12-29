@@ -246,8 +246,9 @@ object VideoStart {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
-        // 14-12: primero las imágenes de la ficha (fondo y logo); el video espera como mucho 3 s
-        while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50)
+        // 14-12: primero las imágenes de la ficha (fondo y logo); el video espera como mucho 3 s. 29-12: pero las listas y el
+        // primer trozo (lo que hace falta para partir) van de una: si se tocaba Reproducir al tiro, no había nada listo
+        fun images() { while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50) }
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers).setGate(1)
         // 26-12: los trozos HLS por varias conexiones, como el reproductor (antes por UNA: con un servidor lejano el comienzo no
@@ -281,6 +282,8 @@ object VideoStart {
                 // (Cues) suele ir al final. Sin esto, el reproductor iba al final del archivo y volvía: dos viajes más al
                 // servidor antes de la primera imagen (en la TV box, Mi fuente tardaba 3 s con el enlace listo al instante)
                 val head = if (startSec <= 1.0) DIRECT_BYTES else 512L * 1024
+                write(url, 0, minOf(head, 512L * 1024))
+                images()
                 write(url, 0, head)
                 if (myGen == precacheGen.get()) indexOf(ds, http, url, head)?.let { (pos, len) -> write(url, pos, len) }
                 return
@@ -288,13 +291,16 @@ object VideoStart {
             val saved = ConcurrentHashMap<String, String>().also { lists[url] = it }
             val master = text(url)
             saved[url] = master
-            if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write); return }
+            if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write, 0.001); images(); segments(url, master, startSec, ::write); return }
             // Calidad que elegirá el reproductor (la más alta ≤ 2,8 Mb/s y ≤ la pantalla) y los audios que bajará al
             // prepararse: el latino y, si la lista no dice los CODECS (NetMirror), también el original (05-12, MasterTrim)
             val pl = MasterTrim.plan(master, url, latino, maxq)
             val vUri = pl.variant ?: return
             val vText = text(vUri); saved[vUri] = vText
             val aTexts = pl.audios.map { a -> a to text(a).also { saved[a] = it } }
+            segments(vUri, vText, startSec, ::write, 0.001)
+            aTexts.firstOrNull()?.let { a -> segments(a.first, a.second, startSec, ::write, 0.001) }
+            images()
             segments(vUri, vText, startSec, ::write)
             // El latino, ~10 s; los otros audios (el original) solo su 1.er trozo: el reproductor lo baja al prepararse y
             // después lo deja (suena el latino)

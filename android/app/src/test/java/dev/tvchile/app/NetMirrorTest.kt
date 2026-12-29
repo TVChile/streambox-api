@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -96,6 +97,35 @@ class NetMirrorTest {
         routes["$ott /newtv/player.php?id=$id"] = JSONObject().put("status", "otp").put("usertoken", "none")
             .put("video_link", "https://s0022.freecdn4.top/s21.freecdn4.top/files/220884/1080p/1080p.m3u8?in=unknown::su::t")
             .put("referer", "https://net52.cc").toString()
+    }
+
+    // 29-12 (1.9.548): la API adelanta los datos de NetMirror; queda listo sin esperar la respuesta entera (que aquí tarda 4 s)
+    @Test fun listoSinEsperarTodaLaRespuesta() {
+        search("nf", "82", "Gladiator"); post("nf", "82", "Gladiator", 2000, listOf("English", "Spanish"))
+        player("nf", "82", listOf("eng" to "English", "spa" to "Spanish"))
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val api = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")); var query = ""; var mode = "bien"
+        Thread { while (true) { val so = runCatching { api.accept() }.getOrNull() ?: break; Thread { runCatching { so.use { x ->
+            val r = x.getInputStream().bufferedReader(); val l = r.readLine() ?: return@use; if (l.contains("/play")) query = l; while (!r.readLine().isNullOrEmpty()) { }
+            val o = x.getOutputStream(); o.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n".toByteArray())
+            if (!l.contains("/play")) return@use
+            val nm = JSONObject().put("sourceId", "netmirror").put("source", "NetMirror").put("netmirror", if (mode == "bien") info("Gladiator", 2000) else info("No Existe", 1999))
+            o.write("${JSONObject().put("early", nm)}\n".toByteArray()); o.flush(); Thread.sleep(4000)
+            o.write("${if (mode == "bien") JSONObject(nm.toString()).put("race", org.json.JSONArray()) else JSONObject().put("error", JSONObject().put("code", "unavailable"))}\n".toByteArray()); o.flush()
+        } } }.start() } }.apply { isDaemon = true }.start()
+        fun req(id: String) = JSONObject().put("api", "http://127.0.0.1:${api.localPort}").put("key", "k").put("path", "/movies/$id").put("precache", false)
+        try {
+            val t = System.currentTimeMillis(); Prep.prepare(ctx, req("tt900001")); var got: Prep.Ready? = null
+            while (got == null && System.currentTimeMillis() - t < 3500) { got = Prep.take("/movies/tt900001"); Thread.sleep(30) }
+            assertNotNull("no quedó listo antes de la respuesta entera", got); assertEquals("netmirror", got!!.sourceId)
+            assertTrue(query, query.contains("prep=1") && query.contains("stream=1") && !query.contains("nv=1"))
+            // y el plan de siempre queda guardado cuando llega el resto
+            while (!Prep.hasPlan(ctx, "/movies/tt900001") && System.currentTimeMillis() - t < 9000) Thread.sleep(50)
+            assertTrue(Prep.hasPlan(ctx, "/movies/tt900001"))
+            // Si no lo tiene y la API dice que no hay nada, no queda nada listo (ni se cae)
+            mode = "mal"; Prep.prepare(ctx, req("tt900002")); Prep.await("/movies/tt900002", 9000)
+            assertEquals(null, Prep.take("/movies/tt900002"))
+        } finally { api.close() }
     }
 
     @Test fun busquedaEnVivoConIdiomasEnLista() {
