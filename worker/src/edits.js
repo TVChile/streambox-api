@@ -155,6 +155,8 @@ export async function withEdit(c, d) {
 /** Filas, catálogos y búsqueda: nombre y póster cambiados. 0 lecturas si no hay cambios (memoria). */
 export async function withEdits(c, items) {
   if (!items?.length) return items || [];
+  // 29-12: lo de TITULOS_OCULTOS tampoco sale en filas, búsqueda ni sugerencias
+  if (c.cfg?.hiddenTitles?.length) items = items.filter((i) => !c.cfg.hiddenTitles.includes(i.id));
   const map = await all(c);
   if (!map.size) return items;
   return items.map((i) => {

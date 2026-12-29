@@ -20,10 +20,15 @@ const DAY = 86400000;
 const POOL = { id: GNULA_ID, name: 'GnulaHD', available: true };
 const SRC = { id: GNULA_ID, available: true, limit() {}, recovered() {} };
 
+// 29-12 (el usuario con fotos de «La Bamba»: «¿hay 2 iguales?»): la versión nueva, anunciada y sin fecha de estreno, salía
+// con el video de la de 1987: sin año, las fuentes que se buscan por nombre aceptaban cualquiera del mismo nombre. Lo que
+// TMDB tiene sin fecha no se busca por nombre (como si no estuviera): no se puede saber si el video es de ese título
+export const released = (t) => (t?.year ? t : null);
+
 // Nombre en latino, nombre original, año e imágenes de TMDB (1 subpetición a TMDB la 1.ª vez; 30 días en caché)
 export async function tmdbInfo(c, type, imdbId) {
   if (!c.cfg.tmdbKey || !/^tt\d+$/.test(imdbId)) return null;
-  return c.cache.swr(`gnula:tmdb3:${type}:${imdbId}`, 30 * DAY, async () => {
+  return released(await c.cache.swr(`gnula:tmdb3:${type}:${imdbId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';
     const d = await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
     if (!d) throw new Error('TMDB no respondió'); // no se guarda como «no existe»
@@ -32,7 +37,7 @@ export async function tmdbInfo(c, type, imdbId) {
     const date = r.release_date || r.first_air_date || '';
     const img = (p) => (p ? p.replace(/^\//, '').replace(/\.\w+$/, '') : null);
     return { name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null, lang: r.original_language || null, images: [img(r.backdrop_path), img(r.poster_path)].filter(Boolean) };
-  }, 60 * DAY);
+  }, 60 * DAY));
 }
 
 // ---------- Play (streams.js) ----------

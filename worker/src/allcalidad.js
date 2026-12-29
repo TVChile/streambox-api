@@ -291,7 +291,8 @@ async function resolveImdb(c, pt, post) {
       const names = [r.title, r.name, r.original_title, r.original_name].map(norm).filter(Boolean);
       const ry = Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null;
       if (!names.some((n) => want.includes(n))) continue;
-      if (year && ry && Math.abs(ry - year) > 1) continue;
+      // 29-12: uno sin fecha (anunciado) tomaba el lugar del de verdad con el mismo nombre («La Bamba» de 1987)
+      if (!ry || (year && Math.abs(ry - year) > 1)) continue;
       const ext = await tmdb(`/${kind}/${r.id}/external_ids`, {});
       const imdb = ext?.imdb_id || '';
       if (/^tt\d+$/.test(imdb)) {

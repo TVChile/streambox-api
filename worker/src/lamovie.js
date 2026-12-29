@@ -10,6 +10,7 @@
 import { tmdbGet, getDetails } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
 import { tmdbEpisode } from './epmap.js';
+import { released } from './gnula.js';
 
 export const LAMOVIE_ID = 'lamovie';
 export const LAMOVIE_ONLINE_ID = 'lamovie.online';
@@ -22,7 +23,7 @@ const SRC = { id: LAMOVIE_ID, available: true, limit() {}, recovered() {} };
 // Nombre en latino, nombre original y año de TMDB (misma caché que GnulaHD: 30 días; casi siempre ya cacheado)
 async function tmdbInfo(c, type, imdbId) {
   if (!c.cfg.tmdbKey || !/^tt\d+$/.test(imdbId)) return null;
-  return c.cache.swr(`lamovie:tmdb:${type}:${imdbId}`, 30 * DAY, async () => {
+  return released(await c.cache.swr(`lamovie:tmdb:${type}:${imdbId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';
     const d = await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
     if (!d) throw new Error('TMDB no respondió');
@@ -30,7 +31,7 @@ async function tmdbInfo(c, type, imdbId) {
     if (!r) return null;
     const date = r.release_date || r.first_air_date || '';
     return { id: r.id, name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null };
-  }, 60 * DAY);
+  }, 60 * DAY));
 }
 
 // ---------- Buscado desde la API (21-11, pedido del usuario: «hay fuentes que pueden funcionar desde la API»;

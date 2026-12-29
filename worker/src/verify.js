@@ -117,6 +117,8 @@ export async function statuses(c, items) {
 // los títulos que solo fueron confirmados por una fuente desactivada.
 export async function playable(c, items, disabled) {
   if (!items?.length || !c.cfg.onlyPlayable) return items || [];
+  // 29-12: lo de TITULOS_OCULTOS tampoco sale en filas ni en la búsqueda (sin tocar la base)
+  if (c.cfg.hiddenTitles?.length) items = items.filter((i) => !c.cfg.hiddenTitles.includes(i.id));
   const st = await statuses(c, items);
   const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
   return withPosters(
