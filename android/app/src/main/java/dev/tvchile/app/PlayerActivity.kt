@@ -1415,6 +1415,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun play(l: Link) {
         if (deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
+        val again = l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
         link = l
         tLinks++
         armStartWatch(l)
@@ -1423,9 +1424,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         startRate.clear(); startBase = null
         if (!loaded) { fillBase = maxOf(fillBase, 0.35f); setFill(fillBase) }
         if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
-        source = pendingSource
+        if (!again || pendingSource != null) source = pendingSource
         pendingSource = null
-        sourceId = pendingSourceId
+        if (!again || pendingSourceId != null) sourceId = pendingSourceId
         pendingSourceId = null
         sourceShown = false
         // 02-12: fuera de la app (salió mientras cargaba o llegó un reintento) se prepara igual, SIN sonar: al volver ya
@@ -4649,6 +4650,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var extAskedAt = 0L
     @Volatile private var extCalm = true // al video que se ve le sobra lo guardado: el que escucha aparte puede bajar
     @Volatile private var extSome = true // le sobra algo: alcanza para bajar solo el sonido, que pesa poquito
+    @Volatile private var extFair = true
     private fun extKey() = NetSubs.key(req.optString("path"), req.optInt("season", -1), req.optInt("episode", -1))
     private fun hasSub(text: List<Tracks.Group>, l: String) = text.any { g -> (0 until g.length).any { i -> val f = g.getTrackFormat(i); !isForced(f) && g.isTrackSupported(i) && trackName(f, text)?.startsWith(if (l == "es") "Español" else "Inglés") == true } }
     private fun extLangs(text: List<Tracks.Group>): List<Pair<String, String>> {
@@ -4677,6 +4679,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun extTick(p: ExoPlayer, duration: Long) {
         extCalm = p.bufferedPosition - p.currentPosition > 8_000 || p.bufferedPosition >= duration - 2_000
         extSome = extCalm || p.bufferedPosition - p.currentPosition > 3_000
+        extFair = extCalm || p.bufferedPosition - p.currentPosition > 5_000
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
@@ -4707,7 +4710,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val light = aside ?: low?.takeIf { it.format.bitrate <= 1_300_000 }?.url
         if (light != null) {
             val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-            return VoiceScout(this, item, sources(http) { if (aside != null) extSome else extCalm }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
+            return VoiceScout(this, item, sources(http) { if (aside != null) extSome else extFair }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
         }
         if (VideoStart.unmetered(this) && VideoStart.freeBytes(this) > 1_000_000_000L) {
             val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-baja")); val pf = HlsPrefetcher().apply { this.skip = { true } }

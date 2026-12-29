@@ -153,6 +153,9 @@ class SubSyncTest {
         }
         println("corregido a los $at s · ${f<SubSync.Fit>("fit").offset}")
         assertTrue("$at", at in 0..70); assertEquals(9.0, f<SubSync.Fit>("fit").offset, 0.6)
+        // Se salió y se volvió con el mismo video sin haberlo confirmado: parte ya corregido
+        ext.onLinkClosed(); ext.onVideo("movie/tt0000002", "x", 1_190_000L) { _, _, _ -> null }; ext.choose("en"); run(8000) { ext.showing }
+        assertEquals(9.0, f<SubSync.Fit>("fit").offset, 0.6)
         ext.release(); h.s.close(); NetSubs.baseForTests = null
     }
 

@@ -20,7 +20,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     enum class Status { WORKING, READY, NONE }
     private val ui = Handler(Looper.getMainLooper())
     private val wins = ArrayList<SubSync.Win>()
-    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor(Bg.factory("subs-calce"))
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor(Bg.factory("subs-calce", VoiceScout.PRIO))
     private var scout: VoiceScout? = null
     private var makeScout: ((Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?)? = null
     private var scoutDone = false
@@ -75,6 +75,11 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
                 if (g != gen) return@post
                 if (h.isEmpty()) { none(); return@post }
                 hyps = h; cur = SubSync.Pick(h[0], 1.0, 0.0)
+                // La misma copia otra vez (se salió y se volvió): sigue donde iba, con lo ya escuchado
+                kept?.takeIf { it.id == "$common|$l" }?.let { x ->
+                    h.firstOrNull { it.x.url == x.url }?.let { cur = SubSync.Pick(it, x.rate / it.rate, x.offset) }
+                    if (wins.isEmpty()) wins += x.wins
+                }
                 put()
             }
             VoiceNet.load { ctx.assets.open("voz.bin") }
@@ -131,7 +136,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
             settle(b?.h?.x?.url, false)
         }
     }
-    private fun none() { val l = lang; told("no calza"); stop(); status(Status.NONE, if (l == "en") 1 else 0) }
+    private fun none() { val l = lang; told("no calza"); hyps = null; stop(); status(Status.NONE, if (l == "en") 1 else 0) }
 
     // Cómo terminó cada calce, para saber qué pasa en los equipos de verdad (va en el paquete de reportes: 0 pedidos)
     private fun told(how: String) {
@@ -141,6 +146,8 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         chosenAt = 0L
     }
     private var chosenAt = 0L
+    private class Kept(val id: String, val url: String, val rate: Double, val offset: Double, val wins: List<SubSync.Win>)
+    private companion object { @Volatile var kept: Kept? = null }
 
     // Ya no hay nada más que revisar aparte: se guarda y se comparte (desde aquí solo la corrección de cada 45 s)
     private fun settle(u: String?, tell: Boolean) {
@@ -204,6 +211,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private fun stop() {
         if (hyps != null && chosenAt > 0 && android.os.SystemClock.elapsedRealtime() - chosenAt > 30_000) told("no alcanzó")
         chosenAt = 0L
+        cur?.let { c -> if (hyps != null && copy.isNotEmpty()) kept = Kept("$key|$copy|${durSec.toInt()}|$lang", c.h.x.url, c.rate, c.o, wins.toList()) }
         gen++; lang = null; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = null; tried = 0.0; shown = -1
         ui.removeCallbacks(draw); scout?.stop(); scout = null
         view.setCues(emptyList())

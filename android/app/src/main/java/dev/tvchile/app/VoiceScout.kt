@@ -60,7 +60,7 @@ class VoiceTap : BaseAudioProcessor() {
         if (deep && VoiceNet.ready && cur?.talk == null) onFlush()
         val s = cur
         if (s != null && chans > 0) {
-            s.talk?.let { t -> val c = ShortArray(n / 2); input.order(ByteOrder.nativeOrder()).asShortBuffer().get(c); runCatching { (net ?: java.util.concurrent.Executors.newSingleThreadExecutor(Bg.factory("subs-voz")).also { x -> net = x }).execute { t.add(java.nio.ShortBuffer.wrap(c)) } } }
+            s.talk?.let { t -> val c = ShortArray(n / 2); input.order(ByteOrder.nativeOrder()).asShortBuffer().get(c); runCatching { (net ?: java.util.concurrent.Executors.newSingleThreadExecutor(Bg.factory("subs-voz", VoiceScout.PRIO)).also { x -> net = x }).execute { t.add(java.nio.ShortBuffer.wrap(c)) } } }
             voice?.add(input.order(ByteOrder.nativeOrder()).asShortBuffer()); s.frames += n / (2 * chans) }
         val o = replaceOutputBuffer(n); o.put(input); o.flip()
     }
@@ -74,12 +74,12 @@ class VoiceTap : BaseAudioProcessor() {
     }
     fun forget() { synchronized(segs) { segs.clear() }; cur = null }
 
-    /** Los tramos escuchados entre [from] y [to] (s), de más de 20 s. */
+    /** Los tramos escuchados entre [from] y [to] (s), de más de 14 s. */
     fun windows(from: Double = 0.0, to: Double = 1e9): List<SubSync.Win> = synchronized(segs) { segs.toList() }.mapNotNull { s ->
         val b = s.base.toList().sorted().takeIf { it.size >= 3 }?.let { it[it.size / 2] / 1000 } ?: return@mapNotNull null
         val all = s.v.copy(); val step = SubSync.HOP_MS / 1000.0
         val i = ((from - b) / step).toInt().coerceIn(0, all.size); val j = ((to - b) / step).toInt().coerceIn(i, all.size)
-        if ((j - i) * step < 20) null else SubSync.Win(b + i * step, all.copyOfRange(i, j), s.talk?.hops(all.size)?.copyOfRange(i, j))
+        if ((j - i) * step < 14) null else SubSync.Win(b + i * step, all.copyOfRange(i, j), s.talk?.hops(all.size)?.copyOfRange(i, j))
     }
     private class FloatList { private var a = FloatArray(1024); @Volatile var size = 0; private set
         @Synchronized fun add(x: Float) { if (size == a.size) a = a.copyOf(size * 2); a[size] = x; size++ }
@@ -105,7 +105,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     fun start() {
         if (plan.isEmpty()) return end()
         val ear = Ear { gen, win -> ui.post { if (!ended && gen == at) { ui.removeCallbacks(stuck); ui.postDelayed(stuck, STUCK_MS); onWin(win); step() } } }.also { this.ear = it }
-        val th = HandlerThread("subs-voces", android.os.Process.THREAD_PRIORITY_BACKGROUND).also { it.start(); thread = it }
+        val th = HandlerThread("subs-voces", PRIO).also { it.start(); thread = it }
         val r = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink = ear
             override fun buildVideoRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -220,6 +220,10 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     }
 
     companion object {
+        // 29-12 (reporte «calce» del celular: 7 s bajados y sin avanzar en 23 s; el usuario: «se corrigió, pero tardó harto»): con
+        // prioridad «de fondo» Android le da a un hilo un pedacito de los núcleos lentos mientras se ve un video (y sus hilos
+        // hijos, los que bajan y decodifican, la heredan). Algo menos que lo normal, pero sin caer en ese grupo
+        const val PRIO = 4
         private const val STUCK_MS = 30_000L
         private const val MAX_MS = 15 * 60_000L
 
@@ -233,7 +237,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
                 val j = segs.indexOfFirst { it.first + it.second > at }; if (j < 0) return@map at to 15_000L
                 var len = 0L; var k = j; while (k < segs.size && len < 14_000) len += segs[k++].second
                 // Un poco adentro por los dos lados: justo en el borde el reproductor pediría también el trozo vecino
-                segs[j].first + 20 to len - 150
+                segs[j].first + 20 to minOf(len - 150, 16_000)
             }
         }
 
