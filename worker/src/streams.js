@@ -504,8 +504,9 @@ const GNULA_FIXED_AT = 1794980676999;
 const SEEN_WON_MS = 30 * 24 * 3600 * 1000;
 const seenKey = (type, id) => `seen:${type}:${id}`;
 
+export const seenRow = (c, type, id) => c.cache.get(seenKey(type, id)).catch(() => null);
 async function sharedSeen(c, type, id) {
-  const e = await c.cache.get(seenKey(type, id)).catch(() => null);
+  const e = await (c.seenJob || seenRow(c, type, id)); // la ruta ya la pidió (29-12)
   const v = e?.value;
   if (!v) return { won: null, miss: new Set() };
   const now = Date.now();
@@ -536,7 +537,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, cc, lm, va, md, tp, tg, prefer, pin, fresh, hs, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, cc, lm, va, md, tp, tg, prefer, pin, fresh, hs, attempt = 0, disabled, onEarly } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
@@ -655,19 +656,29 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const savedRows = c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
     savedRows.catch(() => {});
     const nvPromise = round === 0 && nv && !disabled?.has(NUVE_ID) ? nuveCandidate(c, type, id).catch(() => []) : null;
+    // 29-12 (onEarly, prep=1&stream=1): los datos de las fuentes que saca el teléfono salen apenas se saben (~0,3 s), sin
+    // esperar a las demás: la app las va sacando mientras llega el resto. Nada si el título es de Mi fuente (va primera)
+    const noMine = onEarly && round === 0 ? (minePromise ? minePromise.then((l) => !l.length) : Promise.resolve(true)) : null;
+    const early = (p, key, of) => {
+      if (!noMine || !p) return p;
+      Promise.all([p, noMine]).then(([v, ok]) => { if (ok) for (const x of of(v)) if (x?.pool && !seen.miss.has(x.pool.id) && !disabled?.has(x.pool.id)) onEarly({ source: x.pool.name, sourceId: x.pool.id, [key]: x[{ netmirror: 'nmExtract', gnula: 'gnExtract', vidrift: 'vrExtract', cinecalidad: 'ccExtract', hoster: 'hsExtract' }[key]] }); }).catch(() => {});
+      return p;
+    };
+    early(ccPromise, 'cinecalidad', (l) => l);
+    early(hsPromise, 'hoster', (l) => l.filter((s) => s.hsExtract && !needsNewer(s, hs)));
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled, capMs: app && !fresh ? 1200 : 0 })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length })) : { items: [] },
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', early(netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }), 'netmirror', (n) => (n.extract ? [n.extract] : []))) : { items: [] },
       // NasriPlay (nasriplay.js): lo resuelve el dispositivo (np=1). Después de las configuradas, antes de videoapi.la
       round === 0 && np && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
       // TONPlayer (tonplayer.js): servidores latinos por TMDB, sin clave. Solo si el cliente sabe abrirlo (tp=1)
       round === 0 && tp && !disabled?.has(TONPLAYER_ID) ? tonplayerCandidate(c, type, id, { priority: pools.length }) : [],
       // VidRift (vidrift.js): audio dual, lo saca la app de Android (vr=1). 0 subpeticiones a VidRift
-      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? timed('vidrift', vidriftCandidate(c, type, id, { priority: pools.length })) : [],
+      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? timed('vidrift', early(vidriftCandidate(c, type, id, { priority: pools.length }), 'vidrift', (l) => l)) : [],
       // GnulaHD (gnula.js): latino hasta 1080p, lo saca la app de Android (gn=1). 0 subpeticiones a GnulaHD
-      round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', gnulaCandidate(c, type, id, { gn, priority: pools.length })).catch(() => []) : [],
+      round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', early(gnulaCandidate(c, type, id, { gn, priority: pools.length }), 'gnula', (l) => l)).catch(() => []) : [],
       // LaMovie (lamovie.js): torrents dual latino+inglés 1080p, lo saca la app (lm=1). 0 subpeticiones
       round === 0 && lm && !disabled?.has(LAMOVIE_ID) ? lamovieCandidate(c, type, id, { lm, hs, priority: pools.length + 1, onlinePriority: pools.length }).catch(() => []) : [],
     ]).then(([l, v, n, p, t, r, g, lmItems]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t, r, g, lmItems]));

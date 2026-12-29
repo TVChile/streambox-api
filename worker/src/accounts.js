@@ -233,13 +233,14 @@ async function buildPools(c) {
       return { ...s, id: ids.get(s.url) }; // index: posición en su secreto ("cuenta 2"…)
     }),
   );
-  const rows = await loadStates(c.db);
+  const rowsJob = loadStates(c.db); // a la vez que los manifests (29-12)
+  rowsJob.catch(() => {});
   const accounts = await Promise.all(
     defs.map(async (d) => {
       const manifest = await c.cache
         .swr(`manifest:${d.id}`, c.cfg.manifestTtl, () => fetchJson(d.url, c.cfg.sourceTimeoutMs))
         .catch(() => null);
-      return new Account(c, d, manifest, rows.get(d.id));
+      return new Account(c, d, manifest, (await rowsJob).get(d.id));
     }),
   );
   const pools = [];
