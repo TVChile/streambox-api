@@ -224,7 +224,7 @@ class OkDataSource private constructor(
                 if (r == -1) throw HttpDataSourceException(ds, PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, HttpDataSourceException.TYPE_OPEN)
                 left -= r
                 bytesTransferred(r)
-                ParallelHttpDataSource.received.addAndGet(r.toLong())
+                if (gate != 1) ParallelHttpDataSource.received.addAndGet(r.toLong())
             }
         } catch (e: IOException) {
             if (e is HttpDataSourceException) throw e
@@ -250,7 +250,7 @@ class OkDataSource private constructor(
         if (r == -1) return C.RESULT_END_OF_INPUT
         readSoFar += r
         bytesTransferred(r)
-        ParallelHttpDataSource.received.addAndGet(r.toLong()) // 05-12: vigilante de arranque (¿llega algo?)
+        if (gate != 1) ParallelHttpDataSource.received.addAndGet(r.toLong()) // 05-12: vigilante de arranque (¿llega algo?). 29-12: lo de fondo (gate 1: subtítulos, mejor imagen) no cuenta: hacía parecer viva a una fuente muda
         return r
     }
 

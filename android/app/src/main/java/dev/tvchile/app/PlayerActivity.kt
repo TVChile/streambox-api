@@ -2907,7 +2907,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val now = player?.videoFormat?.let { f -> if (f.height > 0) " ${LatinMix.tall(f.width, f.height)}p" + (if (f.bitrate > 0) " · ${"%.1f".format(f.bitrate / 1e6)} Mb/s" else "") else "" }.orEmpty()
             val mine = source ?: sourceId ?: "?"
             val sound = if (x != null && mixOriginal) x.name else mine
-            val state = "Video: ${if (x == null || x.reversed) mine else x.name}$now\nSonido: $sound (${if (mixOriginal || altOn) "inglés" else "latino"})" + when { x != null -> "\nMejor imagen: activa"; mixWhy != null -> "\nMejor imagen: $mixWhy"; !mixOn() -> "\nMejor imagen: apagada o sin wifi"; else -> "" }
+            val state = "Video: ${if (x == null || x.reversed) mine else x.name}$now\nSonido: $sound (${if (mixOriginal || altOn) "inglés" else "latino"})" + when { x != null -> "\nMejor imagen: activa"; else -> "\nMejor imagen: " + mixState() }
             NvDialog.build(this@PlayerActivity, "Fuente").message(state.take(400)).options(names, ids.indexOf(sourceId).coerceAtLeast(0)) { i ->
                 if (ids[i] != sourceId) switchSource(ids[i])
             }.button("Cerrar").show()
@@ -4828,12 +4828,31 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Encendida de fábrica (pedido del usuario: «debería venir activa sin el modo prueba»); se apaga en Configuración. Baja dos copias
     // a la vez: solo con wifi o cable. En cualquier equipo (pedido del usuario). Si se devolvió 2 veces en un día, descansa hasta el otro día
     private fun mixOn() = MixPrep.on(this)
+    /** En qué va la mejor imagen o por qué no se busca: nunca callado (29-12, el usuario: «algunas ni buscan, se quedan como están»). */
+    private fun mixState(): String {
+        val l = link; val p = player; val x = getSharedPreferences("mezcla", MODE_PRIVATE)
+        return when {
+            !prefs.getBoolean("mixLatino", true) -> "apagada en Configuración"
+            !VideoStart.unmetered(this) -> "solo con wifi o cable"
+            !mixOn() -> "en pausa hasta mañana (falló ${x.getInt("fallas", 0)} veces hoy)"
+            l == null || p == null -> "todavía carga"
+            altOn -> "no: suena la copia en inglés entera"
+            !mixWanted() -> "no: está guardado otro idioma de audio"
+            l.nuve != null || l.torrent != null || l.telegram != null -> "no con esta fuente"
+            !l.hls || l.drm != null -> "no: esta fuente es un archivo suelto"
+            p.duration in 1 until 600_000 -> "no en videos de menos de 10 min"
+            mixAsked == itemKey() -> mixWhy ?: "buscando…"
+            else -> "se busca cuando haya más video guardado (van ${((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)} s de 8)"
+        }
+    }
     private fun mixSay(t: String) { if (prefs.getBoolean("testMode", false)) toast(t) }
     private fun mix4k() = MixPrep.uhd(this)
 
     private fun mixTick(p: ExoPlayer, l: Link, duration: Long) {
         val item = itemKey()
-        if (mixAsked == item || l.mix != null || !mixOn() || !extCalm || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 3_000) return
+        if (mixAsked == item || l.mix != null || !mixOn() || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 3_000) return
+        // Con harto guardado; si la fuente es lenta y nunca junta tanto (justo la que más lo necesita), con menos a los 40 s
+        if (!extCalm && !(extFair && p.currentPosition - position > 40_000)) return
         if (req.optBoolean("live") || duration < 600_000 || !mixWanted()) return
         if (!l.hls || !l.url.startsWith("http") || l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null) return
         mixAsked = item; mixWhy = "buscando…"
@@ -5210,7 +5229,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // La serie se venía viendo en inglés traído así: el capítulo siguiente también
     private var autoEn: String? = null
     /** ¿Se busca la mejor imagen? Con otro idioma recordado, solo si es el inglés y el título es en inglés (la copia lo trae). */
-    private fun mixWanted() = mixOn() && !altOn && forcedSource == null && (!savedNotSpanish() || (wantsEnglish() && originalName() == "Inglés"))
+    private fun mixWanted() = mixOn() && !altOn && (!savedNotSpanish() || (wantsEnglish() && originalName() == "Inglés"))
     private fun autoEnglish(tracks: Tracks) {
         if (altOn || tracks.isEmpty || req.optBoolean("live") || trackPref("audioAlt") != "1" || !savedNotSpanish() || altAsked == itemKey()) return
         if (autoEn == itemKey()) return
