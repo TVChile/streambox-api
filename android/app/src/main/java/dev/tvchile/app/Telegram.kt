@@ -231,9 +231,8 @@ object Telegram {
     fun open(ctx: Context, t: JSONObject, apiBase: String, apiKey: String): FileInfo {
         idleJob?.cancel(); idleJob = null
         val c = awaitReady(ctx, apiBase, apiKey)
-        planSpace(ctx)
         // Ya preparado al abrir la ficha (comienzo, índice y primeros MB bajados): se usa tal cual
-        preparedFor(t)?.let { f -> prepJob?.cancel(); prepJob = null; prepared = null; note("preparado al abrir la ficha"); return f }
+        preparedFor(t)?.let { f -> planSpace(ctx, f.size); prepJob?.cancel(); prepJob = null; prepared = null; note("preparado al abrir la ficha"); return f }
         val channel = t.optString("channel").toLongOrNull() ?: throw NotFound("falta el canal")
         val msgs = t.optJSONArray("msgs")?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: listOf(t.optLong("msg"))
         return runBlocking(Dispatchers.IO) {
@@ -256,7 +255,7 @@ object Telegram {
                     Part(file.id, if (file.size > 0) file.size else file.expectedSize)
                 }
                 if (parts.any { it.size <= 0 }) throw NotFound("una parte del video no tiene tamaño")
-                FileInfo(chat, msgs[0], parts, mime, name)
+                FileInfo(chat, msgs[0], parts, mime, name).also { planSpace(ctx, it.size) }
             }
         }
     }
@@ -444,9 +443,34 @@ object Telegram {
         if (fromOffset < size) download(fileId, fromOffset, size = size)
     }
 
+    /** Cuánto bajar por delante y con cuánto libre recuperar disco. 29-12 (el usuario con «Ratatouille»: «no precarga más
+     *  adelante, eso da miedo»): con wifi o cable y espacio de sobra se baja la película ENTERA, como las demás fuentes. */
+    internal fun windowFor(free: Long, size: Long, wifi: Boolean): Pair<Long, Long> {
+        if (wifi && size > 0 && free > size + 1024 * MB) return size to 500 * MB
+        val a = ((free - 150 * MB) / 4).coerceIn(AHEAD_MIN, if (wifi) 3 * AHEAD_MAX else AHEAD_MAX)
+        return a to maxOf(2 * a, 150 * MB)
+    }
+
+    /** Hasta qué byte del video está bajado de corrido desde [pos] (0 = no se sabe). [got]: (desde, seguidos) de cada parte. */
+    internal fun readyTo(sizes: List<Long>, pos: Long, got: (Int) -> Pair<Long, Long>?): Long {
+        var start = 0L; var end = 0L
+        for (i in sizes.indices) {
+            if (pos < start + sizes[i]) {
+                val (from, n) = got(i) ?: return end
+                if (from > maxOf(0L, pos - start) || start + from + n <= pos) return end
+                end = start + minOf(from + n, sizes[i])
+                if (end < start + sizes[i]) return end
+            }
+            start += sizes[i]
+        }
+        return end
+    }
+    /** Lo mismo para el video que se ve. */
+    fun readyTo(f: FileInfo): Long = readyTo(f.parts.map { it.size }, readPos) { i -> local[f.parts[i].fileId]?.let { it.downloadOffset to it.downloadedPrefixSize } }
+
     /** Al abrir un video: con poco espacio se vacían antes los otros guardados de la app, y la ventana de bajada y el
      *  punto en que se recupera disco se fijan según lo que quede libre. */
-    private fun planSpace(ctx: Context) {
+    private fun planSpace(ctx: Context, size: Long) {
         val dir = ctx.applicationContext.cacheDir
         var free = runCatching { dir.usableSpace }.getOrDefault(0L)
         if (free < FREE_UP_BELOW) {
@@ -457,8 +481,7 @@ object Telegram {
             note("poco espacio: ${free / MB} MB libres → ${after / MB} MB tras vaciar lo guardado de la app")
             free = after
         }
-        AHEAD = ((free - 150 * MB) / 4).coerceIn(AHEAD_MIN, AHEAD_MAX)
-        lowFree = maxOf(2 * AHEAD, 150 * MB)
+        windowFor(free, size, VideoStart.unmetered(ctx)).let { (a, l) -> AHEAD = a; lowFree = l }
         lowAt = 0L
         note("libres ${free / MB} MB · ventana ${AHEAD / MB} MB")
     }
@@ -523,6 +546,7 @@ object Telegram {
         private var old: RandomAccessFile? = null
         private var oldEnd = 0L // hasta dónde sirve (posición dentro de la parte)
         private var lost = 0 // veces seguidas que el archivo no estaba
+        private var nextAsked = false // la parte siguiente ya se empezó a bajar
         private var windowFrom = -1L // desde dónde se le pidió a TDLib la ventana actual
         // 05-12 (reporte del Xiaomi TV: «Santa Cláusula» de Telegram nunca arrancaba): el lector de MKV pide de a 1–8
         // bytes al leer el índice del final (~118 KB) y cada pedido iba al disco y preguntaba el espacio libre: en ese TV
@@ -541,14 +565,22 @@ object Telegram {
                 // Al pasar a la parte siguiente, la anterior se borra (equipos con poco espacio: cada parte pesa ~2 GB)
                 if (part >= 0 && i == part + 1) drop(f.parts[part].fileId)
                 closeOld()
-                part = i; avail = 0; lastReclaim = 0L; windowFrom = pos - starts[i]
+                part = i; avail = 0; lastReclaim = 0L; nextAsked = false; windowFrom = pos - starts[i]
                 try { download(f.parts[i].fileId, windowFrom, size = f.parts[i].size) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
             } else {
                 reclaimIfLow()
                 // Deslizar la ventana hacia adelante cuando ya se consumió la mitad: TDLib conserva lo ya bajado y solo
                 // trae lo nuevo, así siempre hay búfer por delante sin re-bajar nada (bueno para internet lento).
                 val inPart = pos - starts[part]
-                if (windowFrom in 0 until inPart - AHEAD / 2) {
+                // Esta parte ya está entera: se empieza la siguiente (antes, recién al llegar a ella)
+                val l = local[f.parts[part].fileId]; val left = f.parts[part].size - inPart
+                val whole = l != null && l.downloadOffset + l.downloadedPrefixSize >= f.parts[part].size
+                if (whole) {
+                    if (!nextAsked && part + 1 < f.parts.size && AHEAD - left > AHEAD_MIN / 2) {
+                        nextAsked = true; val n = f.parts[part + 1]
+                        runCatching { download(n.fileId, 0, AHEAD - left, n.size) }
+                    }
+                } else if (windowFrom in 0 until inPart - AHEAD / 2) {
                     windowFrom = inPart
                     runCatching { download(f.parts[part].fileId, inPart, size = f.parts[part].size) }
                 }

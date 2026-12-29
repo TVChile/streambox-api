@@ -2367,7 +2367,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("tipo", when { l == null -> "?"; l.torrent != null -> "torrent"; l.nuve != null -> "nuve"; l.player != null -> "videoapi"; l.hls -> "hls"; else -> "archivo" })
             .put("pos", pos / 1000).put("dur", p.duration.takeIf { it > 0 }?.div(1000) ?: 0)
             .put("cargado", (p.bufferedPosition - pos).coerceAtLeast(0)) // ms de video listos en memoria
-            .put("disco", ((readAhead?.readyMs ?: 0L) - maxOf(pos, p.bufferedPosition)).coerceAtLeast(0)) // ms listos en el disco después de lo que hay en memoria (1.9.254)
+            .put("disco", (maxOf(readAhead?.readyMs ?: 0L, tgReadyMs(p, p.duration.coerceAtLeast(0))) - maxOf(pos, p.bufferedPosition)).coerceAtLeast(0)) // ms listos en el disco después de lo que hay en memoria (1.9.254)
             .put("bajando", readAhead?.inflightCount ?: 0) // 1.9.254: trozos que el adelanto al disco baja en ese momento
             .put("calidad", fmt?.let { "${it.width}x${it.height} ${it.bitrate / 1000} kb/s" } ?: "")
             .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
@@ -3876,9 +3876,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (!dragging && pendingSeek == null && tapTarget == null) {
             seek.progress = (p.currentPosition / 1000).toInt()
             // 1.9.207: la 2.ª barra muestra también lo ya bajado al disco (ReadAhead), como YouTube
-            seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L).coerceAtMost(duration) / 1000).toInt()
+            seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L, tgReadyMs(p, duration)).coerceAtMost(duration) / 1000).toInt()
             showTimes(p.currentPosition, duration)
         }
+    }
+
+    // Telegram baja solo (TDLib), fuera de lo que tiene el reproductor: hasta dónde va, según el peso de la película
+    private fun tgReadyMs(p: ExoPlayer, duration: Long): Long {
+        val f = link?.telegram ?: return 0L; val end = Telegram.readyTo(f); val at = Telegram.readPos
+        return if (end <= at || f.size <= 0) 0L else p.bufferedPosition + ((end - at).toDouble() / f.size * duration).toLong()
     }
 
     // Lo visto (TV) y lo que queda; el texto solo se toca si cambia (corre varias veces por segundo)
