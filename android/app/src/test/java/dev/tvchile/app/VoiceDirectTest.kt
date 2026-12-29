@@ -73,6 +73,20 @@ class VoiceDirectTest {
     }
     private fun x(w: SubSync.Win) = w.t0
 
+    // Cortarlo a mitad (lo que pasa al confirmar el calce o al salir del video) no puede cerrar la app
+    @Test fun cortarloNoCierraLaApp() {
+        val was = VoiceDirect.decoder; val old = Thread.getDefaultUncaughtExceptionHandler(); val seen = CopyOnWriteArrayList<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> seen += e }
+        VoiceDirect.decoder = { s, pcm -> Thread.sleep(30); repeat(s.count) { pcm(ByteBuffer.allocate(4096).order(ByteOrder.nativeOrder()).asShortBuffer(), s.hz, 2) } }
+        try {
+            for (ms in longArrayOf(0, 5, 40, 120, 250)) {
+                val v = VoiceDirect(Uri.parse("http://x/lista/a.m3u8"), source { Thread.sleep(10); if (it.endsWith("m3u8")) list() else ts }, VoiceScout.PLACES, 2)
+                v.start({}) {}; Thread.sleep(ms); v.stop(); Thread.sleep(200)
+            }
+            assertTrue("$seen", seen.isEmpty())
+        } finally { VoiceDirect.decoder = was; Thread.setDefaultUncaughtExceptionHandler(old) }
+    }
+
     // Lo que suena lleva la hora exacta de la entrada del sonido, aunque la posición del reproductor vaya atrasada
     @Test fun laHoraDeLoQueSuenaEsExacta() {
         val tap = VoiceTap(); tap.configure(AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT)); tap.flush()

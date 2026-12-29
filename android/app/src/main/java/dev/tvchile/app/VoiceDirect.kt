@@ -34,21 +34,26 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
 
     /** [onWin] y [onEnd] llegan en hilos propios. [onEnd]: cuáles pedazos no se pudieron escuchar. */
     fun start(onWin: (SubSync.Win) -> Unit, onEnd: (List<Int>) -> Unit) = pool.execute {
+        // 1.9.547 (29-12, el usuario: «la app crasheó y se cerró sola»): al confirmar el calce se corta (stop) y la espera de
+        // abajo lanzaba InterruptedException sin que nadie la atrapara: cerraba la app. Nada de aquí puede salir del hilo
+        try { listen(onWin, onEnd) } catch (e: Throwable) { if (!ended) { why = short(e); finish(onEnd, at.indices.toList()) } }
+    }
+    private fun listen(onWin: (SubSync.Win) -> Unit, onEnd: (List<Int>) -> Unit) {
         val miss = java.util.Collections.synchronizedList(ArrayList<Int>())
-        val segs = try { read() } catch (e: Exception) { why = short(e); bad.incrementAndGet(); emptyList() }
-        if (segs.isEmpty()) return@execute finish(onEnd, at.indices.toList())
+        val segs = try { read() } catch (e: Throwable) { why = short(e); bad.incrementAndGet(); emptyList() }
+        if (segs.isEmpty()) return finish(onEnd, at.indices.toList())
         val next = java.util.concurrent.atomic.AtomicInteger(); val left = java.util.concurrent.CountDownLatch(threads)
         repeat(threads) { pool.execute { try { while (!ended) {
             val i = next.getAndIncrement(); if (i >= at.size) break
             // Dos fallas sin ningún acierto: esta lista no se puede leer así
             if (bad.get() >= 2 && done.get() == 0) { miss += i; continue }
-            try { val w = hear(segs, at[i] * total(segs)); if (ended) break; done.incrementAndGet(); onWin(w) } catch (e: Exception) { if (!ended) { why = short(e); bad.incrementAndGet(); miss += i } }
+            try { val w = hear(segs, at[i] * total(segs)); if (ended) break; done.incrementAndGet(); onWin(w) } catch (e: Throwable) { if (!ended) { why = short(e); bad.incrementAndGet(); miss += i } }
         } } finally { left.countDown() } } }
         left.await(); finish(onEnd, miss.sorted())
     }
     private fun finish(onEnd: (List<Int>) -> Unit, miss: List<Int>) { if (!ended) { ended = true; onEnd(miss); pool.shutdown() } }
     fun stop() { ended = true; pool.shutdownNow(); synchronized(open) { open.toList() }.let { l -> if (l.isNotEmpty()) Bg.thread("subs-corta") { l.forEach { runCatching { it.close() } } } } }
-    private fun short(e: Exception) = "${e.javaClass.simpleName} ${e.message}".take(80)
+    private fun short(e: Throwable) = "${e.javaClass.simpleName} ${e.message}".take(80)
     private fun total(s: List<Seg>) = s.last().let { it.t + it.d }
 
     private fun <T> stream(spec: DataSpec, f: (java.io.InputStream) -> T): T {
