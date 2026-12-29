@@ -76,6 +76,35 @@ class ReadAheadTest {
         } finally { ra.stop(); ReadAhead.testTight = null }
     }
 
+    // 29-12 (el usuario con «Zootopia 2»: «no se ve la precarga»): el reproductor leyó la lista de otra calidad antes de la que muestra
+    @Test fun otraCalidadLeidaAntesNoFrenaLaBarra() {
+        VideoStart.testUnmetered = true
+        val base = "http://127.0.0.1:${server()}/"
+        val ra = ReadAhead(ctx, base + "master.m3u8", true, emptyMap(), "ua")
+        ra.onPlaylist(base + "720/v.m3u8", list(base + "720/")); ra.onPlaylist(base + "1080/v.m3u8", list(base + "1080/")); ra.onPlaylist(base + "aud/v.m3u8", list(base + "aud/"))
+        ra.onPlaylist(base + "1080/v.m3u8", list(base + "1080/"))
+        assertTrue(ra.onVariant(base + "1080/v.m3u8", listOf(base + "720/v.m3u8", base + "1080/v.m3u8")))
+        ra.progress(0, 0, segs * 4_000L); ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("lista ${ra.readyMs}", waitFor(40_000) { ra.readyMs >= segs * 4_000L })
+            assertTrue("no se baja la otra calidad", asked.none { it.startsWith("720/s") })
+        } finally { ra.stop() }
+    }
+
+    // Con poco espacio se borra lo de otras películas y sigue bajando (antes se detenía del todo)
+    @Test fun conPocoEspacioBorraLoDeOtrasYSigue() {
+        VideoStart.testUnmetered = true; ReadAhead.testFree = 700L * 1024 * 1024
+        val otra = "http://x/otra.ts"; val c = VideoStart.cache(ctx)
+        val hole = c.startReadWrite(otra, 0, 100_000); val f = c.startFile(otra, 0, 100_000); f.writeBytes(ByteArray(100_000)); c.commitFile(f, 100_000); c.releaseHoleSpan(hole!!)
+        val base = "http://127.0.0.1:${server()}/p/"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
+        ra.onPlaylist(base + "v.m3u8", list(base)); ra.progress(0, 0, segs * 4_000L); ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("bajó ${asked.size}", waitFor(40_000) { asked.size >= 75 })
+            assertEquals(0L, c.getCachedBytes(otra, 0, Long.MAX_VALUE))
+        } finally { ra.stop(); ReadAhead.testFree = null }
+    }
+
     @Test fun conDatosMovilesSolo5Minutos() {
         VideoStart.testUnmetered = false
         val base = "http://127.0.0.1:${server()}/m/"

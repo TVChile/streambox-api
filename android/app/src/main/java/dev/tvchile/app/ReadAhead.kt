@@ -48,7 +48,9 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         private const val GENTLE_CUSHION_MS = 30_000L
         private const val BEHIND_MS = 2 * 60_000L // lo visto hace más de 2 min se borra
         private const val MARGIN_BYTES = 300L * 1024 * 1024 // el caché nunca se llena hasta el borde
-        private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo, no baja más
+        private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo se borra lo de otras películas y baja solo 5 min
+        private const val HARD_FREE_BYTES = 350L * 1024 * 1024 // con menos de esto no baja nada
+        @androidx.annotation.VisibleForTesting @Volatile internal var testFree: Long? = null
         // 1.9.254 (el usuario: «se sigue pegando caleta»; reportes de Vidara: cada conexión entrega 1,3–3,5 Mb/s aunque
         // la casa tenga 40–68 Mb/s, y un 1080p pide ~3–4,5): los trozos HLS se bajan VARIOS A LA VEZ (cada uno por su
         // conexión), no de a uno. Nuve+ (modo tranquilo) sigue de a uno
@@ -199,7 +201,42 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         } }
         lists[uri] = segs
         order.remove(uri); order.addLast(uri)
-        while (order.size > 2) lists.remove(order.removeFirst())
+        while (order.size > (if (activeKnown) 4 else 2)) lists.remove(order.removeFirst())
+    }
+
+    // 29-12 (el usuario con «Zootopia 2»: «no se ve la precarga»): el reproductor lee primero la lista de UNA calidad y después la de
+    // la que va a mostrar. Las dos quedaban aquí como si fueran video y audio: se bajaba la película en dos calidades y la 2.ª barra
+    // contaba solo lo que tenían ambas. [now] es la calidad que se ve; las demás de [variants] se sueltan
+    @Volatile private var activeKnown = false
+    @Synchronized fun onVariant(now: String, variants: Collection<String>): Boolean {
+        if (!lists.containsKey(now) || now !in variants) return false
+        activeKnown = true
+        for (k in lists.keys.toList()) if (k != now && k in variants) {
+            lists.remove(k)?.forEach { inflight[it.uri]?.first?.cancel() }
+            order.remove(k)
+        }
+        return true
+    }
+
+    // Poco espacio en el equipo (29-12): antes, con menos de 1 GB libre, el adelanto se detenía del todo aunque ese espacio lo ocupara
+    // lo bajado de OTRAS películas. Ahora se borra eso primero (lo más antiguo) y, si igual queda poco, sigue con 5 min por delante
+    @Volatile private var scarce = false
+    private var roomAt = 0L
+    private fun makeRoom(): Boolean {
+        val free = testFree ?: VideoStart.freeBytes(ctx)
+        scarce = free < MIN_FREE_BYTES
+        if (!scarce) return true
+        val now = System.nanoTime() / 1_000_000
+        if (roomAt == 0L || now - roomAt > 10_000) {
+            roomAt = now
+            val mine = HashSet<String>().apply { add(url); for (l in lists.values.toList()) for (s in l) add(s.uri); addAll(lists.keys) }
+            val cache = VideoStart.cache(ctx)
+            if (!hls || lists.isNotEmpty()) for ((k, _) in cache.keys.toList().filter { it !in mine }.map { k -> k to (cache.getCachedSpans(k).maxOfOrNull { it.lastTouchTimestamp } ?: 0L) }.sortedBy { it.second }) {
+                if ((testFree ?: VideoStart.freeBytes(ctx)) > MIN_FREE_BYTES + MARGIN_BYTES) break
+                if (cache.getCachedBytes(k, 0, Long.MAX_VALUE) > 64 * 1024) runCatching { cache.removeResource(k) } // las listas pesan nada y sirven
+            }
+        }
+        return free > HARD_FREE_BYTES
     }
 
     private fun loop() {
@@ -217,7 +254,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 // Nuve+ (12-12): además, solo con la imagen a la vista y 30 s guardados en el reproductor
                 val gentleWait = gentle && (playerLoading || !firstFrame || bufferedMs - positionMs < GENTLE_CUSHION_MS ||
                     (lastLoadingNs != 0L && System.nanoTime() - lastLoadingNs < 1_500_000_000L))
-                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || gentleWait) false
+                val did = if (gentleWait || !makeRoom()) false
                     else if (hls) stepHls() else if (firstFrame || gentle) stepDirect() else false // archivo: el mismo archivo que baja el reproductor, recién con la imagen
                 runCatching { updateReady(); cleanBehind() }
                 if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }
@@ -229,7 +266,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // Cuánto por delante: con datos móviles 5 min; con wifi o cable todo lo que quepa en el caché (el video entero)
     private fun aheadMs(bytesPerMs: Double): Long {
         if (gentle) return GENTLE_AHEAD_MS
-        if (!VideoStart.unmetered(ctx)) return AHEAD_MS
+        if (!VideoStart.unmetered(ctx) || scarce) return AHEAD_MS
         if (bytesPerMs <= 0) return AHEAD_MS // aún no se sabe cuánto pesa: primero 5 min
         val budget = VideoStart.totalBytes - MARGIN_BYTES
         return maxOf(AHEAD_MS, (budget / bytesPerMs).toLong())

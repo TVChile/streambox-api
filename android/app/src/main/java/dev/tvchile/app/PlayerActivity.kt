@@ -2391,7 +2391,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("pos", pos / 1000).put("dur", p.duration.takeIf { it > 0 }?.div(1000) ?: 0)
             .put("cargado", (p.bufferedPosition - pos).coerceAtLeast(0)) // ms de video listos en memoria
             .put("disco", (maxOf(readAhead?.readyMs ?: 0L, tgReadyMs(p, p.duration.coerceAtLeast(0))) - maxOf(pos, p.bufferedPosition)).coerceAtLeast(0)) // ms listos en el disco después de lo que hay en memoria (1.9.254)
-            .put("bajando", readAhead?.inflightCount ?: 0) // 1.9.254: trozos que el adelanto al disco baja en ese momento
+            .put("libreMb", VideoStart.freeBytes(this) / 1048576).put("bajando", readAhead?.inflightCount ?: 0) // 1.9.254: trozos que el adelanto al disco baja en ese momento
             .put("calidad", fmt?.let { "${it.width}x${it.height} ${it.bitrate / 1000} kb/s" } ?: "")
             .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
             .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)
@@ -3861,6 +3861,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         return when { h <= 0 -> 0; h >= 1000 -> 4_500_000; h >= 700 -> 3_000_000; h >= 450 -> 1_500_000; else -> 800_000 }
     }
 
+    private var aheadList: Any? = null
     private fun updateProgress() {
         val p = player ?: return
         val duration = p.duration
@@ -3876,6 +3877,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             readAhead?.onSegments(mp.baseUri, mp.segments.mapNotNull { sg ->
                 runCatching { java.net.URL(java.net.URL(mp.baseUri), sg.url).toString() }.getOrNull()?.let { Triple(it, sg.relativeStartTimeUs / 1000, sg.durationUs / 1000) }
             })
+        }
+        // Cuál de las calidades se ve: el adelanto baja solo esa (29-12)
+        if (link?.nuve == null && link?.hls == true && !req.optBoolean("live")) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.takeIf { it.mediaPlaylist !== aheadList }?.let { m ->
+            if (readAhead?.onVariant(m.mediaPlaylist.baseUri, m.multivariantPlaylist.variants.map { it.url.toString() }) == true) aheadList = m.mediaPlaylist
         }
         if (duration == C.TIME_UNSET || duration <= 0) {
             seek.isEnabled = false
