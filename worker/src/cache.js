@@ -19,12 +19,37 @@ function memSet(key, entry) {
 // se sigue guardando. Fuera de la verificación (play, fichas) todo se guarda como siempre
 const LEAN_MS = 3 * 24 * 3600 * 1000;
 
+// 29-12 (el usuario: «que una película arranque lo más rápido posible»): un play pide decenas de claves a la vez y cada una
+// era un viaje a D1 (de a 6 como mucho: las demás esperaban en fila; medido, 1,3–4 s por play). Las que se piden en el mismo
+// instante van ahora en UNA consulta. Mismas filas leídas, muchos menos viajes y subpeticiones. Vale para toda la API
+const BATCH = 80; // D1 acepta 100 parámetros por consulta
+
 export function createCache(db, ctx, { lean = false } = {}) {
+  let wait = null; // las claves que se están juntando
+  function readRow(key) {
+    if (!wait) {
+      const w = (wait = { keys: new Set(), rows: null });
+      w.rows = new Promise((r) => setTimeout(r, 0)).then(async () => {
+        if (wait === w) wait = null;
+        const keys = [...w.keys];
+        const out = new Map();
+        const parts = [];
+        for (let i = 0; i < keys.length; i += BATCH) parts.push(keys.slice(i, i + BATCH));
+        for (const { results } of await Promise.all(parts.map((p) => db.prepare(`SELECT key, value, fresh, expires FROM kv WHERE key IN (${p.map(() => '?').join(',')})`).bind(...p).all()))) {
+          for (const row of results || []) out.set(row.key, row);
+        }
+        return out;
+      });
+    }
+    wait.keys.add(key);
+    return wait.rows.then((m) => m.get(key) || null);
+  }
+
   async function get(key) {
     const now = Date.now();
     const m = mem.get(key);
     if (m && m.expires > now) return m;
-    const row = await db.prepare('SELECT value, fresh, expires FROM kv WHERE key = ?').bind(key).first();
+    const row = await readRow(key);
     if (!row || row.expires <= now) return null;
     const entry = { value: JSON.parse(row.value), fresh: row.fresh, expires: row.expires };
     memSet(key, entry);

@@ -942,6 +942,8 @@ async function route(req, c) {
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
     // Fuentes suspendidas solas (srchealth.js): no se ofrecen al reproducir (en memoria: 0 lecturas casi siempre)
+    c.playAt = Date.now();
+    if (action === 'play') getPools(c).catch(() => {}); // parte ya, a la vez que lo de abajo
     const susp = await suspendedIds(c);
     if (susp.size) disabled = new Set([...(disabled || []), ...susp]);
     // Fuentes pausadas solo en este título (FUENTES_PAUSADAS_EN, 14-12): no se ofrecen al reproducir ni al preparar

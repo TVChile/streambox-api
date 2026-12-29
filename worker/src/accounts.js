@@ -220,8 +220,13 @@ async function loadStates(db) {
 }
 
 // Construye los grupos de cuentas para esta petición (manifests y estados desde caché)
-export async function getPools(c) {
-  if (c.pools) return c.pools;
+export function getPools(c) {
+  if (c.pools) return Promise.resolve(c.pools);
+  // Varios lo piden a la vez al empezar un play: se arma una sola vez
+  return (c.poolsJob ||= buildPools(c).finally(() => (c.poolsJob = null)));
+}
+
+async function buildPools(c) {
   const defs = await Promise.all(
     c.cfg.sources.map(async (s) => {
       if (!ids.has(s.url)) ids.set(s.url, (await sha1(s.url)).slice(0, 12));
