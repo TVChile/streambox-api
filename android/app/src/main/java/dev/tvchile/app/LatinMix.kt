@@ -1,0 +1,230 @@
+package dev.tvchile.app
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.UriUtil
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceInputStream
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ShortBuffer
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Prueba (29-12, idea del usuario: «usar el video en inglés y el audio español de otra fuente»): el video de una copia en inglés
+ * de mejor imagen con el sonido latino de la copia que ya suena. Aquí se calcula cuánto va corrida una respecto de la otra: la
+ * música y los efectos son los mismos en los dos idiomas, así que se comparan pedazos de sonido de tres partes de la película
+ * (cuándo sube cada tono, 50 veces por segundo). Si los tres dicen lo mismo, calzan de principio a fin; si no (otra versión,
+ * otra velocidad), no se mezclan. Medido con Matrix, El origen, Duna 2, Shrek y El caballero oscuro: diferencia fija (±0,1 s).
+ */
+@OptIn(UnstableApi::class)
+object LatinMix {
+    /** Una copia en HLS: dónde está, cómo se pide y (la latina) cómo se llama su audio. */
+    class Copy(val url: String, val sources: DataSource.Factory, val audio: String? = null, val english: Boolean = false)
+    class No(message: String) : Exception(message)
+
+    private class Seg(val spec: DataSpec, val t: Double, val d: Double)
+    private class Track(val init: DataSpec?, val segs: List<Seg>) { val dur get() = segs.last().let { it.t + it.d } }
+    internal class Pcm(val t0: Double, val a: FloatArray)
+
+    private fun bytes(c: Copy, spec: DataSpec): ByteArray = DataSourceInputStream(c.sources.createDataSource(), spec).use { it.readBytes() }
+
+    private fun track(c: Copy): Track {
+        val uri = Uri.parse(c.url)
+        fun read(u: Uri) = DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(u).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(u, it) }
+        val m = read(uri)
+        val p = if (m is HlsMultivariantPlaylist) {
+            // Sonido en lista aparte; si va dentro del video, la calidad más liviana (el sonido es el mismo)
+            val aud = m.audios.filter { it.url != null }
+            val a = aud.firstOrNull { c.audio != null && it.format.label == c.audio } ?: aud.firstOrNull { it.format.language?.startsWith(if (c.english) "en" else "es") == true }
+            if (aud.isNotEmpty() && a == null) throw No(if (c.english) "sin inglés" else "sin latino")
+            read(a?.url ?: m.variants.filter { it.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 }.minByOrNull { it.format.bitrate }?.url ?: throw No("lista vacía"))
+        } else m
+        if (p !is HlsMediaPlaylist || p.segments.size < 8) throw No("lista corta")
+        fun spec(u: String, o: Long, n: Long) = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, u)).setPosition(o).setLength(if (n >= 0) n else C.LENGTH_UNSET.toLong()).build()
+        if (p.segments.any { it.fullSegmentEncryptionKeyUri != null || it.drmInitData != null }) throw No("cifrado")
+        return Track(p.segments[0].initializationSegment?.let { spec(it.url, it.byteRangeOffset, it.byteRangeLength) },
+            p.segments.map { Seg(spec(it.url, it.byteRangeOffset, it.byteRangeLength), it.relativeStartTimeUs / 1e6, it.durationUs / 1e6) })
+    }
+
+    /** El sonido entre [from] y [to] (segundos de la película), a 8 kHz y un canal. */
+    private fun hear(c: Copy, k: Track, from: Double, to: Double): Pcm {
+        val l = k.segs.filter { it.t + it.d > from && it.t < to }
+        if (l.isEmpty()) throw No("fuera de la película")
+        val parts = l.map { bytes(c, it.spec) } // de a uno: liviano en todos los equipos (pedido del usuario)
+        val mono = Mono(((l.last().t + l.last().d - l[0].t) * RATE).toInt() + RATE)
+        val lead: Double
+        if (k.init != null) {
+            val f = Frames(); f.read(bytes(c, k.init) + parts.reduce { a, b -> a + b })
+            val t = f.audio ?: throw No("sin sonido"); val fmt = t.format!!
+            VoiceDirect.decodeAac(fmt.initializationData.firstOrNull() ?: throw No("sonido ${fmt.sampleMimeType}"), fmt.sampleRate, fmt.channelCount, t.frames.size, { i, b -> b.put(t.frames[i]); t.frames[i].size }, mono::add)
+            lead = (t.first - f.anchor) / 1e6
+        } else {
+            val s = VoiceDirect.Sound()
+            for (b in parts) { s.begin(); s.feed(b, b.size) }
+            VoiceDirect.decoder(s, mono::add)
+            lead = s.shift
+        }
+        return Pcm(l[0].t + (if (abs(lead) < 3) lead else 0.0), mono.done())
+    }
+
+    /** Pasa lo decodificado a un canal de 8 kHz (promediando). */
+    internal class Mono(max: Int) {
+        private var out = FloatArray(max); private var n = 0; private var pos = 0.0; private var sum = 0.0; private var cnt = 0
+        fun add(b: ShortBuffer, hz: Int, ch: Int) {
+            val step = RATE.toDouble() / hz
+            while (b.remaining() >= ch) {
+                var x = 0; for (i in 0 until ch) x += b.get()
+                sum += x.toDouble() / ch; cnt++; pos += step
+                if (pos >= 1) { pos -= 1; if (n == out.size) out = out.copyOf(n * 2); out[n++] = (sum / cnt).toFloat(); sum = 0.0; cnt = 0 }
+            }
+        }
+        fun done() = out.copyOf(n)
+    }
+
+    /** Los cuadros de sonido de un pedazo fMP4, con el lector de Media3. */
+    private class Frames : ExtractorOutput {
+        var anchor = C.TIME_UNSET // la hora de lo primero que trae: el reproductor pone ESO en la hora de la lista
+        inner class T(val type: Int) : TrackOutput {
+            var format: Format? = null; val frames = ArrayList<ByteArray>(); var first = C.TIME_UNSET
+            private var buf = java.io.ByteArrayOutputStream()
+            override fun format(f: Format) { format = f }
+            override fun sampleData(i: DataReader, n: Int, end: Boolean, part: Int): Int { val b = ByteArray(minOf(n, 16_384)); val r = i.read(b, 0, b.size); if (r < 0) { if (end) return r; throw java.io.EOFException() }; if (type == C.TRACK_TYPE_AUDIO) buf.write(b, 0, r); return r }
+            override fun sampleData(d: ParsableByteArray, n: Int, part: Int) { val b = ByteArray(n); d.readBytes(b, 0, n); if (type == C.TRACK_TYPE_AUDIO) buf.write(b) }
+            override fun sampleMetadata(t: Long, flags: Int, size: Int, offset: Int, crypto: TrackOutput.CryptoData?) {
+                if (anchor == C.TIME_UNSET) anchor = t
+                first = if (first == C.TIME_UNSET) t else minOf(first, t)
+                if (type == C.TRACK_TYPE_AUDIO) { val a = buf.toByteArray(); val to = a.size - offset; frames += a.copyOfRange(to - size, to); buf = java.io.ByteArrayOutputStream(); if (offset > 0) buf.write(a, to, offset) }
+            }
+        }
+        private val all = HashMap<Int, T>()
+        val audio get() = all.values.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.frames.isNotEmpty() && it.format != null }
+        override fun track(id: Int, type: Int) = all.getOrPut(id) { T(type) }
+        override fun endTracks() {}
+        override fun seekMap(m: SeekMap) {}
+        fun read(b: ByteArray) {
+            var at = 0
+            val src = DataReader { o, off, n -> if (at >= b.size) C.RESULT_END_OF_INPUT else minOf(n, b.size - at).also { System.arraycopy(b, at, o, off, it); at += it } }
+            val x = FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED); x.init(this)
+            val input = DefaultExtractorInput(src, 0, b.size.toLong()); val pos = PositionHolder()
+            while (true) { val r = x.read(input, pos); if (r == Extractor.RESULT_END_OF_INPUT) break; if (r == Extractor.RESULT_SEEK) throw IOException("fMP4 con saltos") }
+        }
+    }
+
+    // ---------- Comparar ----------
+    private const val RATE = 8000
+    private const val HOP = 160 // 50 por segundo
+    private const val FPS = RATE / HOP
+    private const val WIN = 512
+    private val EDGES = (0..16).map { (3 * (256.0 / 3).pow(it / 16.0)).toInt() }.distinct()
+    internal val BANDS = EDGES.size - 1
+
+    /** Cuánto sube cada tono respecto de 40 ms antes (parejo por tono): lo que suena de golpe, igual en los dos idiomas. */
+    internal fun shape(a: FloatArray): FloatArray {
+        val n = (a.size - WIN) / HOP; if (n < 100) throw No("poco sonido")
+        val e = FloatArray(n * BANDS); val re = DoubleArray(WIN); val im = DoubleArray(WIN)
+        for (i in 0 until n) {
+            for (j in 0 until WIN) { re[j] = a[i * HOP + j] * HANN[j]; im[j] = 0.0 }
+            fft(re, im)
+            for (b in 0 until BANDS) { var s = 0.0; for (j in EDGES[b] until EDGES[b + 1]) s += re[j] * re[j] + im[j] * im[j]; e[i * BANDS + b] = ln(s + 1e3).toFloat() }
+        }
+        val m = n - 2; val d = FloatArray(m * BANDS)
+        for (b in 0 until BANDS) {
+            var s = 0.0; var q = 0.0
+            for (i in 0 until m) { val v = maxOf(0f, e[(i + 2) * BANDS + b] - e[i * BANDS + b]); d[i * BANDS + b] = v; s += v; q += v * v }
+            val avg = s / m; val sd = sqrt(maxOf(0.0, q / m - avg * avg)) + 1e-6
+            for (i in 0 until m) d[i * BANDS + b] = ((d[i * BANDS + b] - avg) / sd).toFloat()
+        }
+        return d
+    }
+    private val HANN = DoubleArray(WIN) { 0.5 - 0.5 * cos(2 * Math.PI * it / (WIN - 1)) }
+
+    private fun fft(re: DoubleArray, im: DoubleArray) {
+        val n = re.size; var j = 0
+        for (i in 1 until n) { var bit = n shr 1; while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }; j = j xor bit; if (i < j) { val r = re[i]; re[i] = re[j]; re[j] = r } }
+        var len = 2
+        while (len <= n) {
+            val w = -2 * Math.PI / len; val h = len / 2
+            for (k in 0 until h) { val c = cos(w * k); val s = sin(w * k); var i = k; while (i < n) {
+                val r = re[i + h] * c - im[i + h] * s; val q = re[i + h] * s + im[i + h] * c
+                re[i + h] = re[i] - r; im[i + h] = im[i] - q; re[i] += r; im[i] += q; i += len
+            } }
+            len = len shl 1
+        }
+    }
+
+    /** Dónde (segundos) cae [b] dentro de [a], cuánto se parece y cuánto el segundo mejor lugar. */
+    internal fun place(a: FloatArray, b: FloatArray): Triple<Double, Double, Double> {
+        val lags = (a.size - b.size) / BANDS; if (lags < 100) throw No("poco sonido")
+        val c = DoubleArray(lags) { l -> var s = 0f; val o = l * BANDS; for (i in b.indices) s += a[o + i] * b[i]; s.toDouble() }
+        val avg = c.average(); val sd = sqrt(c.sumOf { (it - avg) * (it - avg) } / lags) + 1e-9
+        val at = c.indices.maxBy { c[it] }
+        val second = c.indices.filter { abs(it - at) > FPS / 2 }.maxOf { c[it] }
+        return Triple(at.toDouble() / FPS, (c[at] - avg) / sd, (second - avg) / sd)
+    }
+
+    /**
+     * Cuántos segundos más tarde va [en] que [lat] (hora de la inglesa = hora de la latina + esto). Lanza [No] si no calzan.
+     * [say] cuenta cada parte (para el registro).
+     */
+    fun offset(lat: Copy, en: Copy, say: (String) -> Unit = {}): Double {
+        val a = track(lat); val b = track(en)
+        if (abs(a.dur - b.dur) > maxOf(25.0, a.dur * 0.006)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min")
+        val found = ArrayList<Double>()
+        for (f in PLACES) {
+            val from = a.dur * f; val near = found.firstOrNull(); val room = if (near == null) 15.0 else 8.0
+            val x = hear(lat, a, from, from + 24); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
+            val y = hear(en, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room)
+            val (at, s, z) = place(shape(y.a), sx); val off = y.t0 + at - x.t0
+            say("${(f * 100).toInt()}%: ${"%.2f".format(java.util.Locale.ROOT, off)} s (${"%.1f".format(java.util.Locale.ROOT, s)}/${"%.1f".format(java.util.Locale.ROOT, z)})")
+            if (s < 6.5 || s < z * 1.4) throw No("no se parecen")
+            if (near != null && abs(off - near) > 0.3) throw No("cambia a lo largo de la película")
+            found += off
+        }
+        return found.average()
+    }
+    private val PLACES = doubleArrayOf(0.3, 0.62, 0.88)
+    private const val PIECE = 24 * FPS
+
+    /** Megabits por segundo que da su servidor AQUÍ con la calidad de ~1080p (baja un trozo del medio). */
+    fun speed(en: Copy): Double {
+        val u = Uri.parse(en.url)
+        fun read(x: Uri) = DataSourceInputStream(en.sources.createDataSource(), DataSpec.Builder().setUri(x).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(x, it) }
+        val m = read(u) as? HlsMultivariantPlaylist ?: throw No("lista rara")
+        val v = m.variants.filter { it.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 && tall(it.format.width, it.format.height) <= 1088 }.maxByOrNull { it.format.width } ?: throw No("sin 1080p")
+        val p = read(v.url) as? HlsMediaPlaylist ?: throw No("lista rara"); val g = p.segments[p.segments.size / 2]
+        val t = System.nanoTime(); val n = bytes(en, DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (g.byteRangeLength >= 0) g.byteRangeLength else C.LENGTH_UNSET.toLong()).build()).size
+        return n * 8e3 / (System.nanoTime() - t)
+    }
+
+    /** Las calidades de una lista principal: alto contado en 16:9 (1920x800 = 1080) y bits por segundo. */
+    fun sizes(master: String): List<Pair<Int, Int>> = master.lineSequence().filter { it.startsWith("#EXT-X-STREAM-INF") }.mapNotNull { l ->
+        SIZE.find(l)?.let { tall(it.groupValues[1].toInt(), it.groupValues[2].toInt()) to (BPS.find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0) } }.toList()
+    fun tall(w: Int, h: Int) = maxOf(h, w * 9 / 16)
+    /** ¿Vale la pena? Más imagen, o la misma con al menos el doble de peso (hay copias latinas «1080p» de 1 Mb/s que se ven lavadas). */
+    fun better(had: Pair<Int, Int>, other: Pair<Int, Int>) = other.first >= had.first + 200 || (other.first >= had.first - 30 && had.second > 0 && other.second >= had.second * 2)
+    private val SIZE = Regex("RESOLUTION=(\\d+)x(\\d+)")
+    private val BPS = Regex("[:,]BANDWIDTH=(\\d+)")
+}

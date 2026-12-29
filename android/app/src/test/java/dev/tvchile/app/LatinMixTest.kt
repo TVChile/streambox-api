@@ -1,0 +1,171 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// 29-12 (idea del usuario): el video de una copia en inglés con el sonido latino de otra (LatinMix, modo prueba)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class LatinMixTest {
+    /** «Música» igual en las dos copias y «voces» distintas encima. */
+    private fun sound(sec: Int, from: Double, voice: Int): FloatArray {
+        val music = java.util.Random(7); val hits = DoubleArray(1200) { music.nextDouble() * 200 }; val tone = DoubleArray(1200) { 100 + music.nextDouble() * 3500 }
+        val v = java.util.Random(voice.toLong()); val vh = DoubleArray(900) { v.nextDouble() * 200 }; val vt = DoubleArray(900) { 150 + v.nextDouble() * 1800 }
+        val a = FloatArray(sec * 8000)
+        fun add(at: DoubleArray, f: DoubleArray, amp: Double) { for (k in at.indices) { val s = ((at[k] - from) * 8000).toInt(); for (i in 0 until 1600) { val p = s + i; if (p in a.indices) a[p] += (amp * Math.exp(-i / 500.0) * Math.sin(2 * Math.PI * f[k] * i / 8000)).toFloat() } } }
+        add(hits, tone, 3000.0); add(vh, vt, 3500.0)
+        return a
+    }
+
+    @Test fun encuentraElCorrimientoConVocesDistintas() {
+        val (at, s, z) = LatinMix.place(LatinMix.shape(sound(80, 20.0, 1)), LatinMix.shape(sound(24, 51.3, 2)))
+        assertEquals("parecido $s / $z", 31.3, at, 0.05)
+        assertTrue("$s / $z", s > 6.5 && s > z * 1.4)
+        val (_, s2, z2) = LatinMix.place(LatinMix.shape(sound(80, 20.0, 1)), LatinMix.shape(FloatArray(24 * 8000) { (java.util.Random(it.toLong()).nextGaussian() * 2000).toFloat() }))
+        assertTrue("otra película no puede pasar: $s2 / $z2", s2 < 6.5 || s2 < z2 * 1.4)
+    }
+
+    @Test fun cuandoValeLaPena() {
+        val m = LatinMix.sizes("#EXT-X-STREAM-INF:BANDWIDTH=979810,RESOLUTION=1920x802\nx\n#EXT-X-STREAM-INF:BANDWIDTH=16000000,RESOLUTION=3840x2160\ny\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=17095,RESOLUTION=640x360")
+        assertEquals(listOf(1080 to 979810, 2160 to 16000000), m)
+        assertTrue(LatinMix.better(1080 to 979810, 1080 to 5500000)); assertTrue(LatinMix.better(720 to 0, 1080 to 0)); assertTrue(!LatinMix.better(1080 to 4000000, 1080 to 5500000))
+    }
+
+    /** Con copias de verdad: -Pmezcla="<lista latina>|<referer>|<agente>|<lista inglesa>|<segundos esperados>" (decodifica con ffmpeg). */
+    @Test fun conPeliculasDeVerdad() {
+        val p = System.getProperty("mezcla").orEmpty(); Assume.assumeTrue(p.isNotEmpty())
+        fun ff(adts: ByteArray, pcm: (java.nio.ShortBuffer, Int, Int) -> Unit) {
+            val f = java.io.File.createTempFile("mezcla", ".aac").apply { writeBytes(adts) }
+            val b = ProcessBuilder("ffmpeg", "-v", "error", "-i", f.path, "-f", "s16le", "-ac", "2", "-ar", "48000", "-").start().inputStream.readBytes(); f.delete()
+            pcm(java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer(), 48000, 2)
+        }
+        fun adts(csd: ByteArray, n: Int, frame: (Int, java.nio.ByteBuffer) -> Int): ByteArray {
+            val o = java.io.ByteArrayOutputStream(); val aot = (csd[0].toInt() and 0xFF) shr 3; val sfi = ((csd[0].toInt() and 7) shl 1) or ((csd[1].toInt() and 0xFF) shr 7); val ch = (csd[1].toInt() shr 3) and 15
+            for (i in 0 until n) { val b = java.nio.ByteBuffer.allocate(16_384); val k = frame(i, b); val l = k + 7
+                o.write(byteArrayOf(0xFF.toByte(), 0xF1.toByte(), (((aot - 1) shl 6) or (sfi shl 2) or (ch shr 2)).toByte(), (((ch and 3) shl 6) or (l shr 11)).toByte(), (l shr 3).toByte(), (((l and 7) shl 5) or 0x1F).toByte(), 0xFC.toByte())); o.write(b.array(), 0, k) }
+            return o.toByteArray()
+        }
+        VoiceDirect.decodeAac = { csd, _, _, n, frame, pcm -> ff(adts(csd, n, frame), pcm) }
+        VoiceDirect.decoder = { s, pcm -> ff(adts(s.csd, s.count, s::frame), pcm) }
+        val (lat, ref, ua, en, want) = p.split('|')
+        val log = ArrayList<String>(); val t = System.currentTimeMillis()
+        val off = LatinMix.offset(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(mapOf("Referer" to ref))), LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)) { log += it }
+        println("MEZCLA $off · $log · ${System.currentTimeMillis() - t} ms")
+        assertEquals(want.toDouble(), off, 0.12)
+    }
+
+    private val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+    private val lista = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n")
+        .apply { for (i in 0 until 30) append("#EXTINF:2.000,\ns$i.ts\n"); append("#EXT-X-ENDLIST\n") }.toString().toByteArray()
+
+    private class Srv(val handle: (path: String, out: java.io.OutputStream, s: java.net.Socket) -> Unit) {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val port get() = server.localPort
+        val paths: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+        init {
+            Thread { try { while (true) { val s = server.accept(); Thread { try { serve(s) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        }
+        private fun serve(s: java.net.Socket) {
+            val ins = s.getInputStream()
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) { val c = ins.read(); if (c < 0) return; head.append(c.toChar()) }
+            val path = head.lineSequence().first().split(' ')[1]
+            paths.add(path)
+            handle(path, s.getOutputStream(), s)
+        }
+        fun close() { server.close() }
+    }
+
+    private fun send(out: java.io.OutputStream, s: java.net.Socket, type: String, body: ByteArray) {
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write(body); out.flush(); s.close()
+    }
+
+    /** Decodificadores de mentira (pasan los datos tal cual), como en ReintentoSoloTest. */
+    private fun decoders() {
+        for ((name, mime, video) in listOf(Triple("prueba.avc", "video/avc", true), Triple("prueba.aac", "audio/mp4a-latm", false))) {
+            val fmt = if (video) android.media.MediaFormat.createVideoFormat(mime, 1920, 1080) else android.media.MediaFormat.createAudioFormat(mime, 48000, 2)
+            val caps = org.robolectric.shadows.MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder().setMediaFormat(fmt).setIsEncoder(false)
+                .apply { if (video) setProfileLevels(listOf(android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileMain, android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444).map { pr -> android.media.MediaCodecInfo.CodecProfileLevel().apply { profile = pr; level = android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51 } }.toTypedArray())
+                    .setColorFormats(intArrayOf(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)) }.build()
+            org.robolectric.shadows.ShadowMediaCodecList.addCodec(org.robolectric.shadows.MediaCodecInfoBuilder.newBuilder().setName(name).setIsEncoder(false).setCapabilities(caps).build())
+            org.robolectric.shadows.ShadowMediaCodec.addDecoder(name, org.robolectric.shadows.ShadowMediaCodec.CodecConfig(256 * 1024, 256 * 1024) { i, o -> i.position(i.limit()); if (video) o.put(0) else o.put(ByteArray(4096)) })
+        }
+        // Media3 recuerda qué decodificadores hay (para todas las pruebas de la misma tanda): sin esto, una prueba anterior
+        // sin decodificadores dejaba «video no compatible» y una posterior heredaba los de mentira (fallas según el orden)
+        androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache()
+    }
+
+    @org.junit.After fun limpiaDecodificadores() {
+        androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache()
+        HostSpeed.clear() // lo medido del servidor local no queda para otras pruebas (MasterTrimTest parte según eso)
+    }
+
+
+    private fun f(act: Any, n: String): Any? = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(act)
+    private fun g(o: Any, n: String): Any? = o.javaClass.getDeclaredField(n).apply { isAccessible = true }.get(o)
+    private fun pos(act: Any): Long = (f(act, "player") as? androidx.media3.exoplayer.ExoPlayer)?.currentPosition ?: -1
+
+    // La mezcla de verdad en el reproductor: imagen de /en, sonido de /lat corrido; y si /en muere, vuelve a /lat en el mismo punto
+    private fun mezcla(offMs: Long, muere: Boolean) {
+        var act: PlayerActivity? = null; var port = 0
+        val srv = Srv { path, out, s ->
+            when {
+                path.contains("/play") -> send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/lat/lista.m3u8").put("contentType", "application/vnd.apple.mpegurl").put("source", "Latina").put("sourceId", "latina").put("attempt", 0).put("remaining", 0).toString().toByteArray())
+                path.endsWith(".m3u8") -> send(out, s, "application/vnd.apple.mpegurl", lista)
+                path.contains(".ts") -> { val n = Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()
+                    if (muere && path.startsWith("/en/") && n >= 8) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); s.close() } else send(out, s, "video/mp2t", segs[n]) }
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun run(ms: Long, until: () -> Boolean): Boolean { val t = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < t && !until()) {
+                f(act!!, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }
+                loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }; return until() }
+            assertTrue("la latina no partió ${f(act, "playErrors")}", run(30_000) { pos(act) > 4_000 })
+            val lat = f(act, "link")!!
+            val mixC = lat.javaClass.declaredClasses.firstOrNull { it.simpleName == "Mix" } ?: PlayerActivity::class.java.declaredClasses.first { it.simpleName == "Mix" }
+            val mix = mixC.declaredConstructors.maxBy { it.parameterCount }.apply { isAccessible = true }.newInstance(lat, offMs, "VidNest", 1080)
+            val link = lat.javaClass.declaredConstructors.filter { k -> k.parameterTypes.none { it.simpleName == "DefaultConstructorMarker" } }.maxBy { it.parameterCount }.apply { isAccessible = true }
+                .newInstance("http://127.0.0.1:$port/en/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, mix)
+            val from = pos(act)
+            PlayerActivity::class.java.getDeclaredField("position").apply { isAccessible = true }.set(act, from + offMs)
+            PlayerActivity::class.java.getDeclaredMethod("play", lat.javaClass).apply { isAccessible = true }.invoke(act, link)
+            val diag = { "pos=${pos(act)} errores=${f(act, "playErrors")} en=${srv.paths.filter { it.startsWith("/en/") }}" }
+            if (!muere) {
+                assertTrue("la mezcla no avanzó · ${diag()}", run(40_000) { pos(act) > 14_000 })
+                assertTrue("dejó la mezcla · ${diag()}", g(f(act, "link")!!, "mix") != null)
+                val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
+                assertEquals("una imagen y un sonido", 2, p.currentTracks.groups.count { it.isSelected })
+                p.seekTo(40_000); assertTrue("no saltó · ${diag()}", run(20_000) { pos(act) > 43_000 })
+            } else {
+                assertTrue("no volvió a la latina · ${diag()}", run(60_000) { g(f(act, "link")!!, "mix") == null })
+                assertTrue("no siguió con la latina · ${diag()}", run(30_000) { pos(act) > 20_000 })
+                assertTrue("no quedó en error", f(act, "failed") != true)
+            }
+            c.pause().stop().destroy()
+        } finally { srv.close() }
+    }
+    @Test fun imagenDeUnaYSonidoDeOtraCorridoAdelante() = mezcla(900, false)
+    @Test fun imagenDeUnaYSonidoDeOtraCorridoAtras() = mezcla(-1900, false)
+    @Test fun siLaInglesaMuereVuelveALaLatina() = mezcla(300, true)
+}

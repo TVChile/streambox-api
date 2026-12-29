@@ -89,7 +89,7 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
     internal class Sound {
         private val out = java.io.ByteArrayOutputStream(400_000); private val pkt = ByteArray(188); private var have = 0
         private var pid = -1; private var began = false; private var ts = false; private var skip = 0
-        private var aPts = -1L; private var vPts = -1L; private val head = java.io.ByteArrayOutputStream()
+        private var aPts = -1L; private var vPts = -1L; private var first = -1L; private val head = java.io.ByteArrayOutputStream()
         var frames = 0; private set
         private var scan = 0; private var buf = ByteArray(0)
         var hz = 0; private set; var chans = 0; private set; var aot = 0; private set; private var sfi = 0
@@ -98,6 +98,8 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
         val kind get() = if (ts) "ts" else "aac"
         /** Cuánto más tarde que la imagen empieza el sonido del primer trozo (casi siempre 0). */
         val lead get() = if (aPts < 0 || vPts < 0) 0.0 else ((aPts - vPts) / 90_000.0).let { if (it in 0.0..3.0) it else 0.0 }
+        /** Lo mismo respecto de lo primero que trae el trozo, que es lo que el reproductor pone en la hora de la lista (LatinMix). */
+        val shift get() = if (aPts < 0 || first < 0) 0.0 else (aPts - first) / 90_000.0
         private val sizes = ArrayList<IntArray>() // desde, largo (sin cabecera)
 
         fun begin() { have = 0; pid = -1; began = false; skip = 0; head.reset() }
@@ -130,6 +132,7 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
             if (start && o + 14 <= 188 && p[o] == 0.toByte() && p[o + 1] == 0.toByte() && p[o + 2] == 1.toByte()) {
                 val sid = p[o + 3].toInt() and 0xFF; val audio = sid in 0xC0..0xDF
                 val pts = if (p[o + 7].toInt() and 0x80 != 0) pts(p, o + 9) else -1L
+                if (first < 0 && pts >= 0 && (audio || sid in 0xE0..0xEF)) first = pts
                 if (audio && pid < 0) { pid = id; if (aPts < 0) aPts = pts } else if (sid in 0xE0..0xEF && vPts < 0) vPts = pts
                 if (id == pid) o += 9 + (p[o + 8].toInt() and 0xFF)
             }
@@ -164,16 +167,19 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
         /** Se cambia solo en las pruebas (ahí no hay decodificador de verdad). */
         internal var decoder: (Sound, (java.nio.ShortBuffer, Int, Int) -> Unit) -> Unit = ::decode
 
-        private fun decode(s: Sound, pcm: (java.nio.ShortBuffer, Int, Int) -> Unit) {
+        private fun decode(s: Sound, pcm: (java.nio.ShortBuffer, Int, Int) -> Unit) = aac(s.csd, s.hz, s.chans, s.count, s::frame, pcm)
+        /** Lo mismo con cuadros AAC sacados por otro lado (LatinMix, fMP4). Se cambia solo en las pruebas. */
+        internal var decodeAac: (ByteArray, Int, Int, Int, (Int, ByteBuffer) -> Int, (java.nio.ShortBuffer, Int, Int) -> Unit) -> Unit = ::aac
+        private fun aac(csd: ByteArray, rate: Int, chans: Int, count: Int, frame: (Int, ByteBuffer) -> Int, pcm: (java.nio.ShortBuffer, Int, Int) -> Unit) {
             val c = MediaCodec.createDecoderByType("audio/mp4a-latm")
             try {
-                c.configure(MediaFormat.createAudioFormat("audio/mp4a-latm", s.hz, s.chans).apply { setByteBuffer("csd-0", ByteBuffer.wrap(s.csd)) }, null, null, 0)
+                c.configure(MediaFormat.createAudioFormat("audio/mp4a-latm", rate, chans).apply { setByteBuffer("csd-0", ByteBuffer.wrap(csd)) }, null, null, 0)
                 c.start()
-                val info = MediaCodec.BufferInfo(); var k = 0; var fed = false; var hz = s.hz; var ch = s.chans; var idle = System.nanoTime()
+                val info = MediaCodec.BufferInfo(); var k = 0; var fed = false; var hz = rate; var ch = chans; var idle = System.nanoTime()
                 while (true) {
                     if (!fed) { val i = c.dequeueInputBuffer(5_000); if (i >= 0) {
-                        if (k >= s.count) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
-                        else { val b = c.getInputBuffer(i)!!; b.clear(); val n = s.frame(k, b); c.queueInputBuffer(i, 0, n, k * 1_024_000_000L / s.hz, 0); k++ }
+                        if (k >= count) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
+                        else { val b = c.getInputBuffer(i)!!; b.clear(); val n = frame(k, b); c.queueInputBuffer(i, 0, n, k * 1_024_000_000L / rate, 0); k++ }
                     } }
                     val o = c.dequeueOutputBuffer(info, if (fed) 10_000 else 0)
                     if (o >= 0) {
@@ -182,7 +188,7 @@ class VoiceDirect(private val list: Uri, private val sources: DataSource.Factory
                         c.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                     } else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) c.outputFormat.let { f -> hz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
-                    if (System.nanoTime() - idle > 5_000_000_000L) throw IOException("el decodificador no responde ($k de ${s.count})")
+                    if (System.nanoTime() - idle > 5_000_000_000L) throw IOException("el decodificador no responde ($k de $count)")
                 }
                 c.stop()
             } finally { c.release() }

@@ -173,7 +173,8 @@ object NetMirror {
         return h
     }
 
-    fun video(info: JSONObject): Video {
+    /** [any]: también sin español (LatinMix usa solo su video, el sonido latino sale de otra copia). */
+    fun video(info: JSONObject, any: Boolean = false): Video {
         // En pausa por un bloqueo reciente: no se le pide nada (se trata como "ocupado")
         if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) throw Busy("NetMirror en pausa")
         val apiBase = resolveApiUrl(info.optString("newTvBase", "").ifEmpty { null })
@@ -182,7 +183,7 @@ object NetMirror {
         val misses = mutableListOf<String>()
         for (ott in OTTS) {
             try {
-                return find(info, apiBase, ott)
+                return find(info, apiBase, ott, any)
             } catch (e: NotFound) {
                 misses.add("${if (ott == "nf") "Netflix" else "Prime"}: ${e.message.orEmpty().removePrefix("NetMirror").trimStart(':', ' ')}")
             }
@@ -196,7 +197,7 @@ object NetMirror {
         throw Busy("NetMirror ocupado")
     }
 
-    private fun find(info: JSONObject, apiBase: String, ott: String): Video {
+    private fun find(info: JSONObject, apiBase: String, ott: String, any: Boolean): Video {
         val type = info.getString("type")
         val imdb = info.getString("imdb")
         // El id que guardó la API es del catálogo de Netflix
@@ -208,7 +209,7 @@ object NetMirror {
                 ?: throw NotFound("NetMirror no lo tiene")
         }
         // La ficha ya dice los idiomas: sin ningún español no se pide el video (menos pedidos, REGLA 1)
-        if (show.optBoolean("noSpanish")) throw NotFound("NetMirror: sin audio latino")
+        if (!any && show.optBoolean("noSpanish")) throw NotFound("NetMirror: sin audio latino")
         val nmId: String
         if (type == "series") {
             val season = info.getInt("season")
@@ -219,7 +220,7 @@ object NetMirror {
         } else {
             nmId = show.getString("id")
         }
-        return playId(apiBase, ott, nmId, info.optString("base", "https://net52.cc"))
+        return playId(apiBase, ott, nmId, info.optString("base", "https://net52.cc"), any)
     }
 
     /** Un capítulo o película por su id de NetMirror (canal simulado «Mundo Natural», 29-11): mismo camino que al
@@ -229,7 +230,7 @@ object NetMirror {
         return playId(resolveApiUrl(), ott, nmId, "https://net52.cc")
     }
 
-    private fun playId(apiBase: String, ott: String, nmId: String, base: String): Video {
+    private fun playId(apiBase: String, ott: String, nmId: String, base: String, any: Boolean = false): Video {
         // Con pase real: player.php devuelve un video_link con ?in=<token>. Sin él (o con el pase vencido) la
         // respuesta es status=otp y el video_link apunta a /files/220884/… (placeholder "STOP Abuse")
         var tok = userToken(apiBase)
@@ -251,6 +252,7 @@ object NetMirror {
         if (code != 200 || !m3u8.startsWith("#EXTM3U")) throw IOException("NetMirror: m3u8 HTTP $code")
         // Red de seguridad: si el m3u8 también apunta al placeholder (no debería, pero por si acaso), lo rechazamos
         if (PLACEHOLDER.containsMatchIn(m3u8)) throw NotFound("NetMirror: m3u8 con placeholder")
+        if (any) return Video(url, headers, null, m3u8)
         // La primera pista "spa" que no diga España: en Netflix "Spanish" es la latina ("European Spanish" la de
         // España). 07-12: cuando vienen DOS o más «Spanish» sin decir cuál es cuál, el orden NO es fijo (Shrek Tercero:
         // la 1.ª es de España; Shrek 2: la 1.ª es la latina): se escuchan una vez por título (SpaPick) y, mientras no

@@ -72,10 +72,12 @@ class PhoneSettingsActivity : ComponentActivity() {
             Row(R.drawable.ic_prof_player, "Imagen y reproductor", {
                 PlayerOptions.FITS[PlayerOptions.fit(this)] + if (!pip) "" else if (PlayerOptions.pip(this)) " · Imagen sobre otras apps" else " · Cerrar al salir"
             }) {
-                val opts = listOfNotNull("Imagen: ${PlayerOptions.FITS[PlayerOptions.fit(this)]}",
+                val mix = player.getBoolean("mixLatino", true) // 29-12: video de otra copia con mejor imagen + el audio latino
+                val opts = listOfNotNull("Imagen: ${PlayerOptions.FITS[PlayerOptions.fit(this)]}", "Mejor imagen con audio latino: ${if (mix) "Sí" else "No"}",
                     if (pip) "Al salir con Home: ${if (PlayerOptions.pip(this)) "seguir en una ventana" else "cerrar el video"}" else null)
                 NvDialog.build(this, "Imagen y reproductor").options(opts, -1) { which ->
                     if (which == 0) choose("Imagen de películas y series", PlayerOptions.FITS, PlayerOptions.fit(this)) { i -> PlayerOptions.setFit(this, i) }
+                    else if (which == 1) choose("Mejor imagen con audio latino (películas, solo con wifi)", listOf("No", "Sí"), if (mix) 1 else 0) { i -> player.edit().putBoolean("mixLatino", i == 1).apply() }
                     else choose("Al salir con Home", listOf("Cerrar el video", "Seguir viendo en una ventana"), if (PlayerOptions.pip(this)) 1 else 0) { i ->
                         PlayerOptions.setPip(this, i == 1)
                     }

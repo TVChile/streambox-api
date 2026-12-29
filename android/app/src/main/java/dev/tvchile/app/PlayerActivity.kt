@@ -164,6 +164,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
+        private const val MIX_MIN_MBPS = 9.0
+        private const val MIX_START_BPS = 8_500_000L // la mezcla parte en 1080p (~5,5 Mb/s); el 4K (~16) solo si de verdad llega
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
@@ -461,7 +463,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
 
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null, val spoken: String? = null)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null, val spoken: String? = null, val mix: Mix? = null)
+    /** El video es de una copia en inglés y el sonido, de [latino], corrido [offMs] (LatinMix, prueba del 29-12). */
+    private class Mix(val latino: Link, val offMs: Long, val name: String, val height: Int)
 
     // Una opción de la carrera sacándose de fondo (en su propio hilo: los pedidos no se pueden cortar a la mitad)
     private class RaceRun(val entry: JSONObject) {
@@ -1462,7 +1466,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         ensureSkip()
         noteHostSpeed() // 16-12: lo que entregó el servidor anterior queda recordado (HostSpeed)
         player?.release()
-        prefetcher.shutdown()
+        prefetcher.shutdown(); mixPrefetcher?.shutdown(); mixPrefetcher = null
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
@@ -1548,6 +1552,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             })
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+        lateinit var sourceFactory: DefaultMediaSourceFactory
         val p = ExoPlayer.Builder(this, renderers)
             // 1.9.182: el motor solo despierta cuando tiene algo que hacer (antes cada ~10 ms, aunque no hubiera nada)
             .experimentalSetDynamicSchedulingEnabled(true)
@@ -1576,7 +1581,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     // (saltos al trozo de adelante o de atrás y sin bajar un trozo de más al cambiar de calidad; HlsVodFix)
                     .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up }
                     .let { up -> if (!req.optBoolean("live")) SideSubs.wrap(up, http, l.url) else up }, // subtítulos aparte (28-12)
-            ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
+            ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)).also { sourceFactory = it as DefaultMediaSourceFactory }) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
@@ -1606,7 +1611,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
             // 16-12 (como YouTube): si este servidor ya se midió, se parte con lo que de verdad entregó (HostSpeed; nunca
             // más de 4 Mb/s): la calidad con que parte es una que alcanza (antes 1080p y se pegaba a los 2 s)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) (if (again && keptBps > 0) (keptBps / 0.7 * 1.03).toLong() else HostSpeed.startBps(l.url, START_BPS)).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (l.mix != null) MIX_START_BPS.also { startEstimate = it } else if (vod) (if (again && keptBps > 0) (keptBps / 0.7 * 1.03).toLong() else HostSpeed.startBps(l.url, START_BPS)).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
             // 26-12: películas y series con FastAbr: la calidad sube, nunca baja mientras se ve
             .setTrackSelector(DefaultTrackSelector(this, if (vod) FastAbr.Factory(abrState)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
@@ -1620,6 +1625,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // los del mismo idioma en este y en los próximos videos
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, trackPref("subs") != "on")
             .build()
+        // Mezcla (29-12, pedido del usuario: «debería partir como base en 1080p»): parte en 1080p; a 4K sube solo si el equipo y la pantalla lo muestran
+        if (l.mix != null) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMinVideoSize(minOf(1900, l.mix.height * 16 / 9 - 20), 0)
+            .apply { if (!mix4k()) setMaxVideoSize(1936, Int.MAX_VALUE) }.build()
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
         // 1.9.272: el adelanto al disco parte recién con la primera imagen (no le quita internet al arranque)
         readAhead?.let { ra -> p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { ra.onFirstFrame() } }) }
@@ -1794,7 +1802,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             // 1.9.262: si Nuve+ falló solo porque ESTE equipo no sabía mostrar su video, la otra fuente no
                             // queda recordada (si no, el título se quedaba pegado en ella aunque Nuve+ sí lo tenga)
-                            val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null) && !altOn // el inglés de otra fuente no reemplaza a la del título
+                            val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null) && !altOn && link?.mix == null // el inglés de otra fuente no reemplaza a la del título
                             if (keep) { if (forcedSource != null) SourceMemory.pin(this@PlayerActivity, showKey(), sourceId) else SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId) }
                             // REGLA 6: el código de Vimeos (servidor de videoapi.la) queda guardado para siempre
                             if (keep) link?.player?.let { Videoapi.codeOf(it) }?.let { noteEmb("vimeos", it) }
@@ -1863,7 +1871,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val item = if (l.drm != null || l.url.contains(".mpd", true)) dev.tvchile.app.tv.LiveDrm.mediaItem(l.url, l.drm)
             else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }
                 // 28-12: los subtítulos que la fuente entrega aparte del video (se baja solo el que se elige)
-                .setSubtitleConfigurations(if (!req.optBoolean("live")) SideSubs.configs(l.url) else emptyList()).build()
+                .setSubtitleConfigurations(if (!req.optBoolean("live")) if (l.mix != null) emptyList() else SideSubs.configs(l.url) else emptyList()).build()
         // En vivo: empezar en la primera imagen completa del trozo (1.9.94, ver LiveKeyStart)
         if (req.optBoolean("live")) dev.tvchile.app.tv.LiveKeyStart(p).arm()
         // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «Continuar viendo al
@@ -1884,7 +1892,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 }
             })
         }
-        p.setMediaItem(item, position)
+        if (l.mix != null) p.setMediaSource(mixSource(sourceFactory.createMediaSource(item), l.mix), position) else p.setMediaItem(item, position)
         p.prepare()
         p.playWhenReady = started
         video.player = p
@@ -2043,6 +2051,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     private fun startDead(p: ExoPlayer, l: Link, waited: Long, quiet: Long) {
+        if (mixBack("no partió en ${waited / 1000} s")) return
         val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
         val why = if (quiet >= START_QUIET_GAP_MS) "no llegó nada en ${quiet / 1000} s" else "sin imagen en ${waited / 1000} s"
         playErrors.add("${source ?: host} ($host): no partió, $why")
@@ -2323,6 +2332,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     /** Último recurso: otra fuente en el mismo punto (la lista de la carrera o la siguiente opción), nunca este servidor. */
     private fun stallSwitch(p: ExoPlayer, l: Link, why: String) {
+        if (mixBack("se trabó: $why")) { ui.postDelayed(stallWatch, 1000); return }
         stallFixes.add("otra fuente: $why")
         ui.postDelayed(stallWatch, 1000) // la vigilancia sigue con la otra fuente (cuenta propia: stallUrl)
         val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
@@ -2536,6 +2546,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     private fun onError(error: PlaybackException) {
+        if (mixBack("${error.errorCodeName} ${error.cause?.message?.take(80) ?: ""}")) return
         // 02-12: falla DE LA FUENTE antes de verse (403/404/410/5xx, una página en vez de video): cuenta para suspenderla
         // sola si se repite en varios títulos (srchealth.js). La red de la casa, los decodificadores y los cortes a mitad
         // de película (enlaces que vencen) no cuentan
@@ -2707,6 +2718,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     private fun next() {
+        if (mixBack("no se pudo mostrar")) return
         noteSourceErrors()
         // 14-12 (el usuario: «elijo Pro Flixs a mano y no da error, pasa a Vimeos guardado»): la fuente elegida a mano
         // (modo prueba) que falla ya no salta callada a otra: se avisa por qué (aviso en pantalla y al registro de la API,
@@ -4736,6 +4748,110 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (p.isPlaying) ext.tick()
         // Con el video andando y harto guardado, los idiomas de afuera se buscan solos: al abrir el panel ya están (solo listas, nada de video)
         if (extCalm && p.isPlaying && panelReady != itemKey() && kotlin.math.abs(p.currentPosition - position) > 8_000) { panelReady = itemKey(); lookOutside(warm = false) }
+        mixTick(p, l, duration)
+    }
+
+    // ---------- Mejor imagen con el sonido latino (prueba, 29-12, idea del usuario) ----------
+    // Configuración → «Mejor imagen con audio latino» (encendida de fábrica), solo películas. Lo de siempre parte igual; con el video andando y
+    // harto guardado se busca de fondo una copia en inglés con más imagen que la latina (VidNest hasta 4K, si no NetMirror 1080p),
+    // se calcula cuánto va corrida (LatinMix) y se sigue en el mismo punto con SU video y el sonido latino. Si algo falla, vuelve
+    // a la copia latina y en ese título no se prueba más. No se guarda nada de la mezcla como fuente del título. A Nuve+: nada.
+    // Consumo: 0–1 play a la API por película; a las fuentes, 1 página o 2–4 pedidos y ~20–40 MB para calzarlas (una vez por copia).
+    private var mixAsked: String? = null
+    private var mixPrefetcher: HlsPrefetcher? = null
+    // Encendida de fábrica (pedido del usuario: «debería venir activa sin el modo prueba»); se apaga en Configuración. Baja dos copias
+    // a la vez: solo con wifi o cable. En cualquier equipo (pedido del usuario). Si se devolvió 2 veces en un día, descansa hasta el otro día
+    private fun mixOn() = prefs.getBoolean("mixLatino", true) && VideoStart.unmetered(this) &&
+        getSharedPreferences("mezcla", MODE_PRIVATE).let { it.getInt("fallas", 0) < 2 || System.currentTimeMillis() - it.getLong("fallaAt", 0) !in 0 until 86_400_000L }
+    private fun mixSay(t: String) { if (prefs.getBoolean("testMode", false)) toast(t) }
+    private fun mix4k() = maxQuality() >= 2160 && "h264" in Codecs.uhd.split(',')
+
+    private fun mixTick(p: ExoPlayer, l: Link, duration: Long) {
+        val item = itemKey()
+        if (mixAsked == item || l.mix != null || !mixOn() || !extCalm || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 8_000) return
+        if (req.has("season") || req.optBoolean("live") || duration < 1_800_000 || altOn || savedNotSpanish() || forcedSource != null) return
+        if (!l.hls || !l.url.startsWith("http") || l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null) return
+        mixAsked = item
+        val had = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).let { f -> LatinMix.tall(f.width, f.height) to maxOf(f.bitrate, 0) } } }.maxByOrNull { it.first } ?: (0 to 0)
+        val t0 = SystemClock.elapsedRealtime(); val steps = java.util.Collections.synchronizedList(ArrayList<String>())
+        lifecycleScope.launch {
+            val got = withContext(Dispatchers.IO) { runCatching { mixFind(l, had, duration, steps) } }
+            val m = got.getOrNull()
+            val why = got.exceptionOrNull()?.let { if (it is LatinMix.No) it.message else "${it.javaClass.simpleName} ${it.message}".take(100) }
+            TimingReport.add(this@PlayerActivity, "mezcla", JSONObject().put("ok", m != null).put("de", m?.mix?.name).put("alto", m?.mix?.height).put("tenia", "${had.first}p ${had.second / 1000} kb/s").put("corrido", m?.mix?.offMs)
+                .put("ms", TimingReport.since(t0)).put("porque", why).put("pasos", steps.joinToString(" | ").take(600)).put("fuente", source).put("titulo", req.optString("title").take(80)))
+            if (isFinishing || itemKey() != item || link !== l || player !== p || altOn) return@launch
+            if (m == null) { mixSay("Mejor imagen: no se pudo ($why)"); return@launch }
+            mixSay("Mejor imagen: ${m.mix!!.name}, ${minOf(1080, m.mix.height)}p con audio latino")
+            position = (p.currentPosition + m.mix.offMs).coerceAtLeast(0)
+            pendingSource = source; pendingSourceId = sourceId; userAudio = null
+            play(m)
+        }
+    }
+
+    private fun mixFind(l: Link, had: Pair<Int, Int>, duration: Long, steps: MutableList<String>): Link {
+        val top = if (mix4k()) 2160 else 1080
+        fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
+        val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+        var all = Prep.plan(this, itemKey()).orEmpty()
+        if (VidNest.id(all) == null) all = httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) list(JSONObject(b)) else all }
+        fun http(ua: String, h: Map<String, String>) = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(h).setGate(1)
+        // De a una y nunca a costa de lo que se está viendo (gate: solo con harto guardado)
+        val lat = LatinMix.Copy(l.url, VoiceScout.gate(VideoStart.wrap(this, http(l.ua, l.headers))) { extSome }, SpaPick.known(l.url) ?: l.latino ?: latinoHint)
+        fun tryIt(name: String, url: String, h: Map<String, String>, ua: String, master: String): Link? {
+            val hs = LatinMix.sizes(master); val best = hs.filter { it.first <= top + 8 }.maxByOrNull { it.first } ?: (0 to 0)
+            steps += "$name ${hs.map { it.first }.sorted()}"
+            if (!LatinMix.better(had, best)) { steps += "$name: no mejora ${had.first}p"; return null }
+            // El internet de la casa tiene que alcanzar con holgura para el 1080p más la copia latina
+            val mbps = runCatching { LatinMix.speed(LatinMix.Copy(url, http(ua, h))) }.getOrDefault(0.0); steps += "${mbps.toInt()} Mb/s"
+            if (mbps < MIX_MIN_MBPS) { steps += "$name: el internet no alcanza (${mbps.toInt()} Mb/s)"; return null }
+            // Lo ya calculado para esta misma copia se usa directo
+            val saved = getSharedPreferences("mezcla", MODE_PRIVATE); val key = "${itemKey()}|$sourceId|${duration / 1000}|$name"
+            val off = if (saved.contains(key)) saved.getLong(key, 0).also { steps += "guardado $it ms" } else try {
+                (LatinMix.offset(lat, LatinMix.Copy(url, VoiceScout.gate(http(ua, h)) { extSome }, english = true)) { steps += it } * 1000).toLong().also { saved.edit().putLong(key, it).apply() }
+            } catch (e: LatinMix.No) { steps += "$name: ${e.message}"; return null }
+            return Link(url, true, h, ua, latino = l.latino, mix = Mix(l, off, name, best.first))
+        }
+        fun nest() = VidNest.id(all)?.let { id ->
+            val v = runCatching { VidNest.video(this, id) }.onFailure { steps += "VidNest ${it.message}" }.getOrNull()
+            if (v == null) { steps += "VidNest: sin video"; null } else tryIt("VidNest", v.url, v.headers, CineCalidad.UA, v.master)
+        }
+        fun mirror() = all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm ->
+            val v = runCatching { NetMirror.video(nm, any = true) }.onFailure { steps += "NetMirror ${it.message}" }.getOrNull()
+            if (v?.master != null) tryIt("NetMirror", v.url, v.headers, NetMirror.UA, v.master) else null
+        }
+        // Lo más liviano para todos (pedido del usuario): primero la que no abre una página escondida; si el equipo muestra 4K, la que lo tiene
+        (if (mix4k()) nest() ?: mirror() else mirror() ?: nest())?.let { return it }
+        throw LatinMix.No(steps.lastOrNull() ?: "nadie la tiene con mejor imagen")
+    }
+
+    /** El video de [en] (sin su sonido) y el sonido de la copia latina corrido lo que se calculó. */
+    private fun mixSource(en: androidx.media3.exoplayer.source.MediaSource, m: Mix): androidx.media3.exoplayer.source.MediaSource {
+        val lat = m.latino; val pf = HlsPrefetcher().also { mixPrefetcher = it }
+        val http = OkDataSource.Factory().setUserAgent(lat.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(lat.headers).setGate(0)
+        HlsVodFix.init(this)
+        val up = VideoStart.wrap(this, DataSource.Factory { ParallelHttpDataSource(lat.ua, lat.headers, downloads, pf, http.createDataSource()) })
+            // Del latino solo se usa el sonido: si trae varias calidades, la liviana
+            .let { MasterTrim.wrap(it, lat.url, SpaPick.known(lat.url) ?: lat.latino ?: latinoHint, 480) }.let { u -> PlaylistTap.wrap(u) { a, t -> pf.onPlaylist(a, t) } }.let { HlsVodFix.wrap(it) }
+        val src = DefaultMediaSourceFactory(this).setDataSourceFactory(up).createMediaSource(MediaItem.Builder().setUri(lat.url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+        return androidx.media3.exoplayer.source.MergingMediaSource(false, false,
+            androidx.media3.exoplayer.source.FilteringMediaSource(en, C.TRACK_TYPE_VIDEO),
+            androidx.media3.exoplayer.source.ShiftedMediaSource(androidx.media3.exoplayer.source.FilteringMediaSource(src, C.TRACK_TYPE_AUDIO), m.offMs * 1000))
+    }
+
+    /** Si lo que suena es la mezcla, se vuelve a la copia latina en el mismo punto. */
+    private fun mixBack(why: String): Boolean {
+        val m = link?.mix ?: return false
+        player?.let { if (it.currentPosition > 0) position = it.currentPosition; it.stop() }
+        position = (position - m.offMs).coerceAtLeast(0)
+        TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("volvio", true).put("de", m.name).put("porque", why.take(160)).put("minuto", position / 60_000).put("titulo", req.optString("title").take(80)))
+        playErrors.add("mezcla ${m.name}: $why")
+        mixSay("Mejor imagen: se volvió al video latino ($why)".take(160))
+        getSharedPreferences("mezcla", MODE_PRIVATE).let { x -> val n = if (System.currentTimeMillis() - x.getLong("fallaAt", 0) in 0 until 86_400_000L) x.getInt("fallas", 0) else 0
+            x.edit().clear().putInt("fallas", n + 1).putLong("fallaAt", System.currentTimeMillis()).apply() }
+        pendingSource = source; pendingSourceId = sourceId; userAudio = null
+        play(m.latino)
+        return true
     }
     private var panelReady: String? = null
 
@@ -5382,7 +5498,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         noteHostSpeed()
         player?.release()
         player = null
-        prefetcher.shutdown()
+        prefetcher.shutdown(); mixPrefetcher?.shutdown()
         readAhead?.stop(); readAhead = null; FileParts.clearAll()
         downloads.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
