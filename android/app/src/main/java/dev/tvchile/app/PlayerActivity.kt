@@ -4640,20 +4640,19 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun extOn(l: String, silent: Boolean = false) {
         if (!silent) saveTrackPrefs("subs" to "on", "subsLang" to l, "subsName" to if (l == "es") "Español" else "Inglés")
-        extSilent = silent; pillPct = -1; pillQuiet = false; extAskedAt = SystemClock.elapsedRealtime()
+        extSilent = silent; extAskedAt = SystemClock.elapsedRealtime()
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
         ext.choose(l)
     }
 
     private fun extTick(p: ExoPlayer, duration: Long) {
-        extCalm = p.bufferedPosition - p.currentPosition > 15_000 || p.bufferedPosition >= duration - 2_000
+        extCalm = p.bufferedPosition - p.currentPosition > 8_000 || p.bufferedPosition >= duration - 2_000
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
             ext.onVideo(extKey(), sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty(), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
         }
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
-        ext.progress()
         if (p.isPlaying) ext.tick()
     }
 
@@ -4697,22 +4696,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private var pill: LinearLayout? = null
     private val pillHide = Runnable { hidePill() }
-    private var pillPct = -1
-    private var pillQuiet = false // ya se dijo que van a tardar: no vuelve a aparecer hasta que estén
-    private val pillLate = Runnable { if (!pillQuiet && ext.on) { pillQuiet = true; showPill("Los subtítulos aparecerán en unos minutos", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 6_000) } }
-    private fun hidePill() { ui.removeCallbacks(pillHide); ui.removeCallbacks(pillLate); pill?.visibility = View.GONE }
+    private val pillSlow = Runnable { if (ext.on && !ext.showing) showPill("Preparando subtítulos…", -1) }
+    private fun hidePill() { ui.removeCallbacks(pillHide); ui.removeCallbacks(pillSlow); pill?.visibility = View.GONE }
     private fun extStatus(s: ExtSubs.Status, pct: Int) {
         when (s) {
-            // Al ir bajando, el aviso con su barra; si va a tardar (depende de lo que va sonando), se dice antes de irse
-            ExtSubs.Status.WORKING -> if (!extSilent) {
-                if (pct < 0) pillLate.run()
-                else if (pct != pillPct && !pillQuiet) {
-                    pillPct = pct; showPill("Preparando subtítulos…", pct)
-                    ui.removeCallbacks(pillHide); ui.removeCallbacks(pillLate); ui.postDelayed(pillLate, 40_000)
-                }
-            }
+            // Salen casi al tiro; el aviso solo si la red demora
+            ExtSubs.Status.WORKING -> { ui.removeCallbacks(pillSlow); if (!extSilent) ui.postDelayed(pillSlow, 1_200) }
             ExtSubs.Status.READY, ExtSubs.Status.NONE -> {
-                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { ui.removeCallbacks(pillLate); showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
+                if (s == ExtSubs.Status.READY || extSilent) hidePill() else { ui.removeCallbacks(pillSlow); showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
                 TimingReport.add(this, "subtitulos", JSONObject().put("ok", s == ExtSubs.Status.READY).put("lang", ext.lang ?: if (pct == 1) "en" else "es").put("ms", TimingReport.since(extAskedAt))
                     .put("solos", extSilent).put("fuente", source).put("titulo", req.optString("title").take(80)))
             }
@@ -4748,6 +4739,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun lookOutside() {
         if (req.optBoolean("live")) return
         val k = extKey()
+        if (k != null) Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } // al elegir, salen al tiro
         if (k != null && NetSubs.known(k) == null) lifecycleScope.launch {
             withContext(Dispatchers.IO) { NetSubs.list(k) }
             if (panel.visibility == View.VISIBLE && extKey() == k) buildPanel()
@@ -4947,7 +4939,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         // 28-12: este video no trae el idioma que se dejó activado (español o inglés): el de afuera, calzado solo
         val want = trackPref("subsLang").orEmpty().lowercase(Locale.ROOT).let { if (it.startsWith("es") || it.startsWith("spa")) "es" else if (it.startsWith("en")) "en" else null }
-        if (want != null && !req.optBoolean("live") && !hasSub(text, want)) { subsPicked = true; extAuto = want; return }
+        if (want != null && !req.optBoolean("live") && !hasSub(text, want)) {
+            subsPicked = true; extAuto = want
+            extKey()?.let { k -> Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } } // listos para cuando parta la imagen
+            return
+        }
         if (text.isEmpty()) return
         subsPicked = true
         bestSub(text)?.let { (g, i) -> if (!g.isTrackSelected(i)) select(g, i) }

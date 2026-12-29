@@ -219,8 +219,8 @@ export class PlayerUI {
     this.renderTracks();
   }
 
-  // 28-12: español e inglés para los videos que no los traen, calzados solos con las voces (subsync.js). get(lang, progress)
-  // devuelve las frases ya calzadas o null; has() dice qué idiomas hay (se pregunta al abrir el menú)
+  // 28-12: español e inglés para los videos que no los traen, calzados solos (subsync.js). get(lang, show, alive) llama a
+  // show(frases) al tiro y otra vez si el sonido las corrige (null: no calzan); has() dice qué idiomas hay (se pregunta al abrir el menú)
   setOutside(o) {
     this.outside = o;
     this.outPick = null;
@@ -235,6 +235,7 @@ export class PlayerUI {
     if (!this.outside || this.outAsked) return;
     this.outAsked = true;
     const o = this.outside;
+    o.warm();
     const l = await o.has().catch(() => []);
     if (o === this.outside) { this.outLangs = l; this.renderTracks(); }
   }
@@ -244,11 +245,11 @@ export class PlayerUI {
     const mine = (this.outPick = { lang });
     this.side = mine;
     this.startSubtitles();
-    this.outText('Preparando subtítulos…');
-    const cues = await o.get(lang, (p) => { if (this.outPick === mine) this.outText(`Preparando subtítulos… ${Math.round(p)} %`); }, () => this.outPick === mine && this.side === mine).catch(() => null);
-    if (this.outPick !== mine || this.side !== mine) return;
-    this.outText('');
-    if (cues) { mine.cues = cues; return; }
+    const alive = () => this.outPick === mine && this.side === mine;
+    const slow = setTimeout(() => { if (alive() && !mine.cues) this.outText('Preparando subtítulos…'); }, 1200);
+    await o.get(lang, (cues) => { if (!alive()) return; mine.cues = cues; clearTimeout(slow); this.outText(''); }, alive).catch(() => null);
+    clearTimeout(slow);
+    if (!alive() || mine.cues) return;
     this.side = null;
     this.outPick = null;
     this.outText('Subtítulos no disponibles para este video');

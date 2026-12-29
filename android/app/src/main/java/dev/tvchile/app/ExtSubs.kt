@@ -10,8 +10,8 @@ import androidx.media3.ui.SubtitleView
 import kotlin.math.abs
 
 /**
- * El subtítulo de afuera que se está viendo: lo busca (NetSubs), junta el sonido (VoiceScout y VoiceTap), lo calza (SubSync) y
- * lo dibuja al ritmo del video. No toca al reproductor: elegirlo o corregirlo no corta nada. Mientras se ve, cada 45 s compara
+ * El subtítulo de afuera que se está viendo: lo busca (NetSubs) y lo dibuja AL TIRO con la hora que dicen los demás (SubSync.guess);
+ * por detrás junta el sonido (VoiceScout y VoiceTap) y lo confirma o lo corrige. No toca al reproductor: elegirlo o corregirlo no corta nada. Mientras se ve, cada 45 s compara
  * lo último que sonó y corrige solo si se fue corriendo (una copia con una escena de más o de menos).
  */
 @OptIn(UnstableApi::class)
@@ -24,14 +24,16 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private var scout: VoiceScout? = null
     private var makeScout: ((Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?)? = null
     private var scoutDone = false
-    private var told = false // ya se avisó que van a tardar
     private var key: String? = null
     private var copy = ""
     private var gen = 0
     private var busy = false
     private var tried = 0.0
+    private var again = false
     private var asked = 0L
-    private var cands: List<Pair<NetSubs.Cand, List<SubSync.Cue>>>? = null
+    @Volatile private var top = 9.0 // cuánto se parece a las voces el mejor de todos
+    private var hyps: List<SubSync.Hyp>? = null // mientras se confirma con el sonido
+    private var cur: SubSync.Pick? = null
     var lang: String? = null; private set
     private var cues: List<SubSync.Cue>? = null
     private var fit: SubSync.Fit? = null
@@ -52,80 +54,90 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     fun onLinkClosed() { stop(); copy = ""; tap.forget(); wins.clear() }
 
     fun choose(l: String) {
-        stop(); lang = l; told = false
+        stop(); lang = l
         val k = key ?: return
         val g = ++gen
-        asked = System.currentTimeMillis()
         val saved = prefs().getString("$k|$l|$copy|${durSec.toInt()}", null)?.split('|')
         val common = "$k|$copy|${durSec.toInt()}"; tap.deep = true
         status(Status.WORKING, 0)
+        Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } // los textos, a la vez que se pregunta por el calce ya hecho
         pool.execute {
-            VoiceNet.load { ctx.assets.open("voz.bin") }
-            // Ya se calzó antes con esta misma copia del video (aquí o en otro equipo): al instante
-            val known = saved?.takeIf { it.size == 3 } ?: runCatching { shared(common)?.optJSONArray(l)?.let { a -> listOf(a.getString(0), "" + a.getDouble(1), "" + a.getDouble(2)) } }.getOrNull()
+            // Ya se calzó antes con esta misma copia del video (aquí o en otro equipo)
+            val known = saved?.takeIf { it.size == 3 } ?: runCatching { quick { shared(common) }?.optJSONArray(l)?.let { a -> listOf(a.getString(0), "" + a.getDouble(1), "" + a.getDouble(2)) } }.getOrNull()
             if (known != null) NetSubs.cues(known[0])?.takeIf { it.isNotEmpty() }?.let { c ->
-                ui.post { if (g == gen) ready(c, SubSync.Fit(1.0, 0.0, known[1].toDouble(), known[2].toDouble()), known[0]) }
+                ui.post { if (g == gen) { ready(c, SubSync.Fit(1.0, 0.0, known[1].toDouble(), known[2].toDouble())); settle(known[0], false) } }
                 return@execute
             }
-            val list = NetSubs.list(k)?.get(l).orEmpty()
-            val dl = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-textos"))
-            val got = try { list.map { c -> dl.submit<Pair<NetSubs.Cand, List<SubSync.Cue>>?> { NetSubs.cues(c.url)?.let { c to it } } }.mapNotNull { runCatching { it.get() }.getOrNull() } } finally { dl.shutdownNow() }
-            // Uno muy corto o que termina a la mitad no es de la película entera
-            val use = got.filter { (_, c) -> c.size >= 40 && c.last().s > durSec * 0.6 && c.last().s < durSec * 1.25 + 120 }
+            // Al tiro, el que calza según los demás; después se escucha para confirmarlo o corregirlo
+            val h = SubSync.guess(NetSubs.warm(k), l, durSec)
             ui.post {
                 if (g != gen) return@post
-                if (use.isEmpty()) { none(); return@post }
-                cands = use
+                if (h.isEmpty()) { none(); return@post }
+                hyps = h; cur = SubSync.Pick(h[0], 1.0, 0.0)
+                put()
+            }
+            VoiceNet.load { ctx.assets.open("voz.bin") }
+            ui.post {
+                if (g != gen || hyps == null) return@post
                 if (!scoutDone && scout == null) {
-                    scout = makeScout?.invoke(wins.size, { w -> wins += w; attempt() }, { scoutDone = true; scout = null; attempt() })
+                    scout = makeScout?.invoke(wins.size, { w -> wins += w; check() }, { scoutDone = true; scout = null; check() })
                     if (scout == null) scoutDone = true else scout!!.start()
                 }
-                attempt()
+                check()
             }
         }
     }
 
-    // Con lo escuchado hasta ahora, ¿alguna copia calza sin dudas?
-    private fun attempt() {
-        val c = cands ?: return
-        if (busy || cues != null) return
+    // Si la API demora, no se la espera: se sigue sin ella
+    private fun <T> quick(f: () -> T): T? { val j = java.util.concurrent.FutureTask { f() }; Bg.thread("subs-api") { j.run() }; return runCatching { j.get(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull() }
+
+    // Se cambia lo que se ve solo si es otro texto o se corre más de 0,15 s en alguna parte
+    private fun put() {
+        val p = cur ?: return; val f = fit
+        if (f == null || cues !== p.h.x.cues || abs(p.o - f.offset) > 0.15 || abs((p.rate - f.rate) * durSec + p.o - f.offset) > 0.15) ready(p.h.x.cues, SubSync.Fit(1.0, 0.0, p.rate, p.o))
+    }
+
+    // Con lo escuchado hasta ahora, ¿es la que se ve, un poco corrida, u otra?
+    private fun check() {
+        val h = hyps ?: return; val now = cur ?: return
+        if (busy) { again = true; return }
         // Los pedazos bajados traen su hora exacta; lo que va sonando (calculada con el reloj del reproductor) solo si no hay de esos
-        val all = if (wins.size >= 3 || !scoutDone) wins.toList() else wins + tap.windows()
+        val own = wins.size >= 3 || !scoutDone; val all = if (own) wins.toList() else wins + tap.windows()
         val sec = all.sumOf { it.sec }
-        // Con VoiceNet bastan ~90 s bien repartidos; sin él (o solo con lo que va sonando, todo junto) hacen falta casi 4 min
-        val min = if (wins.size >= 5 && VoiceNet.ready) 90 else 220
-        if (sec < min || (sec < tried + 28 && !(scoutDone && tried < sec))) return giveUp(sec)
+        if (sec < (if (own) 10 else 45) || sec < tried + (if (own) 5 else 25)) return finish(sec)
         tried = sec; busy = true
-        val g = gen; val es = lang == "es"
+        val g = gen; val big = own && wins.size % 8 == 0 // con 2 min y nada claro, puede que todos vengan corridos: ±90 s
         pool.execute {
-            val fits = c.map { (cand, q) -> if (g != gen) return@execute; Triple(cand, q, SubSync.align(all, q)) }.filter { it.third.sure }
-            val top = fits.maxOfOrNull { it.third.z } ?: 0.0
-            // Entre los que calzan bien, en español gana el que suena latino
-            val best = fits.filter { it.third.z >= top * 0.75 }.maxByOrNull { it.third.z + if (es) SubSync.latinScore(it.second).coerceIn(-20.0, 20.0) / 400 else 0.0 }
+            val (next, best) = SubSync.refine(all, h, durSec, now); top = best.s
+            var sure: SubSync.Pick? = if (sec >= 40 && best.s > SubSync.SURE) next else null
+            if (sure == null && big && best.t < SubSync.WEAK) h.map { it.x }.distinct().map { x -> if (g != gen) return@execute; x to SubSync.align(all, x.cues) }.filter { it.second.sure }.maxByOrNull { it.second.z }
+                ?.let { (x, f) -> sure = SubSync.Pick(SubSync.Hyp(x, f.rate, 0.0), 1.0, f.offset) }
             ui.post {
                 if (g != gen) return@post
-                busy = false
-                if (best != null) {
-                    val f = best.third; ready(best.second, f, best.first.url)
-                    runCatching { share(org.json.JSONObject().put("k", "$key|$copy|${durSec.toInt()}").put("lang", lang).put("u", best.first.url).put("r", f.rate).put("o", f.offset)) }
-                } else giveUp(sec)
+                busy = false; cur = sure ?: next; put()
+                if (sure != null) settle(sure!!.h.x.url, true) else if (again) { again = false; check() } else finish(sec)
             }
         }
     }
-    private fun giveUp(sec: Double) {
+    // Escuchado todo y no se parece a ninguna voz: no se deja uno corrido
+    private fun finish(sec: Double) {
         if (!scoutDone) return
-        // Con el sonido aparte ya escuchado entero no va a mejorar; si solo se cuenta con lo que va sonando, hasta 15 min
-        if (wins.sumOf { it.sec } >= 200 || sec > 900) none()
-        else if (!told) { told = true; status(Status.WORKING, -1) }
+        if (sec >= (if (wins.size >= 3) 200 else 400) && top < 2) none() else if (sec > 900 || wins.size >= 3) settle(cur?.h?.x?.url?.takeIf { top in 3.2..8.9 }, false)
     }
     private fun none() { val l = lang; stop(); status(Status.NONE, if (l == "en") 1 else 0) }
 
-    private fun ready(c: List<SubSync.Cue>, f: SubSync.Fit, from: String) {
-        cues = c; fit = f; shown = -1; tap.deep = false; lastFix = System.currentTimeMillis()
-        scout?.stop(); scout = null
-        save(from, f)
-        status(Status.READY, 100)
-        draw.run()
+    // Ya no hay nada más que revisar aparte: se guarda y se comparte (desde aquí solo la corrección de cada 45 s)
+    private fun settle(u: String?, tell: Boolean) {
+        hyps = null; cur = null; tap.deep = false; lastFix = System.currentTimeMillis(); scout?.stop(); scout = null
+        val f = fit ?: return; save(u ?: return, f)
+        if (tell) runCatching { share(org.json.JSONObject().put("k", "$key|$copy|${durSec.toInt()}").put("lang", lang).put("u", u).put("r", f.rate).put("o", f.offset)) }
+    }
+
+    private fun ready(c: List<SubSync.Cue>, f: SubSync.Fit) {
+        val first = cues == null
+        cues = c; fit = f; shown = -1
+        if (first) status(Status.READY, 100)
+        ui.removeCallbacks(draw); draw.run()
     }
     private var url: String? = null
     private fun save(u: String, f: SubSync.Fit) {
@@ -149,19 +161,13 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         }
     }
 
-    /** Cuánto va lo que se escucha aparte: casi siempre bastan 6 o 7 pedazos, así que hasta ahí avanza parejo y después lento. */
-    fun progress() {
-        val h = scout?.heard ?: return; if (cues != null) return
-        status(Status.WORKING, (if (h < 7) h * 12 else 84 + (h - 7) * 1.2).toInt().coerceIn(1, 95))
-    }
-
     /** Cada ~0,5 s con el video andando. */
     fun tick() {
         tap.mark(pos())
         if (lang == null) return
         val now = System.currentTimeMillis()
-        val c = cues
-        if (c == null) { if (now - asked > 5000) attempt(); return }
+        val c = cues ?: return
+        if (hyps != null) { if (scoutDone && now - asked > 3000) { asked = now; check() }; return }
         if (busy || now - lastFix < 45_000) return
         lastFix = now
         val f = fit ?: return; val at = pos() / 1000.0
@@ -179,7 +185,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
 
     fun off() { stop() }
     private fun stop() {
-        gen++; lang = null; tap.deep = false; cues = null; fit = null; cands = null; busy = false; tried = 0.0; shown = -1
+        gen++; lang = null; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = 9.0; tried = 0.0; shown = -1
         ui.removeCallbacks(draw); scout?.stop(); scout = null
         view.setCues(emptyList())
     }

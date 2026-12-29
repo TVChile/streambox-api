@@ -940,12 +940,12 @@ function outsideSubs(s, r, player) {
   const calm = () => { const t = video.currentTime; for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= t + 1 && video.buffered.end(i) > t) return video.buffered.end(i) - t > 12 || video.buffered.end(i) > video.duration - 2; return false; };
   return {
     has: async () => { const l = await S.list(key); return l ? ['es', 'en'].filter((x) => l[x].length) : []; },
-    get: async (lang, progress, alive) => {
-      const got = await S.find({ key, lang, url: r.url, master: await text(r.url), audio: player.audioTracks?.[player.audioTrack]?.name, duration: video.duration, copy: r.sourceId || new URL(r.url).host,
+    warm: () => S.warm(key),
+    get: async (lang, show, alive) => {
+      await S.find({ key, lang, url: r.url, master: await text(r.url), audio: player.audioTracks?.[player.audioTrack]?.name, duration: video.duration, copy: r.sourceId || new URL(r.url).host,
         shared: (k) => api(`/subfit?k=${encodeURIComponent(k)}`).then((x) => x.fits),
         share: (b) => { fetch(`${API_BASE}/v1/subfit${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify(b) }).catch(() => {}); },
-        text, bytes: (u) => fetch(u).then((x) => (x.ok ? x.arrayBuffer() : Promise.reject(new Error(x.status)))), allow: calm, alive, progress });
-      return got && got.cues.map((c) => ({ start: c.s, end: c.e, text: c.t }));
+        text, bytes: (u) => fetch(u).then((x) => (x.ok ? x.arrayBuffer() : Promise.reject(new Error(x.status)))), allow: calm, alive, show: (g) => show(g && g.cues.map((c) => ({ start: c.s, end: c.e, text: c.t }))) });
     },
   };
 }

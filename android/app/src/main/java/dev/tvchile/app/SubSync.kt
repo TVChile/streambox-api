@@ -150,6 +150,80 @@ object SubSync {
         if (all.sure || near != null) return all
         return best(NEAR, NEAR_SURE).takeIf { it.sure } ?: all
     }
+    // ---------- calce al instante (29-12) ----------
+    // «Tarda una barbaridad… tiene que ser prácticamente instantáneo». Las copias que hay de un título se hicieron para los
+    // mismos pocos masters: las que coinciden entre sí en los tiempos llevan la hora de la película de verdad. Se compara cada
+    // una con las demás (español e inglés juntos: los turnos de habla son los mismos), tal cual y pasada de 25 a 23,976 cuadros,
+    // y va primero la que más respaldo tiene y cabe en el largo del video. Se muestra AL TIRO; el sonido solo la confirma o la
+    // corrige ([refine]). Medido el 29-12 con 20 títulos: 15 a menos de 1 s sin escuchar nada; otros 4 quedan bien
+    // con 1 a 3 pedazos de 15 s y uno (una edición más larga) no tiene ninguno que sirva. De otra película: 0 de 225 aceptados. Lo mismo en webos/js/subsync.js (guess y refine).
+    private const val PAL = 25 / 23.976
+    const val SURE = 4.0
+    const val WEAK = 2.5
+    private const val FAR = 2.2
+    class Text(val lang: String, val url: String, val cues: List<Cue>)
+    /** Un subtítulo a una velocidad, con su respaldo [w] (cuántos otros van a la misma hora). */
+    class Hyp(val x: Text, val rate: Double, var w: Double) {
+        internal var starts: DoubleArray? = null; var v = 0.0; internal set
+        private val use by lazy { x.cues.filterNot { SOUND.matches(it.text.trim()) } }
+        internal val a by lazy { DoubleArray(use.size) { use[it].s } }
+        internal val b by lazy { DoubleArray(use.size) { min(use[it].e, use[it].s + 0.6 + 0.07 * use[it].text.length) } }
+    }
+    /** Lo que se ve: [h] a la velocidad [r] corrido [o] s. [t]: parecido con las voces; [s]: eso más el respaldo. */
+    class Pick(val h: Hyp, val r: Double, val o: Double, val t: Double = 0.0, val s: Double = 0.0) { val rate get() = h.rate * r }
+
+    // Qué parte de los comienzos de a tiene uno de b a menos de tol
+    private fun hit(a: DoubleArray, b: DoubleArray, o: Double, tol: Double): Double {
+        var j = 0; var n = 0
+        for (x in a) { val t = x + o; while (j < b.size && b[j] < t - tol) j++; if (j < b.size && b[j] <= t + tol) n++ }
+        return n.toDouble() / max(1, min(a.size, b.size))
+    }
+
+    /** Las posibles en [lang], la mejor primero. */
+    fun guess(texts: List<Text>, lang: String, dur: Double): List<Hyp> {
+        val all = ArrayList<Hyp>()
+        for (x in texts) {
+            if (x.cues.size < 40) continue
+            val end = x.cues.last().s
+            for (r in doubleArrayOf(1.0, PAL)) if (end * r < dur + (if (r == 1.0) 60 else 5) && end * r > dur * 0.6) all += Hyp(x, r, 0.0).apply { starts = DoubleArray(x.cues.size) { x.cues[it].s * r } }
+        }
+        for (h in all) {
+            val hs = h.starts!!
+            for (g in all) if (g.x !== h.x) h.w += max(0.0, (hit(hs, g.starts!!, 0.0, 0.5) - 0.35) / 0.65) * (if (g.rate == 1.0) 1.0 else 0.4)
+            if (h.rate != 1.0) { h.w -= 0.5; continue }
+            if (hs.last() > dur + 5) h.w = h.w * 0.3 - 0.5 // sigue hablando después del final
+            // Existe la misma a velocidad de cine y también cabe: esta es de una copia acelerada
+            if (hs.last() * PAL >= dur + 5) continue
+            val a = DoubleArray(hs.size) { hs[it] * PAL }; var m = 0.0
+            for (g in all) if (g.x !== h.x && g.rate == 1.0) for (i in -3..3) m = max(m, hit(a, g.starts!!, i * 0.5, 0.3))
+            if (m > 0.4) h.w *= 0.3
+        }
+        // Con el mismo respaldo, en español gana la que suena latina
+        return all.filter { it.x.lang == lang }.onEach { it.v = it.w + (if (lang == "es") latinScore(it.x.cues).coerceIn(-20.0, 20.0) / 40 else 0.0); it.starts = null }
+            .sortedByDescending { it.v }.take(8)
+    }
+
+    /**
+     * Con lo escuchado hasta ahora: ¿sigue siendo la que se ve ([cur]), un poco corrida, u otra? Correrla poco cuesta poco;
+     * saltar a otra hora distinta, harto. → lo que hay que mostrar y la mejor de todas.
+     */
+    fun refine(wins: List<Win>, hyps: List<Hyp>, dur: Double, cur: Pick): Pair<Pick, Pick> {
+        val k = sqrt(wins.sumOf { it.sec })
+        fun rate(h: Hyp, r: Double, o: Double): Pick {
+            val t = score(wins, h.a, h.b, h.rate * r, o) * k; val gap = abs(o + (r - 1) * dur / 2)
+            return Pick(h, r, o, t, t + min(h.w, 4.0) * 0.35 - (if (gap <= 5.5) min(1.5, gap * 0.4) else FAR) - (if (r != 1.0) 0.3 else 0.0))
+        }
+        var best: Pick? = null
+        fun see(x: Pick) { if (best == null || x.s > best!!.s) best = x }
+        for (h in hyps) {
+            for (r in doubleArrayOf(1.0, 0.999, 1.001)) for (i in -25..25) see(rate(h, r, i * 0.2))
+            for (i in 0..80) { val o = 6 + i * 0.3; see(rate(h, 1.0, -o)); see(rate(h, 1.0, o)) }
+        }
+        val b = best ?: cur; val now = rate(cur.h, cur.r, cur.o)
+        val far = if (cur.h === b.h) abs((b.r - now.r) * dur / 2 + b.o - now.o) > 2 else now.t < b.t - 1
+        return (if (b.s > now.s + (if (far) 1.5 else 0.5)) b else now) to b
+    }
+
     private val SOUND = Regex("""^[\[(♪#][\s\S]*[])♪#]$""")
 
     private val TIME = Regex("""(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})""")

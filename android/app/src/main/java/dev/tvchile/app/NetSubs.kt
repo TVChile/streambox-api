@@ -48,8 +48,30 @@ object NetSubs {
     fun cues(url: String): List<SubSync.Cue>? {
         texts[url]?.let { return it }
         val b = get(url) ?: return null
-        if (texts.size > 40) texts.clear()
+        if (texts.size > 60) texts.clear()
         return SubSync.parse(String(SideSubs.toVtt(b), Charsets.UTF_8)).also { texts[url] = it }
+    }
+
+    /**
+     * Los textos en español e inglés de un título, todos a la vez: así se sabe cuál lleva la hora de la película. Al abrir el
+     * panel ya se van bajando ([warm]); al elegir, salen al tiro. Los que tardan más de 2,5 s no se esperan. Bloquea.
+     */
+    fun all(key: String): List<SubSync.Text> {
+        val l = list(key) ?: return emptyList()
+        val jobs = listOf("es", "en").flatMap { g -> l[g].orEmpty().map { c -> g to c.url } }
+        val out = java.util.Collections.synchronizedList(ArrayList<SubSync.Text>()); val left = java.util.concurrent.CountDownLatch(jobs.size)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(10, Bg.factory("subs-textos"))
+        for ((g, u) in jobs) pool.execute { try { cues(u)?.takeIf { it.isNotEmpty() }?.let { out += SubSync.Text(g, u, it) } } finally { left.countDown() } }
+        pool.shutdown()
+        if (!left.await(2500, java.util.concurrent.TimeUnit.MILLISECONDS) && out.isEmpty()) left.await(12, java.util.concurrent.TimeUnit.SECONDS)
+        return synchronized(out) { out.toList() }
+    }
+    private val warming = ConcurrentHashMap<String, java.util.concurrent.FutureTask<List<SubSync.Text>>>()
+    /** Lo mismo, una sola vez aunque se pida al abrir el panel y al elegir. */
+    fun warm(key: String): List<SubSync.Text> {
+        val mine = java.util.concurrent.FutureTask { all(key) }
+        val job = warming.putIfAbsent(key, mine) ?: mine.also { it.run(); warming.remove(key) }
+        return runCatching { job.get() }.getOrDefault(emptyList())
     }
 
     private fun get(u: String): ByteArray? = runCatching {
