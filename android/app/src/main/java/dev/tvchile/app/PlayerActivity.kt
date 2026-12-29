@@ -4621,7 +4621,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
         timingReset()
         alt = null; altBack = null; altOn = false; altAsked = null; hidePill()
-        knownSources.clear(); forcedSource = null; mixOriginal = false; mixWhy = null
+        knownSources.clear(); forcedSource = null; mixOriginal = false; mixWhy = null; autoEn = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
         position = 0
@@ -4834,7 +4834,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun mixTick(p: ExoPlayer, l: Link, duration: Long) {
         val item = itemKey()
         if (mixAsked == item || l.mix != null || !mixOn() || !extCalm || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 3_000) return
-        if (req.optBoolean("live") || duration < 600_000 || altOn || savedNotSpanish() || forcedSource != null) return
+        if (req.optBoolean("live") || duration < 600_000 || !mixWanted()) return
         if (!l.hls || !l.url.startsWith("http") || l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null) return
         mixAsked = item; mixWhy = "buscando…"
         val had = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).let { f -> LatinMix.tall(f.width, f.height) to maxOf(f.bitrate, 0) } } }.maxByOrNull { it.first } ?: (0 to 0)
@@ -4856,9 +4856,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Lo que ya se buscó desde la ficha se aprovecha (MixPrep); si no, se busca ahora
     private fun mixFind(l: Link, had: Pair<Int, Int>, steps: MutableList<String>): Link {
         val item = itemKey()
-        MixPrep.join(item, l.url)?.let { steps += "de la ficha"; return mixLink(it, l) }
+        MixPrep.join(item, l.url)?.let { steps += "de la ficha"; return mixLink(it, l, wantsEnglish()) }
         val lat = MixPrep.Latin(l.url, l.headers, l.ua, l.latino ?: latinoHint, source, sourceId)
-        return mixLink(MixPrep.find(this, item, req, lat, had, steps, ok = { extSome }, stop = { isFinishing || itemKey() != item }), l)
+        return mixLink(MixPrep.find(this, item, req, lat, had, steps, ok = { extSome }, stop = { isFinishing || itemKey() != item }), l, wantsEnglish())
     }
     private fun wantsEnglish() = trackPref("audioLang").orEmpty().lowercase(Locale.ROOT).startsWith("en")
     private fun mixLink(g: MixPrep.Got, l: Link, english: Boolean = false) = Link(g.url, true, g.headers, g.ua, latino = l.latino, mix = Mix(l, g.offMs, g.name, g.height, english = english))
@@ -5208,9 +5208,23 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     // La serie se venía viendo en inglés traído así: el capítulo siguiente también
+    private var autoEn: String? = null
+    /** ¿Se busca la mejor imagen? Con otro idioma recordado, solo si es el inglés y el título es en inglés (la copia lo trae). */
+    private fun mixWanted() = mixOn() && !altOn && forcedSource == null && (!savedNotSpanish() || (wantsEnglish() && originalName() == "Inglés"))
     private fun autoEnglish(tracks: Tracks) {
         if (altOn || tracks.isEmpty || req.optBoolean("live") || trackPref("audioAlt") != "1" || !savedNotSpanish() || altAsked == itemKey()) return
-        lifecycleScope.launch { if (findEnglish() && (player?.currentPosition ?: 0) - position < 60_000) switchAudioLang(true) }
+        if (autoEn == itemKey()) return
+        val item = itemKey(); autoEn = item
+        lifecycleScope.launch {
+            // 29-12 (el usuario con «Fantasía»: «se pegó»): se buscaba mientras la película partía y le quitaba el internet (9,9 s
+            // detenida en el segundo 4). Ahora, recién con harto guardado
+            suspend fun hold(ms: Long, go: () -> Boolean): Boolean { val end = SystemClock.elapsedRealtime() + ms; while (!go()) { if (isFinishing || itemKey() != item || SystemClock.elapsedRealtime() > end) return false; delay(400) }; return true }
+            if (!hold(300_000) { startedAt > 0 && extCalm && player?.isPlaying == true && SystemClock.elapsedRealtime() - startedAt > 3_000 }) return@launch
+            // La mejor imagen ya trae el inglés: se espera a que se decida
+            if (mixWanted()) hold(90_000) { link?.mix != null || (mixAsked == item && mixWhy?.startsWith("busc") != true && side == null) }
+            if (itemKey() != item || link?.mix != null || !savedNotSpanish()) return@launch
+            if (findEnglish()) switchAudioLang(true)
+        }
     }
 
     private fun isForced(f: Format) = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || FORCED.containsMatchIn(f.label.orEmpty())

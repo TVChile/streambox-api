@@ -170,7 +170,7 @@ object MixPrep {
 
     // Cuántos ms más tarde va [y] que [x]: lo ya calzado (aquí o en otro equipo) o se calza ahora. Lanza [LatinMix.No] si no calzan
     private fun shift(a: Context, req: JSONObject, lat: Latin, x: LatinMix.Opened, y: LatinMix.Opened, name: String, key: String, weak: Boolean, steps: MutableList<String>, shared: () -> JSONObject?): Long {
-        val id = "${name.filter { it in 'A'..'Z' || it in 'a'..'z' }.ifEmpty { "otra" }.take(20)}:${y.dur.toInt()}"; val saved = a.getSharedPreferences("mezcla", Context.MODE_PRIVATE); val local = "3|${shareKey(req, lat, x)}|$id"
+        val id = "${name.filter { it in 'A'..'Z' || it in 'a'..'z' }.ifEmpty { "otra" }.take(20).lowercase()}:${y.dur.toInt()}"; val saved = a.getSharedPreferences("mezcla", Context.MODE_PRIVATE); val local = "3|${shareKey(req, lat, x)}|$id"
         val known = saved.getString(local, null) ?: shared()?.optString(id)?.takeIf { it.toLongOrNull() != null || it.startsWith(NO) } // los «no» de antes pedían demasiado: no valen
         if (known != null) return known.toLongOrNull()?.also { steps += "ya calzada $it ms" } ?: throw LatinMix.No(known.removePrefix(NO))
         return try { (LatinMix.offset(x, y, if (weak) 1 else 3) { steps += it } * 1000).toLong().also { keep(saved, req, lat, x, local, id, it.toString(), key) } }
