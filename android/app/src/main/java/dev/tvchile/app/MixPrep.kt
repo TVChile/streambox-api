@@ -114,30 +114,22 @@ object MixPrep {
         val mine = had ?: LatinMix.sizes(LatinMix.master(latin)).maxByOrNull { it.first } ?: throw LatinMix.No("no se sabe la calidad de la latina")
         steps += "tenía ${mine.first}p ${mine.second / 1000} kb/s"
 
-        fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { r -> (0 until r.length()).mapNotNull { r.optJSONObject(it) } } ?: emptyList())
         val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
-        var all = Prep.plan(a, item).orEmpty()
-        // fresh=1: sin él la API se salta las fuentes que «no tienen latino», justo las que aquí sirven (1.9.556: «nadie la tiene»)
-        if (VidNest.id(all) == null || (lat.sourceId != "netmirror" && all.none { it.has("netmirror") })) call(req, "/v1${req.optString("path")}/play?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1$key", null)?.let { all = list(it) }
 
         class Cand(val name: String, val url: String, val headers: Map<String, String>, val ua: String, val master: String)
-        val nest = VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
-        // Si la latina ya es de NetMirror, su copia en inglés es el mismo video
-        val mirror = if (lat.sourceId == "netmirror") null else all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm -> { val v = NetMirror.video(nm, any = true); v.master?.let { Cand("NetMirror", v.url, v.headers, NetMirror.UA, it) } } }
-        // La página escondida traba un equipo débil con la ficha a la vista: ahí se busca con la película andando
-        val order = (if (uhd) listOf(nest, mirror) else listOf(mirror, nest)).filterNotNull()
-        if (order.isEmpty()) throw LatinMix.No("nadie la tiene con mejor imagen")
-        val asked = order.map { go(it) }
+        // VidRock va por IMDb, contesta al tiro y tiene casi todo: con ella no hace falta preguntarle nada a la API
+        val rock = go { val id = req.optString("path").substringAfterLast('/'); VidRock.master(id)?.let { Cand("VidRock", VidRock.url(id), emptyMap(), VidRock.UA, it) } }
         val shared = go { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, opened.out()), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
 
-        for (t in asked) {
-            val c = try { t.out() } catch (e: Exception) { steps += "${e.message?.take(90)}"; null } ?: continue
+        fun attempt(t: FutureTask<Cand?>): Got? {
+            val c = try { t.out() } catch (e: Exception) { steps += "${e.message?.take(90)}"; null } ?: return null
             val hs = LatinMix.sizes(c.master); val best = hs.filter { it.first <= top + 8 }.maxByOrNull { it.first } ?: (0 to 0)
             steps += "${c.name} ${hs.map { it.first }.sorted()} (${(SystemClock.elapsedRealtime() - t0) / 1000} s)"
-            if (!LatinMix.better(mine, best)) { steps += "${c.name}: no mejora ${mine.first}p"; continue }
+            if (!LatinMix.better(mine, best)) { steps += "${c.name}: no mejora ${mine.first}p"; return null }
             val en = LatinMix.Copy(c.url, gate(http(c.ua, c.headers)), english = true)
             // El internet de la casa tiene que alcanzar con holgura para el 1080p más la copia latina
-            val speed = go { LatinMix.speed(en, MIN_MBPS) }
+            val need = if (best.second > 0) minOf(MIN_MBPS, best.second * 1.4e-6 + 0.8) else MIN_MBPS
+            val speed = go { LatinMix.speed(en, need) }
             try {
                 val x = opened.out(); val y = LatinMix.open(en)
                 val id = "${c.name}:${y.dur.toInt()}"; val saved = a.getSharedPreferences("mezcla", Context.MODE_PRIVATE); val local = "2|${shareKey(req, lat, x)}|$id"
@@ -146,11 +138,24 @@ object MixPrep {
                     else try { (LatinMix.offset(x, y, if (weak) 1 else 3) { steps += it } * 1000).toLong().also { keep(saved, req, lat, x, local, id, it.toString(), key) } }
                     catch (e: LatinMix.No) { if (e.final) keep(saved, req, lat, x, local, id, e.message ?: "no calza", key); throw e }
                 val mbps = speed.out(); steps += "${mbps.toInt()} Mb/s"
-                if (mbps < MIN_MBPS) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")
+                if (mbps < need) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")
                 MasterTrim.startAt[c.url] = 6_500_000L // parte en 1080p
                 return Got(lat, c.url, c.headers, c.ua, c.name, best.first, off, "")
             } catch (e: Exception) { steps += "${c.name}: ${e.message?.take(90)}"; if (stop()) throw e }
+            return null
         }
+        if (!uhd) attempt(rock)?.let { return it }
+
+        fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { r -> (0 until r.length()).mapNotNull { r.optJSONObject(it) } } ?: emptyList())
+        var all = Prep.plan(a, item).orEmpty()
+        // fresh=1: sin él la API se salta las fuentes que «no tienen latino», justo las que aquí sirven (1.9.556: «nadie la tiene»)
+        if (VidNest.id(all) == null || (lat.sourceId != "netmirror" && all.none { it.has("netmirror") })) call(req, "/v1${req.optString("path")}/play?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1$key", null)?.let { all = list(it) }
+
+        val nest = VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
+        // Si la latina ya es de NetMirror, su copia en inglés es el mismo video
+        val mirror = if (lat.sourceId == "netmirror") null else all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm -> { val v = NetMirror.video(nm, any = true); v.master?.let { Cand("NetMirror", v.url, v.headers, NetMirror.UA, it) } } }
+        val order = (if (uhd) listOf(nest, mirror) else listOf(mirror, nest)).filterNotNull().map { go(it) }
+        for (t in if (uhd) order.take(1) + rock + order.drop(1) else order) attempt(t)?.let { return it }
         if (!window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
         throw LatinMix.No(steps.lastOrNull() ?: "nadie la tiene con mejor imagen")
     }

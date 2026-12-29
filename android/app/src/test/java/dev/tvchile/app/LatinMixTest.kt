@@ -220,6 +220,9 @@ class LatinMixTest {
             c.pause().stop().destroy()
         } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
     }
+    @Test fun claveDeLosTrozos() {
+        assertEquals(16, LatinMix.iv("2a").size); assertEquals(0x2a.toByte(), LatinMix.iv("2a")[15]); assertEquals(0x01.toByte(), LatinMix.iv("0x01000000000000000000000000000002")[0])
+    }
     @Test fun relevoSinCorte() = mezcla(900, false, relevo = true)
     @Test fun relevoSinCorteAtras() = mezcla(-1900, false, relevo = true)
     @Test fun relevoQueMuereNoSeNota() = mezcla(300, true, relevo = true)

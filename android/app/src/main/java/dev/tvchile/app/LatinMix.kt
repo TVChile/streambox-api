@@ -50,7 +50,7 @@ object LatinMix {
     fun open(c: Copy): Opened { val k = track(c); return Opened(c, k, k.dur) }
     fun master(c: Copy): String = insist { DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(c.url).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { it.readBytes() } }.toString(Charsets.UTF_8)
 
-    private class Seg(val spec: DataSpec, val t: Double, val d: Double)
+    private class Seg(val spec: DataSpec, val t: Double, val d: Double, val key: String? = null, val iv: ByteArray? = null)
     private class Track(val init: DataSpec?, val segs: List<Seg>) { val dur get() = segs.last().let { it.t + it.d } }
     internal class Pcm(val t0: Double, val a: FloatArray)
 
@@ -62,6 +62,14 @@ object LatinMix {
     }
     private fun bytes(c: Copy, spec: DataSpec): ByteArray = insist { DataSourceInputStream(c.sources.createDataSource(), spec).use { it.readBytes() } }
 
+    /** Un trozo; si la lista trae la clave (AES-128, lo normal en HLS), descifrado como lo hace cualquier reproductor. */
+    private fun bytes(c: Copy, s: Seg): ByteArray {
+        val b = bytes(c, s.spec); val u = s.key ?: return b
+        val k = keys.getOrPut(u) { bytes(c, DataSpec.Builder().setUri(u).build()) }
+        return javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding").apply { init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(k, "AES"), javax.crypto.spec.IvParameterSpec(s.iv ?: ByteArray(16))) }.doFinal(b)
+    }
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    internal fun iv(hex: String): ByteArray = hex.lowercase().removePrefix("0x").padStart(32, '0').takeLast(32).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun list(c: Copy, u: Uri) = insist { DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(u).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { HlsPlaylistParser().parse(u, it) } }
     private fun track(c: Copy): Track {
         val uri = Uri.parse(c.url)
@@ -76,16 +84,17 @@ object LatinMix {
         } else m
         if (p !is HlsMediaPlaylist || p.segments.size < 8) throw No("lista corta")
         fun spec(u: String, o: Long, n: Long) = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, u)).setPosition(o).setLength(if (n >= 0) n else C.LENGTH_UNSET.toLong()).build()
-        if (p.segments.any { it.fullSegmentEncryptionKeyUri != null || it.drmInitData != null }) throw No("cifrado")
+        if (p.segments.any { it.drmInitData != null }) throw No("cifrado", true)
         return Track(p.segments[0].initializationSegment?.let { spec(it.url, it.byteRangeOffset, it.byteRangeLength) },
-            p.segments.map { Seg(spec(it.url, it.byteRangeOffset, it.byteRangeLength), it.relativeStartTimeUs / 1e6, it.durationUs / 1e6) })
+            p.segments.map { Seg(spec(it.url, it.byteRangeOffset, it.byteRangeLength), it.relativeStartTimeUs / 1e6, it.durationUs / 1e6,
+                it.fullSegmentEncryptionKeyUri?.let { u -> UriUtil.resolve(p.baseUri, u) }, it.encryptionIV?.let { x -> iv(x) }) })
     }
 
     /** El sonido entre [from] y [to] (segundos de la película), a 8 kHz y un canal. */
     private fun hear(c: Copy, k: Track, from: Double, to: Double, got: Map<String, ByteArray>? = null): Pcm {
         val l = k.segs.filter { it.t + it.d > from && it.t < to }
         if (l.isEmpty()) throw No("fuera de la película")
-        val parts = l.map { got?.get(it.spec.uri.toString() + it.spec.position) ?: bytes(c, it.spec) } // de a uno: liviano en todos los equipos (pedido del usuario)
+        val parts = l.map { got?.get(it.spec.uri.toString() + it.spec.position) ?: bytes(c, it) } // de a uno: liviano en todos los equipos (pedido del usuario)
         val mono = Mono(((l.last().t + l.last().d - l[0].t) * RATE).toInt() + RATE)
         val lead: Double
         if (k.init != null) {
@@ -212,8 +221,8 @@ object LatinMix {
         fun at(f: Double, near: Double?): Double {
             val from = a.dur * f; val room = if (near == null) 15.0 else 8.0
             // La inglesa se puede ir bajando mientras llega la latina: se sabe más o menos dónde cae (±1 trozo)
-            val early = if (par > 1) go { b.segs.filter { it.t + it.d > from + (near ?: 0.0) - room && it.t < from + (near ?: 0.0) + 24 + room }.let { l -> l.map { s -> go { bytes(en.c, s.spec) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } } else null
-            val x = hear(lat.c, a, from, from + 24, if (par > 1) a.segs.filter { it.t + it.d > from && it.t < from + 24 }.let { l -> l.map { s -> go { bytes(lat.c, s.spec) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } else null); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
+            val early = if (par > 1) go { b.segs.filter { it.t + it.d > from + (near ?: 0.0) - room && it.t < from + (near ?: 0.0) + 24 + room }.let { l -> l.map { s -> go { bytes(en.c, s) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } } else null
+            val x = hear(lat.c, a, from, from + 24, if (par > 1) a.segs.filter { it.t + it.d > from && it.t < from + 24 }.let { l -> l.map { s -> go { bytes(lat.c, s) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } else null); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
             val y = hear(en.c, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room, early?.let { out(it) })
             val (at, s, z) = place(shape(y.a), sx); val off = y.t0 + at - x.t0
             say("${(f * 100).toInt()}%: ${"%.2f".format(java.util.Locale.ROOT, off)} s (${"%.1f".format(java.util.Locale.ROOT, s)}/${"%.1f".format(java.util.Locale.ROOT, z)})")
@@ -234,12 +243,17 @@ object LatinMix {
         val m = read(u) as? HlsMultivariantPlaylist ?: throw No("lista rara")
         val v = m.variants.filter { it.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 && tall(it.format.width, it.format.height) <= 1088 }.maxByOrNull { it.format.width } ?: throw No("sin 1080p")
         val p = read(v.url) as? HlsMediaPlaylist ?: throw No("lista rara")
-        // El primero abre la conexión y sale lento: hasta 3 trozos y vale el mejor; el reloj cuenta solo el intento que llegó
-        var best = 0.0
-        for (k in 0 until 3) {
-            val g = p.segments[minOf(p.segments.size / 2 + k, p.segments.size - 1)]
-            val spec = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (g.byteRangeLength >= 0) g.byteRangeLength else C.LENGTH_UNSET.toLong()).build()
-            best = maxOf(best, insist { val t = System.nanoTime(); DataSourceInputStream(en.sources.createDataSource(), spec).use { it.readBytes() }.size * 8e3 / (System.nanoTime() - t) })
+        // Como baja el reproductor: varios trozos a la vez (~4 MB en total). De a uno, los trozos chicos de 5 s medían la distancia al
+        // servidor y no lo que entrega. Hasta 2 veces: la primera además abre las conexiones
+        val mid = p.segments.size / 2; val each = maxOf(100_000.0, v.format.bitrate / 8.0 * p.segments[mid].durationUs / 1e6)
+        val n = Math.ceil(4e6 / each).toInt().coerceIn(2, 8); var best = 0.0
+        for (k in 0 until 2) {
+            val l = (0 until n).map { p.segments[minOf(mid + k * n + it, p.segments.size - 1)] }.distinct()
+            val t = System.nanoTime()
+            val jobs = l.map { g -> val spec = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (g.byteRangeLength >= 0) g.byteRangeLength else C.LENGTH_UNSET.toLong()).build()
+                java.util.concurrent.FutureTask(java.util.concurrent.Callable { bytes(en, spec).size }).also { f -> Bg.thread("mejor-imagen") { f.run() } } }
+            val got = jobs.sumOf { try { it.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
+            best = maxOf(best, got * 8e3 / (System.nanoTime() - t))
             if (best >= enough) break
         }
         return best

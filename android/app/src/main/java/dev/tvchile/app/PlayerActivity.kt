@@ -5102,7 +5102,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it, any = true) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }) }
-                return got.receive() ?: got.receive() ?: nest(all) ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
+                val rock = if (lang == "en" && !req.has("season") && tried.add("vidrock")) runCatching { val id = showKey().substringAfterLast('/'); VidRock.master(id)?.let { Alt(item, Link(VidRock.url(id), true, emptyMap(), VidRock.UA, spoken = "en"), "VidRock", "vidrock") } }.getOrNull() else null
+                return got.receive() ?: got.receive() ?: rock ?: nest(all) ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
             }
             fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
             Prep.plan(this@PlayerActivity, item)?.let { search(it) }?.let { return@withContext it }
