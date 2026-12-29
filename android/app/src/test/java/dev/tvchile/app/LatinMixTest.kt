@@ -121,7 +121,7 @@ class LatinMixTest {
     private fun pos(act: Any): Long = (f(act, "player") as? androidx.media3.exoplayer.ExoPlayer)?.currentPosition ?: -1
 
     // La mezcla de verdad en el reproductor: imagen de /en, sonido de /lat corrido; y si /en muere, vuelve a /lat en el mismo punto
-    private fun mezcla(offMs: Long, muere: Boolean) {
+    private fun mezcla(offMs: Long, muere: Boolean, relevo: Boolean = false) {
         var act: PlayerActivity? = null; var port = 0
         val srv = Srv { path, out, s ->
             when {
@@ -147,9 +147,29 @@ class LatinMixTest {
             val mix = mixC.declaredConstructors.maxBy { it.parameterCount }.apply { isAccessible = true }.newInstance(lat, offMs, "VidNest", 1080)
             val link = lat.javaClass.declaredConstructors.filter { k -> k.parameterTypes.none { it.simpleName == "DefaultConstructorMarker" } }.maxBy { it.parameterCount }.apply { isAccessible = true }
                 .newInstance("http://127.0.0.1:$port/en/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, mix)
+            if (relevo) {
+                // El relevo sin corte: la latina sigue avanzando mientras la otra se arma, y nunca sale la carga
+                val old = f(act, "player") as androidx.media3.exoplayer.ExoPlayer; val t0 = pos(act)
+                // En la prueba la película corre a saltos de ~3 s entre una revisión y otra (el sonido de mentira no espera)
+                PlayerActivity::class.java.getDeclaredField("sideLateMs").apply { isAccessible = true }.set(act, 4_000L)
+                PlayerActivity::class.java.getDeclaredMethod("mixAside", lat.javaClass).apply { isAccessible = true }.invoke(act, link)
+                assertTrue("no se armó de fondo", f(act, "side") != null); assertTrue("cortó al empezar", f(act, "player") === old)
+                val logo = f(act, "buffering") as android.view.View; var carga = false; var last = t0; var salto = 0L; var en = -1L
+                val ok = run(60_000) {
+                    if (logo.visibility == android.view.View.VISIBLE) carga = true
+                    val now = pos(act); if (f(act, "player") === old) last = now else if (en < 0) { en = now; salto = now - last - offMs }
+                    (if (muere) f(act, "side") == null && now > 20_000 else en >= 0 && now > en + 6_000)
+                }
+                val d = "pos=${pos(act)} en=$en salto=$salto side=${f(act, "side")} errores=${f(act, "playErrors")} pedidos=${srv.paths.filter { it.startsWith("/en/") }}"
+                assertTrue("no terminó · $d", ok); assertTrue("salió la carga · $d", !carga)
+                if (muere) { assertTrue("dejó la latina · $d", f(act, "player") === old && f(act, "link") === lat) }
+                else { assertTrue("no cambió · $d", g(f(act, "link")!!, "mix") != null); assertTrue("saltó en el tiempo · $d", kotlin.math.abs(salto) < 6_000)
+                    assertEquals("una imagen y un sonido", 2, (f(act, "player") as androidx.media3.exoplayer.ExoPlayer).currentTracks.groups.count { it.isSelected }) }
+                c.pause().stop().destroy(); return
+            }
             val from = pos(act)
             PlayerActivity::class.java.getDeclaredField("position").apply { isAccessible = true }.set(act, from + offMs)
-            PlayerActivity::class.java.getDeclaredMethod("play", lat.javaClass).apply { isAccessible = true }.invoke(act, link)
+            PlayerActivity::class.java.getDeclaredMethod("play", lat.javaClass, java.lang.Long::class.java).apply { isAccessible = true }.invoke(act, link, null)
             val diag = { "pos=${pos(act)} errores=${f(act, "playErrors")} en=${srv.paths.filter { it.startsWith("/en/") }}" }
             if (!muere) {
                 assertTrue("la mezcla no avanzó · ${diag()}", run(40_000) { pos(act) > 14_000 })
@@ -167,5 +187,8 @@ class LatinMixTest {
     }
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAdelante() = mezcla(900, false)
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAtras() = mezcla(-1900, false)
+    @Test fun relevoSinCorte() = mezcla(900, false, relevo = true)
+    @Test fun relevoSinCorteAtras() = mezcla(-1900, false, relevo = true)
+    @Test fun relevoQueMuereNoSeNota() = mezcla(300, true, relevo = true)
     @Test fun siLaInglesaMuereVuelveALaLatina() = mezcla(300, true)
 }

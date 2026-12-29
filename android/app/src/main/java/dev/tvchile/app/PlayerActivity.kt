@@ -164,6 +164,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
+        private const val SIDE_LEAD_MS = 10_000L // a cuánto de aquí se hace el relevo de la imagen
+        private const val SIDE_FULL_MS = 8_000L // lo que debe tener guardado la copia nueva para tomarlo
+        private const val SIDE_MAX_MS = 150_000L
         private const val MIX_MIN_MBPS = 9.0
         private const val MIX_START_BPS = 8_500_000L // la mezcla parte en 1080p (~5,5 Mb/s); el 4K (~16) solo si de verdad llega
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
@@ -219,7 +222,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private lateinit var nextCard: NextCard // 1.9.231: fin de capítulo como Netflix
     // «Omitir intro» (02-12): el paso que escucha el sonido (huella) y el botón del capítulo que suena
     private val skipTap = SkipPrint.Tap()
-    private val voiceTap = VoiceTap() // 28-12: las voces de lo que suena, para calzar los subtítulos de afuera
+    private var voiceTap = VoiceTap() // 28-12: las voces de lo que suena, para calzar los subtítulos de afuera
     private var skipIntro: SkipIntro? = null
 
     private var player: ExoPlayer? = null
@@ -330,6 +333,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private val bgRelease = Runnable { releaseInBg() }
     private fun releaseInBg() {
         if (started || !bgKept) return
+        sideDrop(null)
         bgKept = false
         ui.removeCallbacks(bgRelease)
         player?.let {
@@ -1442,15 +1446,20 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     // ---------- Reproducir ----------
 
-    private fun play(l: Link) {
-        if (deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
-        val again = l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
-        link = l
+    /** [aside]: se arma de fondo desde ese punto, sin tocar lo que se está viendo (el relevo de la imagen, mixAside). */
+    private fun play(l: Link, aside: Long? = null) {
+        if (aside == null) sideDrop(null)
+        val at = aside ?: position
+        if (aside == null && deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
+        val again = aside == null && l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
+        val hooks = ArrayList<Player.Listener>()
+        if (aside == null) link = l
         // 29-12 (el usuario con «Bob Esponja», NetMirror: «al volver continúa, luego se pausa y la precarga aparece y desaparece»): el
         // MISMO enlace se abre con la lista principal que ya se leyó. Antes se pedía de nuevo: si ya venció (403), nada partía aunque
         // la película entera estuviera en el disco, y cada reintento vaciaba la barra. 0 pedidos
         if (l.nuve == null) keptMaster?.takeIf { again && it.first == l.url }?.let { MasterMemo.put(it.first, it.second) }
         val wasReady = if (again) readAhead?.readyMs ?: 0L else 0L
+        if (aside == null) {
         tLinks++
         armStartWatch(l)
         fillBytes0 = ParallelHttpDataSource.received.get()
@@ -1474,15 +1483,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         noteHostSpeed() // 16-12: lo que entregó el servidor anterior queda recordado (HostSpeed)
         player?.release()
         prefetcher.shutdown(); mixPrefetcher?.shutdown(); mixPrefetcher = null
+        }
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
         speedUrl = if (vod && l.url.startsWith("http")) l.url else null
         abrState = FastAbr.State()
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
-        readAhead?.stop()
-        FileParts.clearAll() // lo que venía en camino del video anterior no le quita internet a este
-        VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
+        if (aside == null) { readAhead?.stop(); FileParts.clearAll() } // lo que venía en camino del video anterior no le quita internet a este
+        if (aside == null) VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
         val pf = prefetcher
@@ -1505,7 +1514,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 prefetcher.skip = { VideoStart.fullyCached(this, it) }
             }
             ra.seed(wasReady) // la barra no se vacía mientras se vuelve a contar
-            ra.start()
+            if (aside == null) ra.start()
         } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
         // 22-11 (pedidos en paralelo): listas, clave y primer trozo se piden juntos apenas hay enlace (VideoStart.kickstart);
@@ -1523,7 +1532,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             }
         }
         if (vod && l.hls && l.drm == null && l.url.startsWith("http"))
-            VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, SpaPick.known(l.url) ?: l.latino ?: latinoHint, maxQuality())
+            VideoStart.kickstart(this, l.url, l.headers, l.ua, at / 1000.0, SpaPick.known(l.url) ?: l.latino ?: latinoHint, maxQuality())
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) BgThread { Torrent.release() }.start()
         if (l.telegram == null) Telegram.release() // otra fuente: lo bajado de Telegram se borra
@@ -1537,18 +1546,19 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .setGate(if (vod && l.nuve == null && l.drm == null) 0 else -1)
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
         // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
+        val tap = if (aside == null) voiceTap else VoiceTap().also { sideTap = it }
         val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
         val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain(meter = false).apply { setChannel(liveVol) })
             // 1.9.263 (el usuario: «no deja subir volumen» con Nuve+): el sonido Dolby ya no pasa directo a la tele (en ese
             // modo Android deja el volumen del equipo fijo): se decodifica en el equipo y el volumen funciona siempre
             else object : DefaultRenderersFactory(this) {
                 override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                    voiceTap.sink(@Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                    tap.sink(@Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
                         // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
-                        .setAudioProcessors(if (skipIntro != null) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, voiceTap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(voiceTap))
+                        .setAudioProcessors(if (skipIntro != null) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, tap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(tap))
                         .build())
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -1556,6 +1566,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>) {
                     super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
                     FfmpegGate.wrap(out)
+                }
+                // El que se arma de fondo no abre su decodificador hasta que se lo digan (hay TV con uno solo)
+                override fun buildVideoRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                    enableDecoderFallback: Boolean, eventHandler: android.os.Handler, eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener, allowedVideoJoiningTimeMs: Long, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>) {
+                    super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+                    if (aside == null) return
+                    val i = out.indexOfFirst { it is androidx.media3.exoplayer.video.MediaCodecVideoRenderer }; if (i < 0) return
+                    out[i] = HeldVideoRenderer(context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs, enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY).also { sideHold = it }
                 }
             })
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -1571,7 +1589,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
-                    l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, pf, http.createDataSource()) }
                     // 15-12 (REGLA 8): archivos directos (MP4/MKV) por varias conexiones en una ventana que avanza
                     // (ParallelFileDataSource); vuelve sola a una conexión si el servidor no lo acepta. Nunca Nuve+ ni En vivo
                     !l.hls && !quiet && l.drm == null && !req.optBoolean("live") && l.url.startsWith("http") ->
@@ -1584,7 +1602,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                     // 06-12 (GnulaHD se pegaba): las listas que el reproductor lee del DISCO (las dejó ahí el arranque en
                     // paralelo) también se avisan al adelanto (HlsPrefetcher → ReadAhead); antes solo las de internet y el
                     // adelanto quedaba sin nada que bajar. Nuve+ no (su adelanto usa la lista del reproductor: REGLA 4)
-                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> if (t.contains("#EXT-X-STREAM-INF")) { if (u == l.url) keptMaster = u to t } else pf.onPlaylist(u, t) } else up }
+                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> if (t.contains("#EXT-X-STREAM-INF")) { if (u == l.url) { if (aside == null || link === l) keptMaster = u to t else sideMaster = u to t } } else pf.onPlaylist(u, t) } else up }
                     // 15-12 (REGLA 8): las listas de trozos de películas y series llevan la marca de trozos independientes
                     // (saltos al trozo de adelante o de atrás y sin bajar un trozo de más al cambiar de calidad; HlsVodFix)
                     .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up }
@@ -1637,16 +1655,20 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (l.mix != null) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMinVideoSize(minOf(1900, l.mix.height * 16 / 9 - 20), 0)
             .apply { if (!mix4k()) setMaxVideoSize(1936, Int.MAX_VALUE) }.build()
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
+        // Las escuchas del que se arma de fondo se ponen recién cuando toma el relevo (mixSwap)
+        val watchers = ArrayList<androidx.media3.exoplayer.analytics.AnalyticsListener>()
+        fun hook(x: Player.Listener) { if (aside == null) p.addListener(x) else hooks += x }
+        fun watch(x: androidx.media3.exoplayer.analytics.AnalyticsListener) { if (aside == null) p.addAnalyticsListener(x) else watchers += x }
         // 1.9.272: el adelanto al disco parte recién con la primera imagen (no le quita internet al arranque)
-        readAhead?.let { ra -> p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { ra.onFirstFrame() } }) }
+        readAhead?.let { ra -> hook(object : Player.Listener { override fun onRenderedFirstFrame() { ra.onFirstFrame() } }) }
         // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
         // en películas y series el fondo de carga se va apenas el video tiene su PRIMERA imagen (antes, recién cuando el
         // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
-        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) { startFramed = true; if (loaded) ui.removeCallbacks(startWatch); revealFrame() } } })
+        if (!req.optBoolean("live")) hook(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) { startFramed = true; if (loaded) ui.removeCallbacks(startWatch); revealFrame() } } })
         // Telegram que no muestra imagen en 20 s: se manda el reporte (qué se pidió y qué bajó Telegram)
         l.telegram?.let { tf ->
             var tgFramed = false
-            p.addListener(object : Player.Listener {
+            hook(object : Player.Listener {
                 override fun onRenderedFirstFrame() { tgFramed = true }
                 override fun onPlayerError(error: PlaybackException) {
                     Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}")
@@ -1729,7 +1751,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             ui.postDelayed(tgStuck, 2_000)
         }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
-        if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {
+        if (dev.tvchile.app.tv.Tunnel.active(p)) hook(object : Player.Listener {
             var framed = false
             val check = Runnable {
                 if (!framed && dev.tvchile.app.tv.Tunnel.active(p) && p.playbackState == Player.STATE_READY && p.currentTracks.containsType(C.TRACK_TYPE_VIDEO))
@@ -1743,7 +1765,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 21-11 (el usuario: «Hermanos de Sangre en la TV solo reproduce audio y se ve todo en negro»): si suena pero en
         // 6 s no aparece NINGUNA imagen, es que el video no se puede mostrar en este equipo: primero sin túnel y, si sigue
         // igual, otra fuente (o la pantalla de error); nunca quedarse en negro con sonido. No en En vivo ni en torrents
-        if (!req.optBoolean("live") && l.torrent == null) p.addListener(object : Player.Listener {
+        if (!req.optBoolean("live") && l.torrent == null) hook(object : Player.Listener {
             var framed = false
             var retriedTunnel = false
             val check = object : Runnable {
@@ -1761,7 +1783,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 if (isPlaying && !framed) { window.decorView.removeCallbacks(check); window.decorView.postDelayed(check, 6000) }
             }
         })
-        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        watch(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
                 if (data.dataType == C.DATA_TYPE_MANIFEST && tListAt < 0 && !tDone) { tListAt = TimingReport.since(tOpen); tListMs = info.loadDurationMs }
                 if (data.dataType == C.DATA_TYPE_MANIFEST && player === p && !loaded) { fillBase = maxOf(fillBase, 0.45f); setFill(fillBase) }
@@ -1787,7 +1809,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 window.decorView.removeCallbacks(decReport); window.decorView.postDelayed(decReport, 30_000)
             }
         })
-        p.addListener(object : Player.Listener {
+        hook(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_READY -> {
@@ -1887,7 +1909,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // quedó) en vez del segundo exacto, que obligaba a bajar el trozo y decodificar a escondidas hasta ese punto
         // (en una TV lenta, 1–4 s más). El ajuste solo se puede hacer cuando el video ya se abrió (se conocen sus
         // trozos o imágenes clave): ahí se repite el salto una vez, con la tolerancia. 0 peticiones
-        if (!req.optBoolean("live") && position > 3_000) {
+        if (aside == null && !req.optBoolean("live") && position > 3_000) {
             p.setSeekParameters(SeekParameters(10_000_000L, 0L))
             val target = position
             p.addListener(object : Player.Listener {
@@ -1900,8 +1922,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 }
             })
         }
-        if (l.mix != null) p.setMediaSource(mixSource(sourceFactory.createMediaSource(item), l.mix), position) else p.setMediaItem(item, position)
+        if (l.mix != null) p.setMediaSource(mixSource(sourceFactory.createMediaSource(item), l.mix), at) else p.setMediaItem(item, at)
         p.prepare()
+        if (aside != null) { sideBuilt = Triple(p, hooks, watchers); return }
         p.playWhenReady = started
         video.player = p
         player = p
@@ -4751,6 +4774,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         ext.choose(l)
     }
 
+    private fun extCopy(l: Link) = (sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty()) + (l.mix?.let { "+" + it.name } ?: "")
     private fun extTick(p: ExoPlayer, duration: Long) {
         extCalm = p.bufferedPosition - p.currentPosition > 8_000 || p.bufferedPosition >= duration - 2_000
         extSome = extCalm || p.bufferedPosition - p.currentPosition > 3_000
@@ -4759,7 +4783,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (extLink !== l) {
             extLink = l
             // Con la imagen de otra copia la hora es la de esa copia: su calce va aparte
-            ext.onVideo(extKey(), (sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty()) + (l.mix?.let { "+" + it.name } ?: ""), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
+            ext.onVideo(extKey(), extCopy(l), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
         }
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
         if (p.isPlaying) ext.tick()
@@ -4800,9 +4824,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (isFinishing || itemKey() != item || link !== l || player !== p || altOn) return@launch
             if (m == null) { mixSay("Mejor imagen: no se pudo ($why)"); return@launch }
             mixSay("Mejor imagen: ${m.mix!!.name}, ${minOf(1080, m.mix.height)}p con audio latino")
-            position = (p.currentPosition + m.mix.offMs).coerceAtLeast(0)
-            pendingSource = source; pendingSourceId = sourceId; userAudio = null
-            play(m)
+            mixAside(m)
         }
     }
 
@@ -4855,6 +4877,119 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         return androidx.media3.exoplayer.source.MergingMediaSource(false, false,
             androidx.media3.exoplayer.source.FilteringMediaSource(en, C.TRACK_TYPE_VIDEO),
             androidx.media3.exoplayer.source.ShiftedMediaSource(androidx.media3.exoplayer.source.FilteringMediaSource(src, C.TRACK_TYPE_AUDIO), m.offMs * 1000))
+    }
+
+    // ---------- El relevo (29-12, el usuario: «es horrible que al mejorar la calidad te corte la película con una carga») ----------
+    // Antes se cerraba la película y se abría la otra copia: varios segundos de carga. Ahora la copia mejor se arma de FONDO, en pausa
+    // y unos segundos más adelante (el comienzo de un trozo), mientras la película sigue; recién cuando ya tiene harto guardado y la
+    // película llega a ese punto, una pasa la pantalla y el sonido a la otra. Si no alcanza a estar lista se corre el punto; si falla,
+    // se bota y la película sigue como si nada. Los subtítulos de afuera siguen puestos, en la hora de la copia nueva.
+    private class Side(val l: Link, val from: Link, val item: String?, val old: ExoPlayer, val p: ExoPlayer, val hooks: List<Player.Listener>, val watchers: List<androidx.media3.exoplayer.analytics.AnalyticsListener>,
+        val gear: Gear, val tap: VoiceTap?, val held: HeldVideoRenderer?, var at: Long, var warm: Boolean) { val t0 = SystemClock.elapsedRealtime(); var snapped = false; var moves = 0; var guard: Player.Listener? = null }
+    private class Gear(val pf: HlsPrefetcher, val mixPf: HlsPrefetcher?, val ra: ReadAhead?, val ctl: RebufferLoadControl?, val bw: DefaultBandwidthMeter?, val abr: FastAbr.State, val est: Long, val url: String?)
+    private var side: Side? = null
+    private var sideLateMs = 150L // un poco tarde se nota menos que esperar otro punto
+    private var sideTap: VoiceTap? = null
+    @Volatile private var sideMaster: Pair<String, String>? = null
+    private var sideHold: HeldVideoRenderer? = null
+    private var sideBuilt: Triple<ExoPlayer, List<Player.Listener>, List<androidx.media3.exoplayer.analytics.AnalyticsListener>>? = null
+    private fun gear() = Gear(prefetcher, mixPrefetcher, readAhead, loadCtl, bwMeter, abrState, startEstimate, speedUrl)
+    private fun wear(g: Gear) { prefetcher = g.pf; mixPrefetcher = g.mixPf; readAhead = g.ra; loadCtl = g.ctl; bwMeter = g.bw; abrState = g.abr; startEstimate = g.est; speedUrl = g.url }
+
+    private fun mixAside(m: Link) {
+        val old = player ?: return; val from = link ?: return
+        sideDrop(null)
+        val at = (old.currentPosition + m.mix!!.offMs + SIDE_LEAD_MS).coerceAtLeast(0)
+        val mine = gear(); mixPrefetcher = null; readAhead = null; sideTap = null; sideHold = null; sideBuilt = null
+        val got = runCatching { play(m, at) }; val theirs = gear(); wear(mine)
+        val b = sideBuilt; sideBuilt = null
+        if (got.isFailure || b == null) { theirs.pf.takeIf { it !== mine.pf }?.shutdown(); theirs.mixPf?.shutdown(); theirs.ra?.stop(); b?.first?.release(); return }
+        val s = Side(m, from, itemKey(), old, b.first, b.second, b.third, theirs, sideTap, sideHold, at,
+            // Con equipo de sobra el decodificador se abre un poco antes (el cambio no se nota); en los débiles o con túnel, al cambiar
+            warm = !dev.tvchile.app.tv.LiveLight.weakDevice(this) && !dev.tvchile.app.tv.Tunnel.active(b.first))
+        s.guard = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (side !== s) return
+                // No se pudo abrir un segundo decodificador: se abre recién al cambiar
+                if (s.warm && s.held?.hold == false && error.errorCode in 4000..4999) { s.warm = false; s.held.hold = true; ui.post { if (side === s) { s.p.prepare(); s.p.seekTo(s.at) } }; return }
+                ui.post { if (side === s) sideDrop("${error.errorCodeName} ${error.cause?.message?.take(80) ?: ""}") }
+            }
+        }.also { s.p.addListener(it) }
+        side = s
+        ui.postDelayed(sideTick, 250)
+    }
+
+    private fun sideDrop(why: String?) {
+        val s = side ?: return
+        side = null; ui.removeCallbacks(sideTick)
+        s.p.release(); s.gear.pf.shutdown(); s.gear.mixPf?.shutdown(); s.gear.ra?.stop(); s.tap?.release()
+        if (why != null) { TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("relevo", true).put("de", s.l.mix?.name).put("porque", why.take(160)).put("ms", TimingReport.since(s.t0)).put("corridas", s.moves)); mixSay("Mejor imagen: sigue la latina ($why)".take(160)) }
+    }
+
+    // El punto del cambio: el comienzo de un trozo (empieza con imagen completa: no hay nada que decodificar a escondidas)
+    private fun sideAim(s: Side, cur: Long) {
+        val want = cur + SIDE_LEAD_MS
+        s.at = runCatching { SeekSnap.hlsStarts(s.p) }.getOrNull()?.firstOrNull { it >= want } ?: want
+        s.moves++; s.held?.hold = true
+        s.p.seekTo(s.at)
+    }
+
+    private val sideTick: Runnable = object : Runnable {
+        override fun run() {
+            val s = side ?: return
+            if (isFinishing || failed || player !== s.old || link !== s.from || itemKey() != s.item || altOn) { sideDrop(null); return }
+            val cur = s.old.currentPosition + s.l.mix!!.offMs
+            val left = ((s.at - cur) / speed).toLong()
+            val full = s.p.duration.let { d -> s.p.playbackState == Player.STATE_READY && s.p.bufferedPosition - s.at >= if (d > 0) minOf(SIDE_FULL_MS, d - s.at - 1_000) else SIDE_FULL_MS }
+            var wait = 250L
+            when {
+                SystemClock.elapsedRealtime() - s.t0 > SIDE_MAX_MS && s.old.isPlaying && !full -> { sideDrop("no alcanzó a cargar"); return }
+                s.p.duration in 1..(cur + SIDE_LEAD_MS * 2) -> { sideDrop("ya termina"); return }
+                !s.snapped && s.p.currentManifest != null -> { s.snapped = true; s.moves--; sideAim(s, cur) }
+                left > SIDE_LEAD_MS * 4 || left < -sideLateMs -> sideAim(s, cur) // se adelantó o atrasó
+                !full || !s.old.isPlaying -> if (left < 400 && s.old.isPlaying) sideAim(s, cur) else if (left < 1_500) wait = 60
+                // Los subtítulos de afuera que todavía se están calzando terminan primero (como mucho 1 min)
+                left < 600 && ext.pending && SystemClock.elapsedRealtime() - s.t0 < 60_000 -> sideAim(s, cur)
+                left <= 25 -> { mixSwap(s, left); return }
+                else -> {
+                    if (s.warm && s.held?.hold == true && left < 4_000) { s.held.hold = false; s.p.seekTo(s.at) }
+                    wait = if (left < 500) (left - 20).coerceIn(8, 100) else 250
+                }
+            }
+            ui.postDelayed(this, wait)
+        }
+    }
+
+    private fun mixSwap(s: Side, late: Long) {
+        side = null; ui.removeCallbacks(sideTick)
+        val old = s.old; val p = s.p; val cold = s.held?.hold == true
+        s.guard?.let { p.removeListener(it) }
+        noteHostSpeed()
+        prefetcher.shutdown(); mixPrefetcher?.shutdown(); readAhead?.stop()
+        wear(s.gear)
+        s.tap?.let { voiceTap = it }
+        sideMaster?.takeIf { it.first == s.l.url }?.let { keptMaster = it }
+        playedUrl = s.l.url; playedItem = itemKey()
+        link = s.l; position = s.at; userAudio = null; audioPicked = false; tLinks++
+        ext.moved(extCopy(s.l), p.duration, s.l.mix!!.offMs / 1000.0, voiceTap) { skip, w, e -> scoutFor(s.l, p, p.duration, skip, w, e) }
+        extLink = s.l
+        if (!ext.on) subsPicked = false // los que traía el video latino: se buscan de nuevo
+        armStartWatch(s.l)
+        val t = SystemClock.elapsedRealtime()
+        p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { p.removeListener(this)
+            TimingReport.add(this@PlayerActivity, "mezcla", JSONObject().put("ok", true).put("relevo", true).put("de", s.l.mix.name).put("ms", TimingReport.since(s.t0)).put("imagen", TimingReport.since(t)).put("atraso", -late).put("frio", cold).put("corridas", s.moves)) } })
+        s.watchers.forEach { p.addAnalyticsListener(it) }; s.hooks.forEach { p.addListener(it) }
+        player = p
+        video.setKeepContentOnPlayerReset(true) // la última imagen se queda hasta que llegue la nueva: sin negro
+        video.player = p
+        video.setKeepContentOnPlayerReset(false)
+        if (speed != 1f) applySpeed()
+        old.volume = 0f
+        if (cold) { old.release(); s.held?.hold = false }
+        p.playWhenReady = started
+        if (!cold) old.release()
+        s.hooks.forEach { it.onTracksChanged(p.currentTracks); it.onPlaybackStateChanged(p.playbackState) }
+        readAhead?.start()
     }
 
     /** Si lo que suena es la mezcla, se vuelve a la copia latina en el mismo punto. */
@@ -5521,6 +5656,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         window.decorView.removeCallbacks(decReport)
         ext.release()
         noteHostSpeed()
+        sideDrop(null)
         player?.release()
         player = null
         prefetcher.shutdown(); mixPrefetcher?.shutdown()

@@ -15,7 +15,7 @@ import kotlin.math.abs
  * lo último que sonó y corrige solo si se fue corriendo (una copia con una escena de más o de menos).
  */
 @OptIn(UnstableApi::class)
-class ExtSubs(private val ctx: Context, private val view: SubtitleView, private val tap: VoiceTap, private val pos: () -> Long,
+class ExtSubs(private val ctx: Context, private val view: SubtitleView, private var tap: VoiceTap, private val pos: () -> Long,
     private val shared: (String) -> org.json.JSONObject? = { null }, private val share: (org.json.JSONObject) -> Unit = {}, private val translate: (List<String>) -> org.json.JSONObject? = { null }, private val status: (Status, Int) -> Unit) {
     enum class Status { WORKING, READY, NONE }
     private val ui = Handler(Looper.getMainLooper())
@@ -55,6 +55,23 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     }
     /** Se cerró el enlace: lo escuchado era de esa copia. */
     fun onLinkClosed() { stop(); copy = ""; tap.forget(); wins.clear() }
+
+    /** Se eligió uno y todavía se busca o se confirma con el sonido. */
+    val pending get() = lang != null && (cues == null || hyps != null)
+    /** El video siguió con otra copia sin cortarse (el relevo de la imagen): el mismo subtítulo sigue puesto, [offSec] después. */
+    fun moved(copyId: String, durMs: Long, offSec: Double, newTap: VoiceTap, scoutOf: (Int, (SubSync.Win) -> Unit, () -> Unit) -> VoiceScout?) {
+        val l = lang; val f = fit; val c = cues
+        val u = if (hyps != null) cur?.h?.x?.url else url
+        if (l == null || f == null || c == null) stop() else {
+            if (hyps != null) told("sin confirmar, cambió de copia")
+            gen++; busy = false; again = false; scout?.stop(); scout = null; hyps = null; cur = null; top = null; tried = 0.0
+        }
+        tap.release(); tap = newTap; wins.clear(); scoutDone = false
+        copy = copyId; durSec = durMs / 1000.0; makeScout = scoutOf; lastFix = System.currentTimeMillis()
+        if (l == null) return
+        if (f == null || c == null) { choose(l); return }
+        fit = SubSync.Fit(f.z, f.second, f.rate, f.offset + offSec); u?.let { save(it, fit!!) }
+    }
 
     /** Todo el texto en inglés que se traduciría (para saber si ya está traducido). Bloquea. */
     fun english(k: String, sec: Double): List<String> = prefs().getString("$k|en|$copy|${sec.toInt()}", null)?.substringBefore('|')?.let { NetSubs.cues(it) }.orEmpty()
