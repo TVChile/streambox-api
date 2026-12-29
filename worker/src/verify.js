@@ -19,7 +19,7 @@ import { suspendedIds } from './srchealth.js';
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
 import { streamAllowed, lightCheck } from './health.js';
-import { knownLangs, checkLang, okLang } from './audiolang.js';
+import { knownLangs, checkLang, filmFilter, okLang } from './audiolang.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
@@ -275,6 +275,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     if (pool.latinoOnly && best.length) {
       const known = await knownLangs(c, best.map((s) => s.stream.url)).catch(() => new Map());
       best = best.filter((s) => okLang(known.get(s.stream.url)));
+      best = (await filmFilter(c, type, id, best.map((s) => ({ ...s, pool })), 6000)).map(({ pool: _, ...s }) => s); // otra película del mismo nombre
     }
     best = best.slice(0, CANDIDATES);
     let { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true })));

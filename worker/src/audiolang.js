@@ -226,4 +226,46 @@ export async function langFilter(c, list) {
   return list.filter((s) => !s.pool?.latinoOnly || okLang(known.get(s.stream.url)));
 }
 
+// ¿Es otra película? (29-12, el usuario: «Fantasía de NoTorrent no corresponde a la película»: era otra del mismo nombre, de
+// 100 min; la de Disney dura 124.) De las fuentes «+latino» se compara el largo del video (la suma de su lista HLS) con el de
+// la ficha: con menos del 85 % o más del 130 % no se ofrece (caben el PAL y las versiones extendidas). Solo películas; una
+// que dure parecido no se nota. El largo queda guardado para siempre por video (kv `vmin:`).
+// Consumo: 1–2 lecturas por play con NoTorrent; la 1.ª vez por video, 1–2 subpeticiones a su lista y 1 escritura.
+const listMin = (t) => [...t.matchAll(/#EXTINF:([\d.]+)/g)].reduce((n, m) => n + +m[1], 0) / 60;
+async function measure(url, headers) {
+  let { text, url: base } = await getText(url, headers);
+  if (/#EXT-X-STREAM-INF/.test(text)) {
+    const u = text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+    if (!u) return 0;
+    ({ text, url: base } = await getText(new URL(u, base).toString(), headers));
+  }
+  return /#EXT-X-ENDLIST/.test(text) ? Math.round(listMin(text)) : 0;
+}
+export const sameLength = (min, want) => !min || !want || (min >= want * 0.85 && min <= want * 1.3);
+
+export async function filmFilter(c, type, id, list, waitMs = 1500) {
+  const doubt = type === 'movie' ? list.filter((s) => s.pool?.latinoOnly && /^https?:/.test(s.stream?.url || '') && !/\.(mp4|mkv|avi|webm)(\?|$)/i.test(s.stream.url)) : [];
+  if (!doubt.length) return list;
+  const rt = String((await c.cache.get(`meta:es5:movie:${id}`).catch(() => null))?.value?.runtime || '').toLowerCase();
+  const want = Number(/(\d+)\s*h/.exec(rt)?.[1] || 0) * 60 + Number(/(\d+)\s*m/.exec(rt)?.[1] || 0);
+  if (want < 40) return list;
+  const keyOf = (s) => videoKey(s.stream.url)?.replace('alang:', 'vmin:');
+  const known = await c.cache.getMany([...new Set(doubt.map(keyOf).filter(Boolean))]).catch(() => new Map());
+  const bad = new Set();
+  await Promise.all(doubt.map(async (s, i) => {
+    const key = keyOf(s);
+    let min = known.get(key)?.value;
+    if (min == null && key && i < 3) {
+      const job = measure(s.stream.url, s.stream.behaviorHints?.proxyHeaders?.request).then(async (m) => {
+        await c.cache.set(key, m, m ? FOREVER : UNSURE_MS).catch(() => {});
+        return m;
+      }).catch(() => null);
+      c.ctx?.waitUntil?.(job);
+      min = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), waitMs))]);
+    }
+    if (!sameLength(min, want)) bad.add(s);
+  }));
+  return bad.size ? list.filter((s) => !bad.has(s)) : list;
+}
+
 export { okLang };

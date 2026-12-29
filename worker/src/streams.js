@@ -1,7 +1,7 @@
 import { sideSubs } from './sidesubs.js';
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
-import { langFilter } from './audiolang.js';
+import { filmFilter, langFilter } from './audiolang.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream, videoapiTarget } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
@@ -147,7 +147,7 @@ async function listStreams(c, type, id, { refresh = false, disabled, capMs = 0 }
       // se piden de nuevo (con la libre): no se baja a una fuente peor teniendo cuentas de la mejor
       const stale = list.some((s) => !s.src.available && s.pool.available && !list.some((o) => o.pool === s.pool && o.src.available));
       // 07-12: lo de fuentes «+latino» cuyo audio resultó no ser español no se ofrece (audiolang.js)
-      if (list.length && !stale) return langFilter(c, list);
+      if (list.length && !stale) return filmFilter(c, type, id, await langFilter(c, list));
     }
   }
   const fresh = await fetchList(c, type, id, {
@@ -160,7 +160,7 @@ async function listStreams(c, type, id, { refresh = false, disabled, capMs = 0 }
   if (fresh.length || !capMs) await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
   let result = await hydrate(c, fresh);
   if (disabled?.size) result = result.filter((s) => !disabled.has(s.pool.id));
-  return langFilter(c, result);
+  return filmFilter(c, type, id, await langFilter(c, result));
 }
 
 // Opcional para los clientes: deja pedida la lista de enlaces (no cuenta como reproducción). El play
@@ -686,7 +686,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vapiItems = typeof vapi === 'function' ? await vapi(!(live.length || nm.length || npItems.length || tpItems.length || vrItems.length || gnItems.length || lmItems.length || nmExtract)) : vapi;
     await timed('verificadas', attachChecks(c, live));
     // 07-12: los guardados de fuentes «+latino» también pasan por el idioma real del audio (audiolang.js)
-    const saved = await langFilter(c, await savedLinks(c, await savedRows, live, disabled));
+    const saved = await filmFilter(c, type, id, await langFilter(c, await savedLinks(c, await savedRows, live, disabled)));
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = minePromise ? await minePromise : [];
