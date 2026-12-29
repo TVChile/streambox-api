@@ -70,13 +70,26 @@ class SuggestAdapter(
         val ctx = holder.itemView.context
         holder.name.text = c.title
         // El fondo ancho del título (Cinemeta) y, si no hay, su carátula
-        holder.img.loadFade(dev.tvchile.app.tv.CatalogUi.backdropOf(c.id), c.alt ?: c.image, null, imgW(ctx), imgH(ctx))
+        holder.img.loadFade(wideOf(c), c.alt ?: c.image, null, imgW(ctx), imgH(ctx))
         holder.itemView.setOnClickListener { cards.getOrNull(holder.bindingAdapterPosition - heads.size)?.let(onOpen) }
         holder.play.setOnClickListener { cards.getOrNull(holder.bindingAdapterPosition - heads.size)?.let(onPlay) }
     }
 
-    private fun imgW(ctx: Context) = (ctx.resources.displayMetrics.widthPixels * 0.37f).toInt().coerceAtMost(ctx.dp(260))
-    private fun imgH(ctx: Context) = imgW(ctx) * 52 / 100
+    companion object {
+        private fun imgW(ctx: Context) = (ctx.resources.displayMetrics.widthPixels * 0.37f).toInt().coerceAtMost(ctx.dp(260))
+        private fun imgH(ctx: Context) = imgW(ctx) * 52 / 100
+        // 29-12 (el usuario: «esas imágenes de ahí siempre tardan en cargar»): se pedía el fondo grande (el de Moana, 931 KB)
+        // para una miniatura de ~400 px; el chico es de 480x270 (39 KB)
+        internal fun wideOf(c: Card) = dev.tvchile.app.tv.CatalogUi.backdropOf(c.id)?.replace("/medium/", "/small/")
+
+        /** Las recomendadas, listas antes de abrir la Búsqueda (desde el Inicio), con la misma receta de loadFade. */
+        fun warm(app: Context, cards: List<Card>) {
+            val w = imgW(app); val h = imgH(app)
+            for (c in cards) { val u = wideOf(c) ?: continue
+                dev.tvchile.app.tv.ImgLane.run { r -> com.bumptech.glide.Glide.with(app).load(u).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).centerCrop()
+                    .priority(com.bumptech.glide.Priority.LOW).override(w, h).listener(dev.tvchile.app.tv.ImgLane.listener(r)).preload(w, h) } }
+        }
+    }
 }
 
 /** Píldoras que bajan de línea cuando no caben (como la maqueta de «Búsquedas recientes»). */

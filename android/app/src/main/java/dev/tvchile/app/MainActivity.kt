@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity() {
         base = list
         adapter.submit(list + dev.tvchile.app.tv.HomeMore.without(more.rows, list))
         rows.postDelayed({ posterAhead(force = true) }, 1200)
+        rows.postDelayed({ if (!stopped) dev.tvchile.app.phone.SuggestAdapter.warm(applicationContext, dev.tvchile.app.tv.SearchActivity.suggestions(home, 12)) }, 2500)
         // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
         findViewById<View>(R.id.homeTop).let { t -> t.post { val top = if (heroes.isEmpty()) t.height else 0; if (rows.paddingTop != top) rows.setPadding(0, top, 0, rows.paddingBottom) } }
     }
