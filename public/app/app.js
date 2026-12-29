@@ -937,16 +937,17 @@ function outsideSubs(s, r, player) {
   const key = S?.keyOf(ep ? 'series' : 'movie', id, ep?.season, ep?.episode);
   if (!key) return null;
   const text = (u) => fetch(u).then((x) => (x.ok ? x.text() : Promise.reject(new Error(x.status))));
+  const subtr = (b) => fetch(`${API_BASE}/v1/subtr${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify(b) }).then((x) => x.json());
   const calm = () => { const t = video.currentTime; for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= t + 1 && video.buffered.end(i) > t) return video.buffered.end(i) - t > 12 || video.buffered.end(i) > video.duration - 2; return false; };
   return {
-    has: async () => { const l = await S.list(key); return l ? ['es', 'en'].filter((x) => l[x].length || (x === 'es' && l.en.length)) : []; },
+    has: async () => { await S.list(key); await S.askTr(key, video.duration, (t) => subtr(t ? { check: true, texts: t } : { check: true }).then((r) => r.on === true)); return S.langs(key); },
     warm: () => S.warm(key),
     get: async (lang, show, alive) => {
       await S.find({ key, lang, url: r.url, master: await text(r.url), audio: player.audioTracks?.[player.audioTrack]?.name, duration: video.duration, copy: r.sourceId || new URL(r.url).host,
         shared: (k) => api(`/subfit?v=3&k=${encodeURIComponent(k)}`).then((x) => x.fits),
         share: (b) => { fetch(`${API_BASE}/v1/subfit?v=3${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify(b) }).catch(() => {}); },
         pos: () => video.currentTime,
-        translate: (t) => fetch(`${API_BASE}/v1/subtr${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify({ title: s.target.item?.title || s.target.label || '', texts: t }) }).then((x) => x.json()),
+        translate: (t) => subtr({ title: s.target.item?.title || s.target.label || '', texts: t }),
         text, bytes: (u) => fetch(u).then((x) => (x.ok ? x.arrayBuffer() : Promise.reject(new Error(x.status)))), allow: calm, alive, show: (g) => show(g && g.cues.map((c) => ({ start: c.s, end: c.e, get text() { return c.t; } }))) });
     },
   };

@@ -7,7 +7,7 @@
 // español, SubDL tenía 1 y los demás ninguno.
 //
 // Consumo: por pedazo de ~2 min, 1 petición y 1 lectura de kv; la 1.ª vez en la vida, 1 llamada a Workers AI y 1 escritura.
-import { aiPaused, aiRun } from './translate.js';
+import { aiOff, aiPaused, aiRun } from './translate.js';
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 const MAX = 50;
@@ -39,14 +39,30 @@ export function readLines(text, src) {
   return out;
 }
 
+const clean = (t) => String(t ?? '').replace(/\s*\n\s*/g, ' // ').trim();
+const keyOf = async (src) => `subtr1:${await hash(src.join('\n'))}`;
+const PIECE = 24; // como lo pide la app
+
+// ¿Se puede ofrecer «Español»? (29-12, el usuario: «si no está disponible, no debería siquiera aparecer»). Sí, si queda
+// cupo hoy o si ese texto ya está traducido entero. { check: true[, texts: todas las frases] } → { on }
+async function subtrCan(c, src) {
+  if (c.env?.AI && !(await aiOff(c))) return { on: true };
+  if (!src.length || src.length > 4000) return { on: false };
+  const keys = [];
+  for (let i = 0; i < src.length; i += PIECE) keys.push(await keyOf(src.slice(i, i + PIECE)));
+  const got = await c.cache.getMany([...new Set(keys)]).catch(() => new Map());
+  return { on: keys.every((k) => got.get(k)?.value) };
+}
+
 // { title, texts: [frase, …] } → { t: [traducida, …] } | { off: true } (se acabó lo gratis del día)
 export async function subtrPost(c, b) {
-  const src = Array.isArray(b?.texts) ? b.texts.map((t) => String(t ?? '').replace(/\s*\n\s*/g, ' // ').trim()) : [];
+  const src = Array.isArray(b?.texts) ? b.texts.map(clean) : [];
+  if (b?.check) return subtrCan(c, src);
   if (!src.length || src.length > MAX || src.some((t) => t.length > 400)) return { ok: false, error: 'bad_request' };
-  const key = `subtr1:${await hash(src.join('\n'))}`;
+  const key = await keyOf(src);
   const had = (await c.cache.get(key).catch(() => null))?.value;
   if (had) { st.guardados++; return { t: had }; }
-  if (!c.env?.AI || aiPaused()) return { off: true };
+  if (!c.env?.AI || (await aiOff(c))) return { off: true };
   let best = null;
   for (let n = 0; n < 2; n++) {
     try {

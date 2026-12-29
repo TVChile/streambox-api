@@ -4672,7 +4672,28 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun hasSub(text: List<Tracks.Group>, l: String) = text.any { g -> (0 until g.length).any { i -> val f = g.getTrackFormat(i); !isForced(f) && g.isTrackSupported(i) && trackName(f, text)?.startsWith(if (l == "es") "Español" else "Inglés") == true } }
     private fun extLangs(text: List<Tracks.Group>): List<Pair<String, String>> {
         val have = extKey()?.let { NetSubs.known(it) } ?: return emptyList()
-        return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> (!have[l].isNullOrEmpty() || l == "es" && !have["en"].isNullOrEmpty()) && !hasSub(text, l) } // sin español, el inglés traducido
+        val tr = have["es"].isNullOrEmpty() && !have["en"].isNullOrEmpty() && spanishOk() // sin español, el inglés traducido
+        return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> (!have[l].isNullOrEmpty() || l == "es" && tr) && !hasSub(text, l) && extId(l) !in extNo }
+    }
+    // 29-12 (el usuario con «Timón y Pumba»: «si no está disponible, no debería siquiera aparecer»): lo que ya se intentó y no
+    // sirvió en esta copia del video no se ofrece más, y el español traducido, solo si la API dice que lo puede entregar hoy
+    private val extNo = HashSet<String>()
+    private fun extId(l: String) = "${extKey()}|${sourceId ?: link?.url}|$l"
+    @Volatile private var trItem: String? = null
+    @Volatile private var trOk = false
+    private fun spanishOk(): Boolean {
+        val k = extKey() ?: return false; val sec = (player?.duration ?: 0L) / 1000.0
+        if (trItem == k) return trOk
+        if (sec <= 0) return false
+        trItem = k; trOk = false
+        lifecycleScope.launch {
+            val on = withContext(Dispatchers.IO) { runCatching {
+                fun ask(t: List<String>?) = subsApi("subtr", "", JSONObject().put("check", true).apply { if (t != null) put("texts", JSONArray(t)) }, 6_000)?.optBoolean("on") == true
+                ask(null) || ext.english(k, sec).let { it.isNotEmpty() && ask(it) }
+            }.getOrDefault(false) }
+            if (extKey() == k && on) { trOk = true; if (panel.visibility == View.VISIBLE) buildPanel() }
+        }
+        return false
     }
     // Los calces ya hechos por otro equipo con esta misma copia (1 pedido; con cuerpo, guarda uno). Bloquea
     private fun subfit(k: String?, body: JSONObject?): JSONObject? = subsApi("subfit", "v=3" + (k?.let { "&k=" + URLEncoder.encode(it, "UTF-8") } ?: ""), body, 4_000)?.optJSONObject("fits")
@@ -4761,6 +4782,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // Salen casi al tiro; el aviso solo si la red demora
             ExtSubs.Status.WORKING -> { ui.removeCallbacks(pillSlow); if (!extSilent) ui.postDelayed(pillSlow, 1_200) }
             ExtSubs.Status.READY, ExtSubs.Status.NONE -> {
+                if (s == ExtSubs.Status.NONE) extNo += extId(if (pct == 1) "en" else "es")
                 if (s == ExtSubs.Status.READY || extSilent) hidePill() else { ui.removeCallbacks(pillSlow); showPill("Subtítulos no disponibles para este video", -1); ui.removeCallbacks(pillHide); ui.postDelayed(pillHide, 5_000) }
                 TimingReport.add(this, "subtitulos", JSONObject().put("ok", s == ExtSubs.Status.READY).put("lang", ext.lang ?: if (pct == 1) "en" else "es").put("ms", TimingReport.since(extAskedAt))
                     .put("solos", extSilent).put("fuente", source).put("titulo", req.optString("title").take(80)))
@@ -4800,6 +4822,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (k != null && warm) Bg.thread("subs-pronto") { runCatching { NetSubs.warm(k) } } // al elegir, salen al tiro
         if (k != null && NetSubs.known(k) == null) lifecycleScope.launch {
             withContext(Dispatchers.IO) { NetSubs.list(k) }
+            if (extKey() == k) extLangs(player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }) // deja preguntado si hay español traducido
             if (panel.visibility == View.VISIBLE && extKey() == k) buildPanel()
         }
         lifecycleScope.launch { findEnglish() }

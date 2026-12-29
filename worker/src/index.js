@@ -820,7 +820,7 @@ async function route(req, c) {
   if (path === '/v1/subtr' && req.method === 'POST') {
     const text = await req.text().catch(() => '');
     let body = null;
-    try { body = text.length <= 30_000 ? JSON.parse(text) : null; } catch { body = null; }
+    try { body = text.length <= 200_000 ? JSON.parse(text) : null; } catch { body = null; }
     return json(body ? await subtrPost(c, body) : { ok: false });
   }
 

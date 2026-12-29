@@ -362,6 +362,17 @@ var SubSync = (function () {
     return { cues: cues, first: first, stop: stop };
   }
 
+  // ¿Se puede ofrecer «Español»? Solo inglés: si la API lo puede traducir hoy o ya lo tiene traducido entero. ask(texts|null) → Promise<bool>
+  var trs = {};
+  function askTr(key, dur, ask) {
+    var h = lists[key]; if (!h || h.es.length || !h.en.length || trs[key] != null) return Promise.resolve(false);
+    trs[key] = false;
+    return ask(null).then(function (on) { return on || warm(key).then(function (subs) { var g = guess(subs, 'en', dur)[0]; return g ? ask(g.x.c.map(function (c) { return c.t; })) : false; }); })
+      .then(function (on) { trs[key] = !!on; return !!on; }, function () { return false; });
+  }
+  // Los idiomas que se pueden ofrecer
+  function langs(key) { var h = lists[key]; return !h ? [] : ['es', 'en'].filter(function (l) { return h[l].length || l === 'es' && trs[key] === true; }); }
+
   // o = { key, lang, url (null = no se puede escuchar aparte), master, audio, duration, copy, bytes(url) → Promise<ArrayBuffer>,
   //       translate([frase]) → Promise<{ t: [traducida] } | { off: true }>, pos() → segundo del video,
   //       text(url), allow() → bool, alive() → bool, show({ cues, rate, offset }), shared, share }
@@ -481,6 +492,6 @@ var SubSync = (function () {
   }
 
   function keyOf(type, id, season, episode) { return !/^tt\d+$/.test(id || '') ? null : type === 'series' ? (episode ? 'series/' + id + ':' + season + ':' + episode : null) : 'movie/' + id; }
-  return { find: find, list: list, warm: warm, guess: guess, refine: refine, known: function (k) { return lists[k] || null; }, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
+  return { find: find, list: list, warm: warm, guess: guess, refine: refine, known: function (k) { return lists[k] || null; }, askTr: askTr, langs: langs, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
 })();
 if (typeof window !== 'undefined') window.SubSync = SubSync;

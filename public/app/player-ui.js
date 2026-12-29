@@ -252,6 +252,7 @@ export class PlayerUI {
     if (!alive() || mine.cues) return;
     this.side = null;
     this.outPick = null;
+    this.outLangs = (this.outLangs || []).filter((x) => x !== lang); // no se ofrece de nuevo
     this.outText('Subtítulos no disponibles para este video');
     setTimeout(() => { if (this.outMsg.startsWith('Subtítulos no')) this.outText(''); }, 5000);
     this.renderTracks();

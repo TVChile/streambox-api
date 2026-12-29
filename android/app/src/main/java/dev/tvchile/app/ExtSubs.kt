@@ -56,6 +56,9 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     /** Se cerró el enlace: lo escuchado era de esa copia. */
     fun onLinkClosed() { stop(); copy = ""; tap.forget(); wins.clear() }
 
+    /** Todo el texto en inglés que se traduciría (para saber si ya está traducido). Bloquea. */
+    fun english(k: String, sec: Double): List<String> = prefs().getString("$k|en|$copy|${sec.toInt()}", null)?.substringBefore('|')?.let { NetSubs.cues(it) }.orEmpty()
+        .ifEmpty { SubSync.guess(NetSubs.warm(k), "en", sec).firstOrNull()?.x?.cues.orEmpty() }.map { it.text }
     fun choose(l: String) = choose(l, false)
     private fun choose(l: String, noSpanish: Boolean) {
         stop(); lang = l; src = l

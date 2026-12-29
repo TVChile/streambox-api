@@ -113,12 +113,20 @@ function sane(src, out) {
 function pauseIf(error) {
   if (/4006|neuron|allocation|quota|limit|429|capacity/i.test(error)) st.pauseUntil = /4006|neuron|allocation|quota/i.test(error) ? nextMidnightUtc() : Date.now() + 10 * 60000;
 }
+// La pausa la conocen todas las instancias (29-12: cada una tenía que chocar con el límite para enterarse)
+const sharePause = (c) => (st.pauseUntil - Date.now() > 30 * 60000 ? c.cache.set('ai:pause', st.pauseUntil, st.pauseUntil - Date.now(), st.pauseUntil - Date.now()).catch(() => {}) : null);
+export async function aiOff(c) {
+  if (Date.now() < st.pauseUntil) return true;
+  const until = (await c.cache.get('ai:pause').catch(() => null))?.value || 0;
+  if (until > Date.now()) st.pauseUntil = until;
+  return Date.now() < st.pauseUntil;
+}
 // La misma IA y la misma pausa, para los subtítulos (subtr.js)
 export const aiPaused = () => Date.now() < st.pauseUntil;
 export async function aiRun(c, messages, max) {
   try {
     return await c.env.AI.run(MODEL, { messages, temperature: 0.2, max_completion_tokens: max, chat_template_kwargs: { enable_thinking: false } });
-  } catch (e) { pauseIf(String(e?.message || e)); throw e; }
+  } catch (e) { pauseIf(String(e?.message || e)); await sharePause(c); throw e; }
 }
 
 async function translateBatch(c, items, context) {
@@ -161,7 +169,7 @@ export async function translateDetails(c, type, id, key) {
     await new Promise((r) => setTimeout(r, 300)); // la ficha recién armada termina de guardarse
     const meta = await c.cache.get(key);
     const d = meta?.value;
-    if (!d?.trPending?.length) return;
+    if (!d?.trPending?.length || (await aiOff(c))) return;
     const trKey = `tr1:${type}:${id}`;
     const map = (await c.cache.get(trKey).catch(() => null))?.value || {};
     applyTranslations(d, map);
@@ -185,6 +193,7 @@ export async function translateDetails(c, type, id, key) {
             st.failed++;
             st.lastError = { at: new Date().toISOString(), id, error: String(x.reason?.message || x.reason).slice(0, 200) };
             pauseIf(st.lastError.error);
+            await sharePause(c);
           }
         }
         if (Date.now() < st.pauseUntil) break;
