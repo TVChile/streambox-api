@@ -43,7 +43,12 @@ import kotlin.math.sqrt
 object LatinMix {
     /** Una copia en HLS: dónde está, cómo se pide y (la latina) cómo se llama su audio. */
     class Copy(val url: String, val sources: DataSource.Factory, val audio: String? = null, val english: Boolean = false)
-    class No(message: String) : Exception(message)
+    /** [final]: las copias son distintas de verdad (se recuerda); si no, puede ser pasajero. */
+    class No(message: String, val final: Boolean = false) : Exception(message)
+    /** Una copia con su lista ya leída. */
+    class Opened internal constructor(internal val c: Copy, internal val k: Any, val dur: Double)
+    fun open(c: Copy): Opened { val k = track(c); return Opened(c, k, k.dur) }
+    fun master(c: Copy): String = insist { DataSourceInputStream(c.sources.createDataSource(), DataSpec.Builder().setUri(c.url).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()).use { it.readBytes() } }.toString(Charsets.UTF_8)
 
     private class Seg(val spec: DataSpec, val t: Double, val d: Double)
     private class Track(val init: DataSpec?, val segs: List<Seg>) { val dur get() = segs.last().let { it.t + it.d } }
@@ -52,7 +57,7 @@ object LatinMix {
     /** Esos servidores a ratos responden 502 y a la vuelta entregan bien (GOAT, 29-12): se insiste antes de darse por vencido. */
     internal var pauseMs = 700L
     internal fun <T> insist(f: () -> T): T {
-        for (i in 1..4) try { return f() } catch (e: IOException) { if (Thread.interrupted()) throw e; Thread.sleep(pauseMs * i) }
+        for (i in 1..4) try { return f() } catch (e: IOException) { if (Thread.interrupted() || (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException)) throw e; Thread.sleep(pauseMs * i) }
         return f()
     }
     private fun bytes(c: Copy, spec: DataSpec): ByteArray = insist { DataSourceInputStream(c.sources.createDataSource(), spec).use { it.readBytes() } }
@@ -77,10 +82,10 @@ object LatinMix {
     }
 
     /** El sonido entre [from] y [to] (segundos de la película), a 8 kHz y un canal. */
-    private fun hear(c: Copy, k: Track, from: Double, to: Double): Pcm {
+    private fun hear(c: Copy, k: Track, from: Double, to: Double, got: Map<String, ByteArray>? = null): Pcm {
         val l = k.segs.filter { it.t + it.d > from && it.t < to }
         if (l.isEmpty()) throw No("fuera de la película")
-        val parts = l.map { bytes(c, it.spec) } // de a uno: liviano en todos los equipos (pedido del usuario)
+        val parts = l.map { got?.get(it.spec.uri.toString() + it.spec.position) ?: bytes(c, it.spec) } // de a uno: liviano en todos los equipos (pedido del usuario)
         val mono = Mono(((l.last().t + l.last().d - l[0].t) * RATE).toInt() + RATE)
         val lead: Double
         if (k.init != null) {
@@ -196,21 +201,28 @@ object LatinMix {
      * Cuántos segundos más tarde va [en] que [lat] (hora de la inglesa = hora de la latina + esto). Lanza [No] si no calzan.
      * [say] cuenta cada parte (para el registro).
      */
-    fun offset(lat: Copy, en: Copy, say: (String) -> Unit = {}): Double {
-        val a = track(lat); val b = track(en)
-        if (abs(a.dur - b.dur) > maxOf(25.0, a.dur * 0.006)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min")
-        val found = ArrayList<Double>()
-        for (f in PLACES) {
-            val from = a.dur * f; val near = found.firstOrNull(); val room = if (near == null) 15.0 else 8.0
-            val x = hear(lat, a, from, from + 24); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
-            val y = hear(en, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room)
+    fun offset(lat: Copy, en: Copy, say: (String) -> Unit = {}): Double = offset(open(lat), open(en), 1, say)
+
+    /** [par] > 1: las dos copias se bajan a la vez, y las dos últimas partes también (3 veces más rápido). */
+    fun offset(lat: Opened, en: Opened, par: Int, say: (String) -> Unit = {}): Double {
+        val a = lat.k as Track; val b = en.k as Track
+        if (abs(a.dur - b.dur) > maxOf(25.0, a.dur * 0.006)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min", true)
+        fun <T> go(f: () -> T) = java.util.concurrent.FutureTask(java.util.concurrent.Callable { f() }).also { t -> if (par <= 1) t.run() else Bg.thread("mejor-imagen") { t.run() } }
+        fun <T> out(t: java.util.concurrent.FutureTask<T>): T = try { t.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+        fun at(f: Double, near: Double?): Double {
+            val from = a.dur * f; val room = if (near == null) 15.0 else 8.0
+            // La inglesa se puede ir bajando mientras llega la latina: se sabe más o menos dónde cae (±1 trozo)
+            val early = if (par > 1) go { b.segs.filter { it.t + it.d > from + (near ?: 0.0) - room && it.t < from + (near ?: 0.0) + 24 + room }.let { l -> l.map { s -> go { bytes(en.c, s.spec) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } } else null
+            val x = hear(lat.c, a, from, from + 24, if (par > 1) a.segs.filter { it.t + it.d > from && it.t < from + 24 }.let { l -> l.map { s -> go { bytes(lat.c, s.spec) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } else null); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
+            val y = hear(en.c, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room, early?.let { out(it) })
             val (at, s, z) = place(shape(y.a), sx); val off = y.t0 + at - x.t0
             say("${(f * 100).toInt()}%: ${"%.2f".format(java.util.Locale.ROOT, off)} s (${"%.1f".format(java.util.Locale.ROOT, s)}/${"%.1f".format(java.util.Locale.ROOT, z)})")
-            if (s < 6.5 || s < z * 1.4) throw No("no se parecen")
-            if (near != null && abs(off - near) > 0.3) throw No("cambia a lo largo de la película")
-            found += off
+            if (s < 6.5 || s < z * 1.4) throw No("no se parecen", true)
+            if (near != null && abs(off - near) > 0.3) throw No("cambia a lo largo de la película", true)
+            return off
         }
-        return found.average()
+        val first = at(PLACES[0], null)
+        return (listOf(first) + PLACES.drop(1).map { p -> go { at(p, first) } }.map { out(it) }).average()
     }
     private val PLACES = doubleArrayOf(0.3, 0.62, 0.88)
     private const val PIECE = 24 * FPS

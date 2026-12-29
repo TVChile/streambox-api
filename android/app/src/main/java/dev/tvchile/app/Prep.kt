@@ -324,7 +324,7 @@ object Prep {
         val item = itemKey(req)
         if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
             windowHosts[item] = java.lang.ref.WeakReference(ctx)
-        if (req.optBoolean("ficha")) registerFicha(ctx, item)
+        if (req.optBoolean("ficha")) { registerFicha(ctx, item); if (ctx is android.app.Activity) MixPrep.host(ctx, item, req) }
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
@@ -339,7 +339,7 @@ object Prep {
             pendingWindow.remove(item)?.takeIf { r == null || (it.optJSONObject("cinecalidad") != null && r.sourceId != MIFUENTE && r.sourceId != "netmirror") }
                 ?.let { windowNow(ctx.applicationContext, item, it, req); return }
         }
-        ready[item]?.let { r -> if (now - r.at < FRESH_MS) { if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
+        ready[item]?.let { r -> if (now - r.at < FRESH_MS) { MixPrep.kick(item, r); if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
         started[item]?.let { if (now - it < FRESH_MS) { if (wants && item in running) wantPrecache[item] = req.optDouble("start", 0.0); return } }
         precached.remove(item)
         // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preguntar a la API ni a las fuentes.
@@ -367,6 +367,7 @@ object Prep {
                 val warm = if (good) lastGood(app, item) else null
                 if (warm != null) {
                     ready[item] = warm
+                    MixPrep.kick(item, warm)
                     if (!stale(g) && wantsBytes(req, item)) doPrecache(app, item, warm, startOf(req, item), g)
                 } else run(app, req, item, g)
             } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
@@ -416,6 +417,7 @@ object Prep {
         val seen = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it).optLong("t") }.getOrNull() } ?: 0L
         if (seen >= since) return
         ready[item] = win
+        MixPrep.kick(item, win)
     }
 
     private fun run(ctx: Context, req: JSONObject, item: String, g: Int = gen.get()) {

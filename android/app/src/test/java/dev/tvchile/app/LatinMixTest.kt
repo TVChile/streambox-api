@@ -63,7 +63,7 @@ class LatinMixTest {
         VoiceDirect.decoder = { s, pcm -> ff(adts(s.csd, s.count, s::frame), pcm) }
         val (lat, ref, ua, en, want) = p.split('|')
         val log = ArrayList<String>(); val t = System.currentTimeMillis()
-        val off = LatinMix.offset(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(mapOf("Referer" to ref))), LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)) { log += it }
+        val off = LatinMix.offset(LatinMix.open(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(mapOf("Referer" to ref)))), LatinMix.open(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)), System.getProperty("mezclaPar")?.toIntOrNull() ?: 3) { log += it }
         println("MEZCLA $off · $log · ${System.currentTimeMillis() - t} ms")
         assertEquals(want.toDouble(), off, 0.12)
     }
@@ -197,6 +197,28 @@ class LatinMixTest {
         }
         val was = LatinMix.pauseMs; LatinMix.pauseMs = 5
         try { assertTrue(LatinMix.speed(LatinMix.Copy("http://127.0.0.1:${srv.port}/master.m3u8", OkDataSource.Factory()), 0.1) > 0) } finally { LatinMix.pauseMs = was; srv.close() }
+    }
+    /** Encontrada mientras se miraba la ficha: al tocar Reproducir se parte de una con ella (sin pedir nada a la API). */
+    @Test fun parteDeUnaConLaMejorImagen() {
+        var port = 0
+        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
+        port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            org.robolectric.shadows.ShadowLog.reset()
+            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
+            val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
+            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""))
+            assertTrue("sin wifi en la prueba", MixPrep.on(ctx))
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper()); val t = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < t && pos(act) < 3_000) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
+            val d = "pos=${pos(act)} errores=${f(act, "playErrors")} pedidos=${srv.paths}"
+            assertTrue("no partió · $d", pos(act) >= 3_000); assertTrue("no es la mejor imagen · $d", g(f(act, "link")!!, "mix") != null)
+            assertTrue("preguntó a la API · $d", srv.paths.none { it.contains("/play") }); assertEquals("latina", f(act, "sourceId"))
+            c.pause().stop().destroy()
+        } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
     }
     @Test fun relevoSinCorte() = mezcla(900, false, relevo = true)
     @Test fun relevoSinCorteAtras() = mezcla(-1900, false, relevo = true)

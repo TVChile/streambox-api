@@ -357,10 +357,10 @@ object CineCalidad {
     @SuppressLint("SetJavaScriptEnabled")
     /** 15-12 (embed69): Vidhide y Voe también se abren aquí: la página `page` en la ventana escondida y el primer pedido
      *  que cumpla `isVideo` (su lista de video) se atrapa con su Referer/Origin. Se usa siempre con el User-Agent [UA]. */
-    internal fun captureVideo(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean): Pair<String, Map<String, String>>? {
+    internal fun captureVideo(a: Activity, page: String, referer: String, stop: () -> Boolean = { false }, isVideo: (String) -> Boolean): Pair<String, Map<String, String>>? {
         warmEngine(a)
         // Una sola ventana escondida a la vez (en una TV lenta, dos navegadores juntos la traban)
-        return synchronized(windowLock) { runBlocking { capture(a, page, referer, isVideo, follow = true) } }
+        return synchronized(windowLock) { runBlocking { if (stop()) null else capture(a, page, referer, isVideo, follow = true, stop = stop) } }
     }
 
     private suspend fun capture(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean, follow: Boolean = false, stop: () -> Boolean = { false }): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {

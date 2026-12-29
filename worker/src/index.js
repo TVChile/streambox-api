@@ -54,6 +54,7 @@ import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
 import { subfitGet, subfitPost } from './subfit.js';
+import { mixfitGet, mixfitPost } from './mixfit.js';
 import { subtrPost, subtrStatus } from './subtr.js';
 import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
@@ -814,6 +815,15 @@ async function route(req, c) {
     let body = null;
     try { body = text.length <= 2_000 ? JSON.parse(text) : null; } catch { body = null; }
     return json(body ? await subfitPost(c, body, q) : { ok: false });
+  }
+
+  // Copias en inglés de mejor imagen ya calzadas (mixfit.js, 29-12)
+  if (path === '/v1/mixfit') {
+    if (req.method !== 'POST') { const r = await mixfitGet(c, q); return r.error ? fail(400, 'bad_request', 'Falta la clave') : json(r); }
+    const text = await req.text().catch(() => '');
+    let body = null;
+    try { body = text.length <= 2_000 ? JSON.parse(text) : null; } catch { body = null; }
+    return json(body ? await mixfitPost(c, body) : { ok: false });
   }
 
   // Subtítulos en inglés → español latino, de a pedazos (subtr.js, 29-12)

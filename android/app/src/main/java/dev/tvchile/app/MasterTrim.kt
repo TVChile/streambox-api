@@ -26,9 +26,11 @@ import java.net.URL
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
  */
 object MasterTrim {
+    /** Listas que parten en una calidad fija (bits por segundo): la copia de mejor imagen, en 1080p (MixPrep). */
+    val startAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     // El reproductor parte suponiendo 4 Mb/s × 0,7 (PlayerActivity.START_BPS): la calidad ≤ 2,8 Mb/s (como VideoStart).
     // 16-12: si el servidor ya se midió (HostSpeed), lo que de verdad entregó × 0,7: la misma que elige el reproductor
-    private fun pickBps(base: String) = (HostSpeed.startBps(base, PlayerActivity.START_BPS) * 0.7).toLong()
+    private fun pickBps(base: String) = startAt[base] ?: (HostSpeed.startBps(base, PlayerActivity.START_BPS) * 0.7).toLong()
     private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
     private val SPAIN = Regex("""castell|españa|espana|spain|castilian|european|es[-_]es\b|ib[eé]ric""", RegexOption.IGNORE_CASE)
     private val AUDIO_CODEC = Regex("""^(mp4a|ac-3|ec-3|ac-4|opus|flac|mp3|\.mp3|mhm1|mha1|dts|alac|vorbis)""", RegexOption.IGNORE_CASE)

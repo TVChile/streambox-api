@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 603
-        versionName = "1.9.563"
+        versionCode = 604
+        versionName = "1.9.564"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -127,6 +127,7 @@ tasks.withType<Test>().configureEach {
     (project.findProperty("memoria") as String?)?.let { systemProperty("memoria", it) }
     (project.findProperty("subsync") as String?)?.let { systemProperty("subsync", it) } // 28-12: audio real para SubSyncTest
     (project.findProperty("mezcla") as String?)?.let { systemProperty("mezcla", it) } // 29-12: copias de verdad para LatinMixTest
+    (project.findProperty("mezclaPar") as String?)?.let { systemProperty("mezclaPar", it) }
 }
 
 // 10-12: deja el jar de Android para Robolectric en android/.robo (lo usa scripts/preparar-android.sh: compilar no lo
