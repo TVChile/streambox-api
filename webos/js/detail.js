@@ -144,6 +144,7 @@ var Detail = (function () {
     })(0);
     $('dMeta').innerHTML = Cat.badgesHtml(d);
     $('dTags').innerHTML = Cat.factsHtml(d);
+    var sn = soonNow(); $('dSoon').textContent = sn ? sn.line : ''; $('dSoon').classList.toggle('hidden', !sn);
     sizes();
     fitOverview(d.overview || '');
     buildButtons();
@@ -168,6 +169,8 @@ var Detail = (function () {
     }
   }
 
+  // 29-12 (como Apple TV): el próximo capítulo, si todavía no se estrena
+  function soonNow() { return d.soon && d.soon.at > Date.now() ? d.soon : null; }
   function isSeries() { return d.type === 'series' && d.seasons.length > 0; }
 
   // Medidas (disneySizes)
@@ -177,6 +180,7 @@ var Detail = (function () {
     $('dTitle').style.fontSize = sp(44, 22) + 'px';
     var meta = $('dMeta'); meta.style.fontSize = sp(17, 13) + 'px'; meta.style.marginTop = u(22) + 'px';
     var tags = $('dTags'); tags.style.fontSize = sp(15, 13) + 'px'; tags.style.marginTop = u(7) + 'px';
+    var so = $('dSoon'); so.style.fontSize = sp(16, 13) + 'px'; so.style.marginTop = u(12) + 'px';
     var ov = $('dOverview'); ov.style.fontSize = sp(19, 15) + 'px'; ov.style.width = Math.min(u(560), W * 0.5) + 'px'; ov.style.marginTop = u(20) + 'px';
     $('dResume').style.marginTop = u(30) + 'px'; $('dResText').style.fontSize = sp(15, 13) + 'px';
     $('dHead').style.paddingLeft = LEFT + 'px'; $('dPanel').style.paddingLeft = LEFT + 'px';
@@ -309,6 +313,14 @@ var Detail = (function () {
       img.src = e.thumbnail || fb || '';
       strip.appendChild(el); items.push({ el: el, e: e, current: e.episode === cur0 });
     });
+    var sn = soonNow(), last = Math.max.apply(null, d.seasons.map(function (x) { return x.number; }));
+    if (sn && s.number > 0 && s.number === last) {
+      var se = document.createElement('div'); se.className = 'dEp';
+      se.innerHTML = '<div class="dEpFrame"><img alt=""><div class="dEpKick">PRÓXIMAMENTE</div></div><div class="dEpTitle">' + Cat.esc(sn.title) + '</div><div class="dEpOv">' + Cat.esc(sn.day) + '</div>';
+      var si = se.querySelector('img'); si.onerror = function () { si.style.visibility = 'hidden'; };
+      if (fb) si.src = fb; else si.style.visibility = 'hidden';
+      strip.appendChild(se); items.push({ el: se, e: null });
+    }
     var at = cur0 > 0 ? s.episodes.map(function (e) { return e.episode; }).indexOf(cur0) : 0;
     if (reposition) sIdx = Math.max(0, at);
     else sIdx = Math.min(sIdx, items.length - 1);
@@ -466,7 +478,7 @@ var Detail = (function () {
         else { go(0); return true; }
       } else if (k === 'ok') {
         var it = items[sIdx]; if (!it) return true;
-        if (itemKind === 'ep') play(it.e.season, it.e.episode, it.current ? (Cat.cwOf(d.id) || {}).pos || 0 : 0);
+        if (itemKind === 'ep') { if (it.e) play(it.e.season, it.e.episode, it.current ? (Cat.cwOf(d.id) || {}).pos || 0 : 0); }
         else App.go('detail', { type: it.c.type, id: it.c.id });
       } else if (k !== 'down') return false;
     } else if (zone === 'panel') {

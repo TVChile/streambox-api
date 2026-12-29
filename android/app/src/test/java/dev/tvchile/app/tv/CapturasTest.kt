@@ -1164,6 +1164,28 @@ class CapturasTest {
         guardar(a, "tv-ficha-serie-episodios")
     }
 
+    // 29-12: «PRÓXIMAMENTE» como Apple TV (la línea de arriba y la tarjeta al final), con lo guardado en binario
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaProximamente() {
+        val a = abrir(DetailActivity::class.java, ficha("series", "tt13918446"), 7)
+        guardar(a, "tv-ficha-proximamente")
+        a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.actions).getChildAt(0).requestFocus()
+        repeat(2) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN)); esperar(2) }
+        val strip = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.strip)
+        strip.findViewHolderForAdapterPosition(strip.adapter!!.itemCount - 1)!!.itemView.apply { requestFocus(); performClick() } // no hace nada
+        esperar(3); guardar(a, "tv-ficha-proximamente-episodios")
+        val d = kotlinx.coroutines.runBlocking { Api.details("series", "tt13918446") }
+        val f = File.createTempFile("ficha", ".bin"); BinCache.writeDetails(f, d, "x")
+        org.junit.Assert.assertEquals(d.soon, BinCache.readDetails(f)!!.second.soon); org.junit.Assert.assertNotNull(d.soonNow())
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaProximamente() {
+        val a = abrir(PhoneDetailActivity::class.java, ficha("series", "tt13918446"))
+        guardar(a, "cel-ficha-proximamente")
+        a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list).scrollBy(0, (700 * a.resources.displayMetrics.density).toInt())
+        esperar(4); guardar(a, "cel-ficha-proximamente-episodios")
+    }
+
     @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
     @Test fun tvAngostoFichaSerieEpisodios() {
         val a = abrir(DetailActivity::class.java, ficha("series", "tt0903747"), 7)

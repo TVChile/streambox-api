@@ -20,6 +20,8 @@
                 android:gravity="center" android:textColor="#E6E8EC" android:textSize="15sp" android:maxLines="1"/>
             <TextView android:id="@+id/genres" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                 android:gravity="center" android:textColor="#E6E6EA" android:textSize="15sp" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/soonLine" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:gravity="center" android:textColor="#FFFFFF" android:textSize="16sp" android:visibility="gone"/>
         </LinearLayout>
     </FrameLayout>
     <!-- Botón principal, a todo el ancho -->

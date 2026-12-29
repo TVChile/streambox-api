@@ -110,7 +110,13 @@ object Api {
         val pend: Boolean = false,
         // 15-12: carátula vertical SIN texto (key art de TMDB) para la portada y la ficha del celular
         val keyArt: String? = null,
-    )
+        // 29-12: el próximo capítulo por estrenar («PRÓXIMAMENTE», como Apple TV); nunca va entre los episodios
+        val soon: Soon? = null,
+    ) {
+        /** El próximo capítulo si todavía no se estrena (una ficha guardada puede ser de antes del estreno). */
+        fun soonNow(): Soon? = soon?.takeIf { it.at > System.currentTimeMillis() }
+    }
+    data class Soon(val title: String, val day: String, val line: String, val at: Long)
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
     suspend fun ensureConfig(ctx: Context) = withContext(Dispatchers.IO) {
@@ -718,6 +724,7 @@ object Api {
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
             items(o.optJSONArray("related")), o.has("related"), o.optBoolean("pend"),
             text(o, "keyArt"),
+            o.optJSONObject("soon")?.let { Soon(it.optString("title"), it.optString("day"), it.optString("line"), it.optLong("at")) },
         )
     }
 

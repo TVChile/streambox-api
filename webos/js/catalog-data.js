@@ -176,6 +176,7 @@ var Cat = (function () {
       language: o.language || null, originalTitle: o.originalTitle || null, released: o.released || null,
       creators: o.creators || [], status: o.status || null, episodes: o.episodes || null, backPick: o.backPick || null,
       related: items(o.related && o.related.items ? o.related.items : o.related),
+      soon: o.soon || null, // 29-12: el próximo capítulo («PRÓXIMAMENTE»)
       pend: !!o.pend // 12-12: la API todavía la está traduciendo (algo salió en inglés)
     };
   }

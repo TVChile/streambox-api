@@ -268,6 +268,8 @@ class DetailActivity : FragmentActivity() {
         CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true, dark = detail.logoDark && detail.logo != null) { !isFinishing }
         findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
         findViewById<TextView>(R.id.tags).text = CatalogUi.factsLine(detail)
+        // 29-12 (demo «como Apple TV»): cuándo llega el próximo capítulo
+        findViewById<TextView>(R.id.soonLine).apply { val s = detail.soonNow(); text = s?.line ?: ""; visibility = if (s == null) View.GONE else View.VISIBLE }
         findViewById<TextView>(R.id.overview).apply {
             visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
             // 1.9.219 (pedido del usuario: «cortar en una coma es más peligroso»): primero una frase ENTERA (hasta su
@@ -440,7 +442,7 @@ class DetailActivity : FragmentActivity() {
         val progress = if (cw != null && dur > 0) (cw.optDouble("pos", 0.0) / dur).toFloat() else 0f
         val keep = if (reposition) null else strip.layoutManager?.onSaveInstanceState()
         val focused = if (reposition) -1 else strip.focusedChild?.let { strip.getChildAdapterPosition(it) } ?: -1
-        val ad = EpisodesAdapter(s.episodes, current, progress)
+        val ad = EpisodesAdapter(s.episodes, current, progress, detail.soonNow()?.takeIf { s.number > 0 && s.number == detail.seasons.maxOf { x -> x.number } })
         strip.adapter = ad
         // 10-12 («sigue faltando fluidez en TV box lentas»): las tarjetas de episodio que van apareciendo al ir a la derecha
         // se dejan armadas de antemano, de a una con la pantalla libre (antes se armaban desde el XML en plena flecha)
@@ -495,6 +497,7 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
         // Pegada a las etiquetas y en blanco puro (pedido del usuario)
         findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); setTextColor(0xFFFFFFFF.toInt()); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(7f).toInt()) }
+        findViewById<TextView>(R.id.soonLine).apply { textSize = sp(16f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(12f).toInt()) }
         findViewById<TextView>(R.id.overview).apply {
             textSize = sp(19f, 15f); setLineSpacing(0f, 1.25f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) // un poco más gruesa (pedido del usuario)
@@ -894,11 +897,12 @@ class DetailActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private inner class EpisodesAdapter(val list: List<Api.Episode>, val current: Int, val progress: Float) : RecyclerView.Adapter<EpisodesAdapter.VH>() {
+    private inner class EpisodesAdapter(val list: List<Api.Episode>, val current: Int, val progress: Float, val soon: Api.Soon?) : RecyclerView.Adapter<EpisodesAdapter.VH>() {
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
             val frame: View = v.findViewById(R.id.epFrame); val thumb: ImageView = v.findViewById(R.id.epThumb)
             val num: TextView = v.findViewById(R.id.epNum); val track: View = v.findViewById(R.id.epTrack); val bar: View = v.findViewById(R.id.epBar)
             val title: TextView = v.findViewById(R.id.epTitle); val overview: TextView = v.findViewById(R.id.epOverview)
+            val kick: View = v.findViewById(R.id.epKick)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -907,22 +911,23 @@ class DetailActivity : FragmentActivity() {
             val w = dp(if (roomy) 400 else 330) // un poco más grandes (pedido del usuario)
             v.layoutParams = v.layoutParams.apply { width = w }
             v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 }; clipToOutline = true } // el del XML solo vale desde Android 12
+            if (android.os.Build.VERSION.SDK_INT >= 26) v.defaultFocusHighlightEnabled = false // 29-12: sin el rectángulo gris de Android (el foco lo marca el anillo)
             val h = VH(v)
             // 07-12: las escuchas se arman UNA vez por tarjeta (antes, dos nuevas cada vez que un episodio aparecía al
             // deslizar); leen el episodio que muestra ahora (guardado en la vista)
             v.setOnFocusChangeListener { _, has ->
-                val e = v.getTag(R.id.epTitle) as? Api.Episode ?: return@setOnFocusChangeListener
-                val on = e.episode == current
+                val e = v.getTag(R.id.epTitle) as? Api.Episode // null = «PRÓXIMAMENTE»: se puede enfocar, no se prepara
+                val on = e != null && e.episode == current
                 // 1.9.189: el foco quieto 0,9 s sobre un episodio lo deja preparado (si se elige, parte al instante)
                 v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
-                if (has) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
+                if (has && e != null) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
                     .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
                 h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
                 v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).withLayer().start()
             }
             v.setOnClickListener {
-                val e = v.getTag(R.id.epTitle) as? Api.Episode ?: return@setOnClickListener
                 if (level == 0) { go(1); return@setOnClickListener } // con el dedo sobre lo que se asoma: primero se abre
+                val e = v.getTag(R.id.epTitle) as? Api.Episode ?: return@setOnClickListener
                 val resume = if (e.episode == current) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0
                 PlayLauncher.playEpisode(this@DetailActivity, detail, e.season, e.episode, resume)
             }
@@ -930,6 +935,13 @@ class DetailActivity : FragmentActivity() {
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
+            val s = soon.takeIf { position == list.size }
+            h.kick.visibility = if (s != null) View.VISIBLE else View.GONE; h.num.visibility = if (s != null) View.GONE else View.VISIBLE
+            if (s != null) {
+                h.title.text = s.title; h.overview.text = s.day; h.track.visibility = View.GONE
+                h.thumb.loadFade(epFallback, null); h.itemView.setTag(R.id.epTitle, null)
+                return
+            }
             val e = list[position]
             h.num.text = e.episode.toString()
             h.title.text = e.title
@@ -947,7 +959,7 @@ class DetailActivity : FragmentActivity() {
             h.itemView.removeCallbacks(h.itemView.getTag(R.id.prepTag) as? Runnable) // 07-12: un episodio que ya no está no se prepara
         }
 
-        override fun getItemCount() = list.size
+        override fun getItemCount() = list.size + if (soon != null) 1 else 0
     }
 
 

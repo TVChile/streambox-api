@@ -133,6 +133,7 @@ export async function editOf(c, type, id) {
 export function airedOnly(d, now = Date.now()) {
   if (!d?.seasons?.length) return d;
   let future = false, changed = false;
+  const coming = [];
   const seasons = [];
   for (const s of d.seasons) {
     const eps = [];
@@ -143,7 +144,11 @@ export function airedOnly(d, now = Date.now()) {
       const h = /T0([45]):00:00/.exec(e.released || '');
       if (h) at -= Number(h[1]) * 3600e3;
       const generic = !e.title || GENERIC_EPISODE.test(e.title);
-      if (at > now || (Number.isNaN(at) && future && generic)) { future = changed = true; continue; }
+      if (at > now || (Number.isNaN(at) && future && generic)) {
+        future = changed = true;
+        if (at > now && s.number > 0) coming.push({ season: s.number, episode: e.episode, title: generic ? null : e.title, at });
+        continue;
+      }
       const name = generic ? `Episodio ${e.episode}` : e.title;
       if (name !== e.title) changed = true;
       eps.push(name !== e.title ? { ...e, title: name } : e);
@@ -151,7 +156,32 @@ export function airedOnly(d, now = Date.now()) {
     if (eps.length) seasons.push({ ...s, episodes: eps });
   }
   // Si no quedara ninguno (fechas malas), se deja como estaba
-  return changed && seasons.length ? { ...d, seasons } : d;
+  if (!changed || !seasons.length) return d;
+  const out = { ...d, seasons };
+  const next = soonOf(coming, seasons, now);
+  if (next) out.soon = next;
+  return out;
+}
+
+// 29-12 («deberían aparecer pero como próximamente»; de las demos eligió «como Apple TV»): el próximo capítulo va APARTE
+// (`soon`, nunca entre los episodios: las apps de antes lo reproducirían), con los textos listos para mostrar: una línea
+// para arriba («Un episodio nuevo cada domingo») y la tarjeta del final de la lista. Solo si faltan 120 días o menos.
+const clDay = new Intl.DateTimeFormat('es-CL', { timeZone: 'America/Santiago', weekday: 'long', day: 'numeric', month: 'long' });
+function soonOf(coming, seasons, now) {
+  coming.sort((a, b) => a.at - b.at || a.season - b.season || a.episode - b.episode);
+  const n = coming[0];
+  if (!n || n.at - now > 120 * 86400e3) return null;
+  const p = Object.fromEntries(clDay.formatToParts(n.at).map((x) => [x.type, x.value]));
+  const day = `${p.weekday} ${p.day} de ${p.month}`;
+  const premiere = !seasons.some((s) => s.number === n.season);
+  const same = coming.filter((x) => x.season === n.season && Math.abs(x.at - n.at) < 12 * 3600e3).length > 1;
+  const weekly = !same && n.at - now < 8 * 86400e3 && coming.some((x) => x.season === n.season && Math.abs(x.at - n.at - 7 * 86400e3) < 12 * 3600e3);
+  return {
+    season: n.season, episode: n.episode, at: n.at,
+    title: premiere ? `Temporada ${n.season}` : n.title || `Episodio ${n.episode}`,
+    day: day[0].toUpperCase() + day.slice(1),
+    line: premiere ? `La temporada ${n.season} llega el ${day}` : weekly ? `Un episodio nuevo cada ${p.weekday}` : same ? `Nuevos episodios el ${day}` : `Nuevo episodio el ${day}`,
+  };
 }
 
 export async function withEdit(c, d) {

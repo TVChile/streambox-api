@@ -196,6 +196,8 @@ class PhoneDetailActivity : ComponentActivity() {
         CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true, dark = detail.logoDark) { !isFinishing && !isDestroyed }
         header.findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
         header.findViewById<TextView>(R.id.genres).apply { text = detail.genres.take(3).joinToString("  •  "); visibility = if (detail.genres.isEmpty()) View.GONE else View.VISIBLE }
+        // 29-12 (demo «como Apple TV»): cuándo llega el próximo capítulo
+        header.findViewById<TextView>(R.id.soonLine).apply { val s = detail.soonNow(); text = s?.line ?: ""; visibility = if (s == null) View.GONE else View.VISIBLE }
         header.findViewById<TextView>(R.id.overview).apply {
             text = shortOverview(detail.overview); visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
@@ -400,11 +402,13 @@ class PhoneDetailActivity : ComponentActivity() {
     // carátulas similares de a 3 por fila o los detalles)
     private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private var eps: List<Api.Episode> = emptyList()
+        private var soon: Api.Soon? = null // «PRÓXIMAMENTE», al final de la última temporada
         private var cw: JSONObject? = null
         private var shown = Tab.EPISODES
         init { load() }
 
-        private fun load() { shown = tab; eps = if (tab == Tab.EPISODES) season?.episodes ?: emptyList() else emptyList(); cw = cw() }
+        private fun load() { shown = tab; eps = if (tab == Tab.EPISODES) season?.episodes ?: emptyList() else emptyList(); cw = cw()
+            soon = detail.soonNow()?.takeIf { eps.isNotEmpty() && season!!.number > 0 && season!!.number == detail.seasons.maxOf { s -> s.number } } }
         fun refresh() { load(); header.findViewById<View>(R.id.seasonBtn).visibility = if (tab == Tab.EPISODES && season != null) View.VISIBLE else View.GONE; notifyDataSetChanged() }
         fun isPoster(position: Int) = position > 0 && shown == Tab.SIMILAR
 
@@ -419,15 +423,15 @@ class PhoneDetailActivity : ComponentActivity() {
 
         override fun getItemViewType(position: Int) = when {
             position == 0 -> 0
-            shown == Tab.EPISODES -> 1
+            shown == Tab.EPISODES -> if (position > eps.size) 4 else 1
             shown == Tab.SIMILAR -> 2
             else -> 3
         }
-        override fun getItemCount() = 1 + when (shown) { Tab.EPISODES -> eps.size; Tab.SIMILAR -> similar.size; Tab.DETAILS -> 1 }
+        override fun getItemCount() = 1 + when (shown) { Tab.EPISODES -> eps.size + (if (soon != null) 1 else 0); Tab.SIMILAR -> similar.size; Tab.DETAILS -> 1 }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = when (viewType) {
             0 -> Head(header)
-            1 -> Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false).apply { findViewById<View>(R.id.thumbBox).clipToOutline = true })
+            1, 4 -> Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false).apply { findViewById<View>(R.id.thumbBox).clipToOutline = true })
             2 -> {
                 // 3 carátulas por fila, con 16 dp a los lados y 8 entre ellas
                 val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false).apply { clipToOutline = true }
@@ -456,8 +460,18 @@ class PhoneDetailActivity : ComponentActivity() {
                         startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
                     }
                 }
-                is Ep -> bindEp(h, eps[position - 1])
+                is Ep -> eps.getOrNull(position - 1)?.let { bindEp(h, it) } ?: soon?.let { bindSoon(h, it) }
             }
+        }
+
+        private fun bindSoon(h: Ep, s: Api.Soon) {
+            h.itemView.findViewById<View>(R.id.epKick).visibility = View.VISIBLE
+            h.itemView.findViewById<View>(R.id.epPlay).visibility = View.GONE
+            h.title.text = s.title
+            h.sub.text = s.day; h.sub.setTextColor(0xFFC8C8CC.toInt()); h.sub.typeface = android.graphics.Typeface.DEFAULT; h.sub.visibility = View.VISIBLE
+            h.overview.visibility = View.GONE; h.track.visibility = View.GONE
+            h.thumb.loadFade(epFallback, null)
+            h.itemView.isClickable = false; h.itemView.isFocusable = false; h.itemView.background = null
         }
 
         private fun bindEp(h: Ep, e: Api.Episode) {

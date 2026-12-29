@@ -73,6 +73,7 @@ internal object BinCache {
         list(d.creators); s(d.status); writeInt(d.episodeCount ?: 0); list(d.backdrops); s(d.backPick)
         writeBoolean(d.edited); writeBoolean(d.logoDark); items(d.related); writeBoolean(d.hasRelated)
         s(d.keyArt) // 15-12: al final (las guardadas antes no lo traen y se leen igual)
+        d.soon.let { writeBoolean(it != null); if (it != null) { s(it.title); s(it.day); s(it.line); writeLong(it.at) } } // 29-12: igual, al final
     }
     fun readDetails(f: File): Pair<String?, Api.Details>? = read(f) {
         if (readInt() != DET_MAGIC) return@read null
@@ -93,9 +94,10 @@ internal object BinCache {
         val episodeCount = readInt().takeIf { it > 0 }; val backdrops = list(); val backPick = s()
         val edited = readBoolean(); val logoDark = readBoolean(); val related = items(); val hasRelated = readBoolean()
         val keyArt = if (available() > 0) s() else null
+        val soon = if (available() > 0 && readBoolean()) Api.Soon(s() ?: "", s() ?: "", s() ?: "", readLong()) else null
         etag to Api.Details(id, type, title, year, poster, backdrop, logo, overview, genres, rating, runtime, cast, trailer, seasons,
             directors, age, studio, countries, language, originalTitle, released, creators, status, episodeCount, backdrops,
-            backPick, edited, logoDark, related, hasRelated, keyArt = keyArt)
+            backPick, edited, logoDark, related, hasRelated, keyArt = keyArt, soon = soon)
     }
 
     // ---------- Lista de canales (1.9.277): se leía como JSON (~46 KB) en cada apertura de En vivo ----------

@@ -48,6 +48,9 @@
         <TextView android:id="@+id/tags" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="12dp" android:textColor="#D6D8DD" android:textSize="16sp" android:maxLines="1" android:includeFontPadding="false"
             android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
+        <TextView android:id="@+id/soonLine" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:textColor="#FFFFFF" android:textSize="16sp" android:maxLines="1" android:includeFontPadding="false"
+            android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1" android:visibility="gone"/>
         <TextView android:id="@+id/overview" android:layout_width="560dp" android:layout_height="wrap_content"
             android:layout_marginTop="14dp" android:textColor="#F4F4F6" android:textSize="18sp" android:lineSpacingMultiplier="1.28"
             android:maxLines="2" android:ellipsize="end" android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
