@@ -104,6 +104,17 @@ object VideoStart {
         override fun close() = inner.close()
     }
 
+    /** Deja en el disco una lista de trozos que el reproductor ya leyó de internet (0 pedidos). */
+    fun saveList(ctx: Context, uri: String, text: String) {
+        if (fullyCached(ctx, uri)) return
+        runCatching {
+            val bytes = text.toByteArray()
+            val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory { androidx.media3.datasource.ByteArrayDataSource(bytes) }.createDataSource()
+            cache(ctx).removeResource(uri) // un pedazo de otra vez no se mezcla
+            CacheWriter(ds, DataSpec(Uri.parse(uri)), null, null).cache()
+        }.onFailure { Log.w(TAG, "lista: ${it.message}") }
+    }
+
     /** ¿Este trozo está ENTERO en el disco? (se sabe su largo y está todo) */
     fun fullyCached(ctx: Context, uri: String): Boolean {
         val c = cache(ctx)

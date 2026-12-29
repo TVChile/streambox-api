@@ -172,6 +172,17 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             }
         }
         if (segs.isEmpty()) return
+        // 29-12: la lista queda en el disco: al volver a abrir el mismo enlace, los trozos tienen la MISMA dirección (varios
+        // servidores ponen una clave nueva en cada lista) y lo ya bajado se reconoce
+        if (!gentle && text.contains("#EXT-X-ENDLIST")) runCatching { segPool.execute {
+            VideoStart.saveList(ctx, uri, text)
+            // Lo que ya estaba en el disco dice cuánto pesa el video (cuántos minutos caben) sin tener que bajar nada antes
+            if (!wrote.containsKey(uri)) {
+                var b = 0L; var d = 0L
+                for (sg in segs) if (sg.durMs > 0 && cached(sg.uri)) { b += VideoStart.cache(ctx).getCachedBytes(sg.uri, 0, Long.MAX_VALUE); d += sg.durMs }
+                if (d > 0) wrote.putIfAbsent(uri, longArrayOf(b, d))
+            }
+        } }
         lists[uri] = segs
         order.remove(uri); order.addLast(uri)
         while (order.size > 2) lists.remove(order.removeFirst())
@@ -269,28 +280,44 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
                 segs.firstOrNull { it.startMs >= from && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && !gaveUp(it.uri) }?.let { k to it }
             }.minByOrNull { it.second.startMs } ?: break
-            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
-            inflight[next.uri] = w to next.startMs
-            fetching[next.uri] = java.util.concurrent.CountDownLatch(1)
+            launch(next, key)
             launched = true
-            runCatching { segPool.execute {
-                try {
-                    val t0 = System.nanoTime() / 1_000_000 // reloj que corre también en las pruebas
-                    val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(next.uri) }.isSuccess
-                    val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
-                    val took = System.nanoTime() / 1_000_000 - t0
-                    if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
-                    if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
-                } finally {
-                    fetching.remove(next.uri)?.countDown()
-                    inflight.remove(next.uri)
-                    synchronized(wake) { wake.notifyAll() } // se libera un lugar: el siguiente trozo parte ya
-                }
-            } }.onFailure { inflight.remove(next.uri) }
+        }
+        // 29-12 («al salirme de la app y volver se perdió la precarga»): lo que el reproductor bajó él mismo está solo en su
+        // memoria: al volver a abrir quedaba un hueco justo donde se iba y la barra no mostraba nada de lo que seguía. Cuando
+        // ya no falta nada por delante, se baja también ese tramo (de a uno; solo con wifi o cable)
+        if (!launched && inflight.isEmpty() && fillGap()) {
+            val seg = lists.values.toList().mapNotNull { segs ->
+                segs.firstOrNull { it.startMs + it.durMs > positionMs && it.startMs < until && !cached(it.uri) && !busy(it.uri) && !gaveUp(it.uri) }
+            }.minByOrNull { it.startMs }
+            if (seg != null) { launch(seg); launched = true }
         }
         // Con trozos en camino no se espera los 2 s de siempre: se despierta apenas termine uno
         return launched
     }
+
+    // Baja un trozo HLS entero al disco, por su propia conexión
+    private fun launch(next: Seg, key: String? = null) {
+        val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
+        inflight[next.uri] = w to next.startMs
+        fetching[next.uri] = java.util.concurrent.CountDownLatch(1)
+        runCatching { segPool.execute {
+            try {
+                val t0 = System.nanoTime() / 1_000_000 // reloj que corre también en las pruebas
+                val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(next.uri) }.isSuccess
+                val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
+                val took = System.nanoTime() / 1_000_000 - t0
+                if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
+                if (key != null && got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
+            } finally {
+                fetching.remove(next.uri)?.countDown()
+                inflight.remove(next.uri)
+                synchronized(wake) { wake.notifyAll() } // se libera un lugar: el siguiente trozo parte ya
+            }
+        } }.onFailure { inflight.remove(next.uri) }
+    }
+
+    private fun fillGap() = !gentle && firstFrame && bufferedMs - positionMs >= LOW_BUFFER_MS && VideoStart.unmetered(ctx)
 
     // Archivo directo: de a 4 MB, desde donde termina lo que tiene el reproductor (proporcional a la duración)
     // 15-12 (REGLA 8): varios pedazos a la vez (como los trozos HLS: tantos como hagan falta según lo que rinde UNA
@@ -330,25 +357,38 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             val key = "$url#$pos"
             val len = minOf(chunk, length - pos)
             if (!inflight.containsKey(key) && !VideoStart.cache(ctx).isCached(url, pos, len) && !gaveUp(key)) {
-                val at = pos
-                val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(url).setPosition(at).setLength(len).build(), null, null)
-                inflight[key] = w to (at / bps).toLong()
+                launchPart(pos, len, bps)
                 launched = true
-                runCatching { segPool.execute {
-                    try {
-                        val t0 = System.nanoTime() / 1_000_000
-                        val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(key) }.isSuccess
-                        val took = System.nanoTime() / 1_000_000 - t0
-                        if (ok && took > 50) noteRate(len.toDouble() / took)
-                    } finally {
-                        inflight.remove(key)
-                        synchronized(wake) { wake.notifyAll() }
-                    }
-                } }.onFailure { inflight.remove(key) }
             }
             pos += chunk
         }
+        // 29-12: lo que solo está en la memoria del reproductor, también al disco (ver stepHls)
+        if (!launched && inflight.isEmpty() && fillGap()) {
+            pos = (positionMs * bps).toLong().let { it - it % chunk }
+            while (pos < until) {
+                val len = minOf(chunk, length - pos)
+                if (!VideoStart.cache(ctx).isCached(url, pos, len) && !gaveUp("$url#$pos")) { launchPart(pos, len, bps); launched = true; break }
+                pos += chunk
+            }
+        }
         return launched
+    }
+
+    private fun launchPart(at: Long, len: Long, bps: Double) {
+        val key = "$url#$at"
+        val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(url).setPosition(at).setLength(len).build(), null, null)
+        inflight[key] = w to (at / bps).toLong()
+        runCatching { segPool.execute {
+            try {
+                val t0 = System.nanoTime() / 1_000_000
+                val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(key) }.isSuccess
+                val took = System.nanoTime() / 1_000_000 - t0
+                if (ok && took > 50) noteRate(len.toDouble() / took)
+            } finally {
+                inflight.remove(key)
+                synchronized(wake) { wake.notifyAll() }
+            }
+        } }.onFailure { inflight.remove(key) }
     }
 
     // La 2.ª barra: hasta dónde está bajado de corrido desde lo que se ve (en HLS, lo que tienen el video y el audio)

@@ -324,15 +324,27 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
     private var bgKept = false // 02-12: salió de la app mientras cargaba: el video sigue cargando en pausa
     // Si queda mucho rato atrás, se suelta como antes (al volver se sigue en el mismo punto)
-    private val bgRelease = Runnable {
-        if (started || !bgKept) return@Runnable
+    private val bgRelease = Runnable { releaseInBg() }
+    private fun releaseInBg() {
+        if (started || !bgKept) return
         bgKept = false
+        ui.removeCallbacks(bgRelease)
         player?.let {
             if (it.currentPosition > 0) position = it.currentPosition
+            keptBps = it.videoFormat?.bitrate ?: -1
             it.release(); player = null; video.player = null
             resumeOnStart = true
         }
     }
+    // 29-12: al volver a abrir el MISMO enlace se parte en la calidad que se veía: es la que está bajada en el disco
+    private var keptBps = -1
+    // Android pide memoria con la app atrás: se suelta el reproductor (lo bajado al disco queda)
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) releaseInBg()
+    }
+    /** Cuánto se espera con la app atrás antes de soltar el reproductor (tiene tomado el decodificador del equipo). */
+    private fun bgKeepMs() = if (!loaded) BG_KEEP_MS else if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 60_000L else if (tvUi) 3 * 60_000L else BG_KEEP_MS
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
                                 // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
     private var audioPicked = false // ya se eligió el audio de este enlace
@@ -1594,7 +1606,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
             // 16-12 (como YouTube): si este servidor ya se midió, se parte con lo que de verdad entregó (HostSpeed; nunca
             // más de 4 Mb/s): la calidad con que parte es una que alcanza (antes 1080p y se pegaba a los 2 s)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) HostSpeed.startBps(l.url, START_BPS).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) (if (again && keptBps > 0) (keptBps / 0.7 * 1.03).toLong() else HostSpeed.startBps(l.url, START_BPS)).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
             // 26-12: películas y series con FastAbr: la calidad sube, nunca baja mientras se ve
             .setTrackSelector(DefaultTrackSelector(this, if (vod) FastAbr.Factory(abrState)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
@@ -2532,6 +2544,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         playErrors.add("${pendingSource ?: link?.let { runCatching { URL(it.url).host }.getOrNull() } ?: "?"}: ${error.errorCodeName} ${error.cause?.javaClass?.simpleName ?: ""} ${error.cause?.message?.take(60) ?: ""}".trim())
         val p = player ?: return
         if (p.currentPosition > 0) position = p.currentPosition
+        // 29-12: con la app atrás y el video ya visto (otra app le quitó el decodificador, la red se durmió): no es culpa de la
+        // fuente. Se suelta y al volver se abre el mismo enlace en el mismo punto
+        if (!started && loaded && bgKept) { ui.post { releaseInBg() }; return }
         val l = link
         // 12-12 (el usuario con «Animal»: «queda cargando y da error de sin internet»): un servidor de VIDEO que no
         // contesta (conexión rechazada o sin respuesta) se tomaba como «sin internet»: se reintentaba el MISMO enlace 6
@@ -5319,10 +5334,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         // 02-12 (el usuario: «abro un título, aún no arranca, aprieto Home… al volver debe ya haber arrancado»): si
         // todavía no empezaba, sigue cargando en pausa (sin sonido); se suelta como antes si pasan 10 min fuera
-        if (!loaded && !failed && !isFinishing) {
+        // 29-12 (el usuario con «X-Men»: «ya había precargado toda la película, pero al salirme de la app y volver se perdió
+        // esa precarga… fue por menos de 1 minuto»): también con el video ya empezado se queda en pausa, con todo lo cargado
+        // (antes se soltaba siempre y al volver se abría de nuevo). Un canal en vivo no: vuelve al vivo
+        val ended = player?.playbackState == Player.STATE_ENDED
+        if (!failed && !isFinishing && (!loaded || (player != null && !ended && !req.optBoolean("live")))) {
             bgKept = true
-            player?.playWhenReady = false
-            ui.postDelayed(bgRelease, BG_KEEP_MS)
+            player?.let { if (it.currentPosition > 0) position = it.currentPosition; it.playWhenReady = false }
+            ui.removeCallbacks(bgRelease)
+            ui.postDelayed(bgRelease, bgKeepMs())
             setControls(true)
             return
         }
