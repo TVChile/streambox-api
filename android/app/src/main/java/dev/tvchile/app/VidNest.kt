@@ -12,7 +12,7 @@ object VidNest {
     // La imagen mejorada y la pista en inglés la buscan a la vez: una sola ventana por película (el enlace sirve un buen rato)
     private var memo: Triple<String, Long, Video?>? = null
     @Synchronized fun video(a: Activity, what: String, stop: () -> Boolean = { false }): Video? {
-        memo?.takeIf { it.first == what && android.os.SystemClock.elapsedRealtime() - it.second < 30 * 60_000L }?.let { return it.third }
+        memo?.takeIf { it.first == what && android.os.SystemClock.elapsedRealtime() - it.second < (if (it.third == null) 60_000L else 30 * 60_000L) }?.let { return it.third } // un «sin video» puede ser pasajero
         return open(a, what, stop).also { if (it != null || !stop()) memo = Triple(what, android.os.SystemClock.elapsedRealtime(), it) }
     }
     private fun open(a: Activity, what: String, stop: () -> Boolean): Video? {

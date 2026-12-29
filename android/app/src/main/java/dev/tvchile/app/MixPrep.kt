@@ -121,6 +121,7 @@ object MixPrep {
 
         val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
+        val reasons = ArrayList<String>() // por qué no sirvió cada una, para el botón «Fuente»
         class Cand(val name: String, val url: String, val headers: Map<String, String>, val ua: String, val master: String)
         // VidRock va por IMDb, contesta al tiro y tiene casi todo: con ella no hace falta preguntarle nada a la API
         val tt = req.optString("path").substringAfterLast('/')
@@ -128,26 +129,28 @@ object MixPrep {
         val rock = go { VidRock.master(tt, own)?.let { Cand("VidRock", VidRock.url(tt, own), emptyMap(), VidRock.UA, it) } }
         val shared = go { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, opened.out()), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
 
-        fun attempt(t: FutureTask<Cand?>): Got? {
-            val c = try { t.out() } catch (e: Exception) { steps += "${e.message?.take(90)}"; null } ?: return null
+        fun bad(who: String, why: String) { reasons.removeAll { it.startsWith("$who ") }; reasons += "$who $why" }
+        fun attempt(who: String, t: FutureTask<Cand?>): Got? {
+            val c = try { t.out() } catch (e: Exception) { if (stop()) throw e; bad(who, if (e is NetMirror.NotFound) "no tiene este título" else "no responde"); steps += "$who: ${e.message?.take(90)}"; return null }
+            if (c == null) { bad(who, "no tiene este título"); steps += "$who: sin video"; return null }
             val hs = LatinMix.sizes(c.master); val best = hs.filter { it.first <= top + 8 }.maxByOrNull { it.first } ?: (0 to 0)
             steps += "${c.name} ${hs.map { it.first }.sorted()} (${(SystemClock.elapsedRealtime() - t0) / 1000} s)"
-            if (!LatinMix.better(mine, best)) { steps += "${c.name}: no mejora ${mine.first}p"; return null }
+            if (!LatinMix.better(mine, best)) { steps += "${c.name}: no mejora ${mine.first}p"; bad(who, "no se ve mejor"); return null }
             val en = LatinMix.Copy(c.url, gate(http(c.ua, c.headers)), english = true)
             // El internet de la casa tiene que alcanzar con holgura para el 1080p más la copia latina
             val need = if (best.second > 0) minOf(MIN_MBPS, best.second * 1.4e-6 + 0.8) else MIN_MBPS
-            val speed = go { LatinMix.speed(en, need) }
             try {
                 val x = opened.out(); val y = LatinMix.open(en)
                 val off = shift(a, req, lat, x, y, c.name, key, weak, steps) { shared.out() }
-                val mbps = speed.out(); steps += "${mbps.toInt()} Mb/s"
+                // Después de calzar, no a la vez: compitiendo con esas bajadas daba 3 Mb/s en un internet que alcanza (La Bella y la Bestia)
+                val mbps = LatinMix.speed(en, need); steps += "${mbps.toInt()} Mb/s"
                 if (mbps < need) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")
                 MasterTrim.startAt[c.url] = 6_500_000L // parte en 1080p
                 return Got(lat, c.url, c.headers, c.ua, c.name, best.first, off, "")
-            } catch (e: Exception) { steps += "${c.name}: ${e.message?.take(90)}"; if (stop()) throw e }
+            } catch (e: Exception) { steps += "${c.name}: ${e.message?.take(90)}"; if (stop()) throw e; bad(who, if (e is LatinMix.No) (e.message ?: "no calza") else "no responde") }
             return null
         }
-        if (!uhd) attempt(rock)?.let { return it }
+        if (!uhd) attempt("VidRock", rock)?.let { return it }
 
         fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { r -> (0 until r.length()).mapNotNull { r.optJSONObject(it) } } ?: emptyList())
         var all = Prep.plan(a, item).orEmpty()
@@ -157,12 +160,12 @@ object MixPrep {
         val nest = VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
         // Si la latina ya es de NetMirror, su copia en inglés es el mismo video
         val mirror = if (lat.sourceId == "netmirror") null else all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm -> { val v = NetMirror.video(nm, any = true); v.master?.let { Cand("NetMirror", v.url, v.headers, NetMirror.UA, it) } } }
-        val order = (if (uhd) listOf(nest, mirror) else listOf(mirror, nest)).filterNotNull().map { go(it) }
+        val asked = (if (uhd) listOf("VidNest" to nest, "NetMirror" to mirror) else listOf("NetMirror" to mirror, "VidNest" to nest)).filter { it.second != null }.map { (n, f) -> n to go(f!!) }
         // La serie se numera distinto en TMDB (Futurama): lo de antes era otro capítulo (el sonido no calzó); ahora el que es
-        VidNest.episode(all)?.takeIf { own != null && it != own }?.let { ep -> attempt(go { VidRock.master(tt, ep)?.let { Cand("VidRock", VidRock.url(tt, ep), emptyMap(), VidRock.UA, it) } })?.let { return it } }
-        for (t in if (uhd) order.take(1) + rock + order.drop(1) else order) attempt(t)?.let { return it }
+        VidNest.episode(all)?.takeIf { own != null && it != own }?.let { ep -> attempt("VidRock", go { VidRock.master(tt, ep)?.let { Cand("VidRock", VidRock.url(tt, ep), emptyMap(), VidRock.UA, it) } })?.let { return it } }
+        for ((n, t) in if (uhd) asked.take(1) + ("VidRock" to rock) + asked.drop(1) else asked) attempt(n, t)?.let { return it }
         if (!window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
-        throw LatinMix.No(steps.lastOrNull() ?: "nadie la tiene con mejor imagen")
+        throw LatinMix.No(if (reasons.isEmpty()) "nadie la tiene con mejor imagen" else reasons.joinToString("; "))
     }
 
     // Cuántos ms más tarde va [y] que [x]: lo ya calzado (aquí o en otro equipo) o se calza ahora. Lanza [LatinMix.No] si no calzan
