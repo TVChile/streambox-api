@@ -274,13 +274,26 @@ object Updater {
 
     private fun install(f: File) {
         installing = f; statusSeen = false; fellBack = false
+        val quiet = silentSupported()
+        if (quiet) {
+            // Sin aviso de Android: la app se cierra sola al terminar y, si Android lo permite, vuelve a abrirse (OptimizeReceiver)
+            asker?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }?.let { a ->
+                app.getSharedPreferences("optimize", Context.MODE_PRIVATE).edit().putLong("relaunchAt", System.currentTimeMillis())
+                    .putBoolean("relaunchTv", a.javaClass.name.startsWith("dev.tvchile.app.tv.")).apply()
+                sink?.second?.dismiss()
+                sink = java.lang.ref.WeakReference(a) to NvDialog.build(a, "Actualizando")
+                    .message("Instalando la versión nueva…\nLa app se va a cerrar sola. Si no vuelve a abrir, ábrela tú.").button("Cerrar").show()
+            }
+        }
         Thread({
             val id = synchronized(stageLock) { staged?.takeIf { it.first == f }?.second.also { staged = null } }
             if (id == null || !confirm(id)) commit(f, withProfile = true)
         }, "instalar").start()
         main.postDelayed({
-            if (!statusSeen && installing == f) { report("sin respuesta de Android en 8 s"); classic(f) }
-        }, 8_000)
+            if (!statusSeen && installing == f) { report("sin respuesta de Android en ${if (quiet) 90 else 8} s"); classic(f) }
+        // Sin preguntar no hay aviso que esperar: copiar y revisar 37 MB tarda más de 8 s (los 4 reportes del Samsung), y abrir
+        // ahí el instalador clásico mostraba el cuadro igual
+        }, if (quiet) 90_000 else 8_000)
     }
 
     private fun report(what: String) {
@@ -361,8 +374,10 @@ object Updater {
         params.setAppPackageName(app.packageName)
         params.setSize(f.length() + (dm?.length() ?: 0))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(
-            // optimizar: sin preguntar donde Android lo permite (si no, pregunta igual)
-            if (self || silent) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            // 1.9.546 (29-12, el usuario con foto del cuadro «¿Deseas actualizar esta app?»: «hay apps que se actualizan sin
+            // que aparezca eso»): también desde «Buscar actualizaciones». Una app se puede actualizar A SÍ MISMA sin preguntar,
+            // la haya instalado quien la haya instalado (PackageInstallerSession, `isSelfUpdate`); si Android igual quiere, pregunta
+            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = pi.createSession(params)
         try {
             pi.openSession(id).use { s ->
@@ -400,11 +415,6 @@ object Updater {
 
     internal fun silentSupported(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.S
     private fun autoPrefs() = app.getSharedPreferences("autoupd", Context.MODE_PRIVATE)
-
-    /** La versión instalada la instaló la propia app: Android deja actualizarla sin preguntar. */
-    private fun ownInstaller(ctx: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
-        ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName == ctx.packageName
-    }.getOrDefault(false)
 
     internal fun scheduleSilent(a: Application) {
         val js = a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
@@ -445,14 +455,9 @@ object Updater {
         if (((app as? App)?.visibleScreens() ?: 0) > 0) return // a la vista: al dejarla (onLeft) o en la próxima vuelta
         if (DownloadService.busy()) return // una descarga en marcha: no se corta
         val p = autoPrefs()
-        if (!ownInstaller(app)) { // Android exige preguntar: una vez, la próxima vez que se abra la app
-            if (p.getInt("askCode", 0) != code) {
-                p.edit().putInt("askCode", code).apply()
-                val by = runCatching { app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName }.getOrNull()
-                report("sola: la versión instalada la puso «$by»: Android pide confirmar una vez")
-            }
-            return
-        }
+        // Hasta la 1.9.545 no se intentaba si la versión instalada la puso otro (el instalador de Android, el navegador): Android
+        // no lo exige para una app que se actualiza a sí misma. Si igual quiere preguntar, lo dice (`onSilentStatus`)
+        if (p.getInt("askCode", 0) == code) return
         val tries = if (p.getInt("triedCode", 0) == code) p.getInt("tries", 0) else 0
         if (tries >= 3) return // ya falló 3 veces con esta versión: queda para «Buscar actualizaciones»
         p.edit().putInt("triedCode", code).putInt("tries", tries + 1).commit()
@@ -593,6 +598,7 @@ object Updater {
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 statusSeen = true
+                if (silentSupported()) { runCatching { sink?.second?.dismiss() }; report("Android pide confirmar igual") }
                 @Suppress("DEPRECATION") val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: run { report("aviso de Android vacío"); installing?.let { classic(it) }; return }
                 val a = asker?.get()
                 try {
