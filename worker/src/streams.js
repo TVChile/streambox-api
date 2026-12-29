@@ -14,7 +14,7 @@ import { hosterCandidates, needsNewer } from './hosters.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
-import { ARCHIVE_ID, archiveCandidates, archivePlaceholder } from './archive.js';
+import { ARCHIVE_ID, archiveCandidates, archivePlaceholder, archiveFixed } from './archive.js';
 import { FUEGOCINE_ID, fuegocineCandidates } from './fuegocine.js';
 import { ANIMEAV1_ID, animeav1Candidates } from './animeav1.js';
 import { LATANIME_ID, latanimeCandidates } from './latanime.js';
@@ -696,6 +696,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vcItems = vcPromise ? await timed('vercine', vcReady) : [];
     // Sin attachChecks: lo guardado de una prueba desde Cloudflare es un 403 de Pixeldrain (no dice nada del video)
     const pxItems = pxPromise ? await timed('proflix', pxPromise) : [];
+    // archive.org, solo los títulos de la lista fija (29-12, archive-fijos.js): 0 subpeticiones
+    const arItems = round === 0 && !disabled?.has(ARCHIVE_ID) ? archiveFixed(c, type, id, { priority: pools.length }) : [];
     const avItems = avPromise ? await timed('animeav1', avReady) : [];
     const laItems = laPromise ? await timed('latanime', laReady) : [];
     const anItems = anPromise ? await timed('animeneon', anPromise) : [];
@@ -729,7 +731,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Peerflix (peerflix.js): torrents latinos que reproduce la app (pf=1). La lista la pide la API (21-11); con lo que
     // haya llegado hasta aquí, sin hacer esperar al play (25-12)
     const pfItems = pfTake ? pfTake() : [];
-    let list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    let list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...arItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // 26-12: lo que está en un servidor que esta app todavía no sabe abrir (hs=1) no se le manda; va en `late` para que no
     // dé el título por caído, y si no queda nada más la respuesta es «actualiza la app» (code: update), nunca /dead
     if (list.some((s) => needsNewer(s, hs))) {
@@ -817,7 +819,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // archive.org (archive.js, 14-12, pedido del usuario: «última opción de servidor»): un lugar reservado al final de
     // todo (después de los torrents y de la fuente recordada). No le pide nada a archive.org; recién si se llega a él
     // (todo lo demás falló) se busca de verdad. 0 subpeticiones en los demás plays
-    if (round === 0 && c.cfg.archiveEnabled && !disabled?.has(ARCHIVE_ID)) usable.push(archivePlaceholder());
+    if (round === 0 && c.cfg.archiveEnabled && !disabled?.has(ARCHIVE_ID) && !arItems.length) usable.push(archivePlaceholder());
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));
     if (chosen?.arPending) {
       const real = await timed('archive', archiveCandidates(c, type, id).catch(() => []));

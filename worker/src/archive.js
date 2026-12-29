@@ -25,6 +25,7 @@ import { tmdbInfo } from './gnula.js';
 import { normKey } from './vercine.js';
 import { cinemeta } from './catalog.js';
 import { lightCheck } from './health.js';
+import { ARCHIVE_FIXED } from './archive-fijos.js';
 
 export const ARCHIVE_ID = 'archive';
 const BASE = 'https://archive.org';
@@ -182,6 +183,36 @@ async function find(c, type, id) {
   }
 }
 
+// ---------- Lista fija (29-12, pedido del usuario: «no quiero que queden como Mi fuente, sino como archive.org») ----------
+// Títulos completos en archive.org, elegidos a mano (archive-fijos.js): no pasan por el buscador ni sus filtros (El Chavo
+// animado no dice «latino», dura menos que la ficha y va numerado de corrido). Van como una fuente normal al reproducir
+// y SÍ cuentan para mostrar el título (se comprueba 1 byte, REGLA 2). 0 subpeticiones y 0 D1 para saber si lo tiene
+const fixedPath = (type, id) => {
+  const [imdb, s, e] = String(id).split(':');
+  return ARCHIVE_FIXED[imdb]?.[type === 'movie' ? 'movie' : `${Number(s)}:${Number(e)}`] || null;
+};
+
+export function archiveFixed(c, type, id, { priority = 0 } = {}) {
+  const path = c.cfg.archiveEnabled ? fixedPath(type, id) : null;
+  if (!path) return [];
+  return [{
+    stream: { url: `${BASE}/download/${path}`, name: 'archive.org', title: 'Latino' },
+    info: { quality: null, codec: 'H264', hdr: 'SDR', languages: ['es'] },
+    accountId: ARCHIVE_ID, src: SRC, pool: POOL, priority,
+    noSave: true, // la dirección ya está en la lista
+  }];
+}
+
+// Verificación (verify.js): 1 = da video, 0 = no está en la lista, null = no se supo
+export async function archiveFixedCheck(c, type, id) {
+  const eps = c.cfg.archiveEnabled ? ARCHIVE_FIXED[id] : null;
+  const path = eps && (type === 'movie' ? eps.movie : Object.values(eps)[0]);
+  if (!path) return 0;
+  const check = await lightCheck(c, { url: `${BASE}/download/${path}` }).catch((e) => ({ ok: false, error: true, reason: e?.message }));
+  if (check.ok) return 1;
+  return check.error || /HTTP (403|429|5\d\d)/.test(check.reason || '') ? null : 0;
+}
+
 // ---------- Play (streams.js) ----------
 // El lugar reservado al final de la lista: no le pide nada a nadie. Si el cliente llega a él, streams.js llama a
 // archiveCandidates y elige de verdad
@@ -215,7 +246,8 @@ export async function archiveCandidates(c, type, id) {
 export async function archiveProbe(c, type, id) {
   const out = { type, id };
   try {
-    const list = await archiveCandidates(c, type, id);
+    const fixed = archiveFixed(c, type, id);
+    const list = fixed.length ? fixed : await archiveCandidates(c, type, id);
     out.url = list[0]?.stream.url || null;
     if (out.url) out.check = await lightCheck(c, list[0].stream).catch((e) => ({ error: String(e?.message || e) }));
   } catch (err) {
