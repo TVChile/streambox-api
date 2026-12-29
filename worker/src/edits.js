@@ -6,7 +6,7 @@
 // la tabla chica, sin imágenes). Un título sin cambios: 0 lecturas. Guardar: 1–2 escrituras. Las imágenes subidas se
 // entregan con versión (?v=) y caché de un año: cada equipo las baja una vez.
 
-import { getDetails, tmdbGet, tmdbPng } from './catalog.js';
+import { GENERIC_EPISODE, getDetails, tmdbGet, tmdbPng } from './catalog.js';
 import { withDisney } from './disney.js';
 import { RECENT_KEY } from './epmap.js';
 
@@ -127,8 +127,32 @@ export async function editOf(c, type, id) {
 }
 
 /** La ficha con los cambios encima (copia: la original vive en la caché). */
+// 29-12 (el usuario con «Harry Potter» de HBO: «esos capítulos aún no salen y se llaman todos igual»): un capítulo que
+// todavía no se estrena no se entrega (REGLA 2); aparece solo el día de su estreno, sin rearmar la ficha. Los sin fecha
+// ni nombre que siguen a uno por estrenar, tampoco. Uno ya estrenado que aún se llama «TBA» sale como «Episodio N»
+export function airedOnly(d, now = Date.now()) {
+  if (!d?.seasons?.length) return d;
+  let future = false, changed = false;
+  const seasons = [];
+  for (const s of d.seasons) {
+    const eps = [];
+    for (const e of s.episodes || []) {
+      const at = Date.parse(e.released || '');
+      const generic = !e.title || GENERIC_EPISODE.test(e.title);
+      if (at > now || (Number.isNaN(at) && future && generic)) { future = changed = true; continue; }
+      const name = generic ? `Episodio ${e.episode}` : e.title;
+      if (name !== e.title) changed = true;
+      eps.push(name !== e.title ? { ...e, title: name } : e);
+    }
+    if (eps.length) seasons.push({ ...s, episodes: eps });
+  }
+  // Si no quedara ninguno (fechas malas), se deja como estaba
+  return changed && seasons.length ? { ...d, seasons } : d;
+}
+
 export async function withEdit(c, d) {
   if (!d) return d;
+  d = airedOnly(d);
   // 05-12: lo pendiente de traducir (translate.js) no viaja a la app (son los textos de origen)
   // 12-12: si quedó algo por traducir, la app lo sabe (`pend`): no la guarda como lista y la vuelve a pedir en unos
   // segundos (la traducción se hace de fondo y tarda poco)

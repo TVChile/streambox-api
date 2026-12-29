@@ -339,7 +339,8 @@ const TMDB_GENRES = {
   37: 'Western', 10759: 'Acción y Aventura', 10762: 'Infantil', 10763: 'Noticias', 10764: 'Reality',
   10765: 'Ciencia ficción y fantasía', 10766: 'Telenovela', 10767: 'Talk show', 10768: 'Guerra y política',
 };
-const GENERIC_EPISODE = /^(episodio|episode|cap[ií]tulo)\s*\d+$/i; // TMDB sin traducción del nombre
+// Sin nombre de verdad: TMDB sin traducción («Episodio 3») o todavía sin anunciar («TBA», 29-12)
+export const GENERIC_EPISODE = /^(?:(?:episodio|episode|cap[ií]tulo)\s*#?\d+|tba|tbd|to be announced)$/i;
 // Imagen de un capítulo en Cinemeta: la dirección trae la temporada y el capítulo de TMDB (epmap.js)
 const THUMB_TMDB = /episodes\.metahub\.space\/tt\d+\/(\d+)\/(\d+)\//;
 
