@@ -56,6 +56,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     fun choose(l: String) {
         stop(); lang = l
         val k = key ?: return
+        chosenAt = android.os.SystemClock.elapsedRealtime()
         val g = ++gen
         val saved = prefs().getString("$k|$l|$copy|${durSec.toInt()}", null)?.split('|')
         val common = "$k|$copy|${durSec.toInt()}"; tap.deep = true
@@ -101,15 +102,17 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private fun check() {
         val h = hyps ?: return; val now = cur ?: return
         if (busy) { again = true; return }
-        // Los pedazos bajados traen su hora exacta; lo que va sonando (calculada con el reloj del reproductor) solo si no hay de esos
-        val own = wins.size >= 3 || !scoutDone; val all = if (own) wins.toList() else wins + tap.windows()
+        // Con 3 pedazos bajados (traen su hora exacta) basta; mientras tanto cuenta también lo que va sonando. 29-12 (el usuario
+        // con Phineas y Ferb: a los 2 min seguía 9 s corrido): si el que escucha aparte no entregaba nada, se lo esperaba para
+        // siempre sin mirar lo que sonaba, que en ese capítulo lo corrige a los 20 s
+        val own = wins.size >= 3; val all = if (own) wins.toList() else wins + tap.windows()
         val sec = all.sumOf { it.sec }
-        if (sec < (if (own) 10 else 45) || sec < tried + (if (own) 5 else 25)) return finish(sec)
+        if (sec < 10 || sec < tried + (if (wins.size > 0) 5 else 10)) return finish(sec)
         tried = sec; busy = true
         val g = gen; val big = own && wins.size % 8 == 0 // con 2 min y nada claro, puede que todos vengan corridos: ±90 s
         pool.execute {
             val (next, best) = SubSync.refine(all, h, durSec, now); top = best
-            var sure: SubSync.Pick? = if (sec >= 40 && best.s > SubSync.SURE) SubSync.polish(all, best) else null
+            var sure: SubSync.Pick? = if (if (own) sec >= 40 && best.s > SubSync.SURE else sec >= 100 && best.s > SubSync.SURE + 1) SubSync.polish(all, best) else null
             if (sure == null && big && best.t < SubSync.WEAK) h.map { it.x }.distinct().map { x -> if (g != gen) return@execute; x to SubSync.align(all, x.cues) }.filter { it.second.sure }.maxByOrNull { it.second.z }
                 ?.let { (x, f) -> sure = SubSync.Pick(SubSync.Hyp(x, f.rate, 0.0), 1.0, f.offset) }
             ui.post {
@@ -128,10 +131,20 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
             settle(b?.h?.x?.url, false)
         }
     }
-    private fun none() { val l = lang; stop(); status(Status.NONE, if (l == "en") 1 else 0) }
+    private fun none() { val l = lang; told("no calza"); stop(); status(Status.NONE, if (l == "en") 1 else 0) }
+
+    // Cómo terminó cada calce, para saber qué pasa en los equipos de verdad (va en el paquete de reportes: 0 pedidos)
+    private fun told(how: String) {
+        if (chosenAt == 0L) return
+        TimingReport.add(ctx, "calce", org.json.JSONObject().put("como", how).put("ms", android.os.SystemClock.elapsedRealtime() - chosenAt).put("de", key).put("copia", copy).put("lang", lang)
+            .put("corrido", fit?.offset).put("vel", fit?.rate).put("pedazos", wins.size).put("sonado", tap.windows().sumOf { it.sec }.toInt()).put("parecido", top?.s).put("escucha", scout?.state() ?: if (scoutDone) "terminó" else "no partió"))
+        chosenAt = 0L
+    }
+    private var chosenAt = 0L
 
     // Ya no hay nada más que revisar aparte: se guarda y se comparte (desde aquí solo la corrección de cada 45 s)
     private fun settle(u: String?, tell: Boolean) {
+        if (hyps != null) told(if (tell) "confirmado" else "sin confirmar")
         hyps = null; cur = null; tap.deep = false; lastFix = System.currentTimeMillis(); scout?.stop(); scout = null
         val f = fit ?: return; save(u ?: return, f)
         if (tell) runCatching { share(org.json.JSONObject().put("k", "$key|$copy|${durSec.toInt()}").put("lang", lang).put("u", u).put("r", f.rate).put("o", f.offset)) }
@@ -171,7 +184,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         if (lang == null) return
         val now = System.currentTimeMillis()
         val c = cues ?: return
-        if (hyps != null) { if (scoutDone && now - asked > 3000) { asked = now; check() }; return }
+        if (hyps != null) { if ((scoutDone || wins.size < 3) && now - asked > 3000) { asked = now; check() }; return }
         if (busy || now - lastFix < 45_000) return
         lastFix = now
         val f = fit ?: return; val at = pos() / 1000.0
@@ -189,6 +202,8 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
 
     fun off() { stop() }
     private fun stop() {
+        if (hyps != null && chosenAt > 0 && android.os.SystemClock.elapsedRealtime() - chosenAt > 30_000) told("no alcanzó")
+        chosenAt = 0L
         gen++; lang = null; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = null; tried = 0.0; shown = -1
         ui.removeCallbacks(draw); scout?.stop(); scout = null
         view.setCues(emptyList())

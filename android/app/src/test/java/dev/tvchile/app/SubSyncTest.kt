@@ -132,6 +132,30 @@ class SubSyncTest {
         srv.s.close()
     }
 
+    // 29-12 (Phineas y Ferb, 9 s corrido a los 2 min): el que escucha aparte no entrega nada → se corrige con lo que va sonando
+    @Test fun siElQueEscuchaNoEntregaSeCorrigeConLoQueSuena() {
+        val h = serve(1); val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
+        h.files["/uno.srt"] = srt(moved(1.0, 9.0).filter { it.s > 0 })
+        h.files["/movie/tt0000002.json"] = """{"subtitles":[{"url":"${h.url}/uno.srt","lang":"eng"}]}""".toByteArray()
+        NetSubs.baseForTests = h.url
+        val tap = VoiceTap(); tap.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(sr, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)); tap.flush()
+        var pos = 0L; val ext = ExtSubs(ctx, androidx.media3.ui.SubtitleView(ctx), tap, { pos }) { _, _ -> }
+        fun <T> f(n: String): T { @Suppress("UNCHECKED_CAST") return ExtSubs::class.java.getDeclaredField(n).apply { isAccessible = true }.get(ext) as T }
+        fun run(ms: Long, ok: () -> Boolean = { false }) { val t0 = System.currentTimeMillis(); while (!ok() && System.currentTimeMillis() - t0 < ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) } }
+        // Uno que nunca entrega: los pedidos esperan para siempre
+        ext.onVideo("movie/tt0000002", "x", 1_190_000L) { _, w, e -> VoiceScout(ctx, MediaItem.fromUri("${h.url}/a.wav"), DefaultMediaSourceFactory(ctx).setDataSourceFactory(VoiceScout.gate(DefaultHttpDataSource.Factory()) { false }), VoiceScout.spread(1_190_000L), false, w, e) }
+        ext.choose("en"); run(8000) { f<Any?>("scout") != null }; assertNotNull(f<Any?>("scout"))
+        val asked = ExtSubs::class.java.getDeclaredField("asked").apply { isAccessible = true }; var at = -1
+        for (t in 0 until 90) {
+            tap.queueInput(ByteBuffer.allocateDirect(sr * 4).order(ByteOrder.nativeOrder()).put(pcm(t, 1)).also { it.flip() }); tap.output
+            pos = t * 1000L + 750; asked.setLong(ext, 0); ext.tick(); run(15)
+            if (at < 0 && abs(f<SubSync.Fit>("fit").offset - 9.0) < 0.6) at = t
+        }
+        println("corregido a los $at s · ${f<SubSync.Fit>("fit").offset}")
+        assertTrue("$at", at in 0..70); assertEquals(9.0, f<SubSync.Fit>("fit").offset, 0.6)
+        ext.release(); h.s.close(); NetSubs.baseForTests = null
+    }
+
     // La pantalla del reproductor de verdad: se elige «Español», escucha lo que el adelanto dejó en el disco y lo dibuja
     @Test fun enLaPantallaDelReproductor() {
         val h = serve(1190); val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
