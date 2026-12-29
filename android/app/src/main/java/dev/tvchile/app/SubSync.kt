@@ -162,15 +162,15 @@ object SubSync {
     const val WEAK = 2.5
     private const val FAR = 2.2
     class Text(val lang: String, val url: String, val cues: List<Cue>)
-    /** Un subtítulo a una velocidad, con su respaldo [w] (cuántos otros van a la misma hora). */
-    class Hyp(val x: Text, val rate: Double, var w: Double) {
+    /** Un subtítulo a una velocidad, con su respaldo [w] (cuántos otros van a la misma hora). [d]: segundos que entra ya corrido (lo dicen los demás textos). */
+    class Hyp(val x: Text, val rate: Double, var w: Double, val d: Double = 0.0, internal val fit: Boolean = true) {
         internal var starts: DoubleArray? = null; var v = 0.0; internal set
         private val use by lazy { x.cues.filterNot { SOUND.matches(it.text.trim()) } }
-        internal val a by lazy { DoubleArray(use.size) { use[it].s } }
-        internal val b by lazy { DoubleArray(use.size) { min(use[it].e, use[it].s + 0.6 + 0.07 * use[it].text.length) } }
+        internal val a by lazy { DoubleArray(use.size) { use[it].s + d / rate } }
+        internal val b by lazy { DoubleArray(use.size) { min(use[it].e, use[it].s + 0.6 + 0.07 * use[it].text.length) + d / rate } }
     }
     /** Lo que se ve: [h] a la velocidad [r] corrido [o] s. [t]: parecido con las voces; [s]: eso más el respaldo. */
-    class Pick(val h: Hyp, val r: Double, val o: Double, val t: Double = 0.0, val s: Double = 0.0) { val rate get() = h.rate * r }
+    class Pick(val h: Hyp, val r: Double, val o: Double, val t: Double = 0.0, val s: Double = 0.0) { val rate get() = h.rate * r; val off get() = o + h.d * r }
 
     // Qué parte de los comienzos de a tiene uno de b a menos de tol
     private fun hit(a: DoubleArray, b: DoubleArray, o: Double, tol: Double): Double {
@@ -179,27 +179,54 @@ object SubSync {
         return n.toDouble() / max(1, min(a.size, b.size))
     }
 
+    /** Cuánto hay que correr [a] para que caiga sobre [b] (±95 s; la hora que más se repite entre los comienzos) y qué parte calza ahí. */
+    internal fun shift(a: DoubleArray, b: DoubleArray): Pair<Double, Double> {
+        val n = 760; val h = IntArray(n + 1); var j = 0
+        for (x in a) { while (j < b.size && b[j] < x - 95) j++; var k = j; while (k < b.size && b[k] < x + 95) { h[((b[k] - x + 95) * 4).toInt().coerceIn(0, n)]++; k++ } }
+        var bi = 0; for (i in 0 until n) if (h[i] + h[i + 1] > h[bi] + h[bi + 1]) bi = i
+        val o = (bi + 1) / 4.0 - 95; return o to hit(a, b, o, 0.4)
+    }
+
     /** Las posibles en [lang], la mejor primero. */
     fun guess(texts: List<Text>, lang: String, dur: Double): List<Hyp> {
         val all = ArrayList<Hyp>()
         for (x in texts) {
             if (x.cues.size < 40) continue
             val end = x.cues.last().s
-            for (r in doubleArrayOf(1.0, PAL)) if (end * r < dur + (if (r == 1.0) 60 else 5) && end * r > dur * 0.6) all += Hyp(x, r, 0.0).apply { starts = DoubleArray(x.cues.size) { x.cues[it].s * r } }
+            for (r in doubleArrayOf(1.0, PAL)) if (end * r > dur * 0.6 && end * r < dur * 1.25)
+                all += Hyp(x, r, 0.0, 0.0, end * r < dur + (if (r == 1.0) 60 else 5)).apply { starts = DoubleArray(x.cues.size) { x.cues[it].s * r } }
         }
+        // La Bella y la Bestia (29-12): el único en español de esa copia venía 34 s corrido (sin el logo del comienzo). Comparado con
+        // los demás textos se sabe al tiro: entra también corrido lo que diga la mayoría
+        val moved = ArrayList<Hyp>()
         for (h in all) {
+            if (h.x.lang != lang) continue
+            val seen = ArrayList<DoubleArray>()
+            for (g in all) {
+                if (g.x === h.x || g.rate != 1.0) continue
+                val (o, q) = shift(h.starts!!, g.starts!!); if (abs(o) < 5 || q < 0.5) continue
+                seen.firstOrNull { abs(it[0] - o) < 1.5 }?.let { it[1] += q } ?: seen.add(doubleArrayOf(o, q))
+            }
+            for (y in seen.sortedByDescending { it[1] }.take(2)) {
+                val end = h.starts!!.last() + y[0]; if (y[1] < 1 || end > dur + 5 || end < dur * 0.6) continue
+                moved += Hyp(h.x, h.rate, 0.0, y[0]).apply { starts = DoubleArray(h.starts!!.size) { h.starts!![it] + y[0] } }
+            }
+        }
+        for (h in all + moved) {
+            if (!h.fit) continue
             val hs = h.starts!!
-            for (g in all) if (g.x !== h.x) h.w += max(0.0, (hit(hs, g.starts!!, 0.0, 0.5) - 0.35) / 0.65) * (if (g.rate == 1.0) 1.0 else 0.4)
+            for (g in all) if (g.x !== h.x && (g.fit || h.d != 0.0)) h.w += max(0.0, (hit(hs, g.starts!!, 0.0, 0.5) - 0.35) / 0.65) * (if (g.rate == 1.0) 1.0 else 0.4)
+            if (h.d != 0.0) h.w *= 0.6 // corrida, tiene que ganar claro
             if (h.rate != 1.0) { h.w -= 0.5; continue }
             if (hs.last() > dur + 5) h.w = h.w * 0.3 - 0.5 // sigue hablando después del final
             // Existe la misma a velocidad de cine y también cabe: esta es de una copia acelerada
-            if (hs.last() * PAL >= dur + 5) continue
+            if (h.d != 0.0 || hs.last() * PAL >= dur + 5) continue
             val a = DoubleArray(hs.size) { hs[it] * PAL }; var m = 0.0
             for (g in all) if (g.x !== h.x && g.rate == 1.0) for (i in -3..3) m = max(m, hit(a, g.starts!!, i * 0.5, 0.3))
             if (m > 0.4) h.w *= 0.3
         }
         // Con el mismo respaldo, en español gana la que suena latina
-        return all.filter { it.x.lang == lang }.onEach { it.v = it.w + (if (lang == "es") latinScore(it.x.cues).coerceIn(-20.0, 20.0) / 40 else 0.0); it.starts = null }
+        return (all + moved).filter { it.fit && it.x.lang == lang }.onEach { it.v = it.w + (if (lang == "es") latinScore(it.x.cues).coerceIn(-20.0, 20.0) / 40 else 0.0); it.starts = null }
             .sortedByDescending { it.v }.take(8)
     }
 

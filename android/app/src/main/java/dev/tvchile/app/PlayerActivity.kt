@@ -4753,7 +4753,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
-            ext.onVideo(extKey(), sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty(), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
+            // Con la imagen de otra copia la hora es la de esa copia: su calce va aparte
+            ext.onVideo(extKey(), (sourceId ?: runCatching { URL(l.url).host }.getOrNull().orEmpty()) + (l.mix?.let { "+" + it.name } ?: ""), duration) { skip, w, e -> scoutFor(l, p, duration, skip, w, e) }
         }
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
         if (p.isPlaying) ext.tick()

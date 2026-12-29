@@ -170,25 +170,46 @@ var SubSync = (function () {
     for (var i = 0, j = 0, n = 0; i < a.length; i++) { var t = a[i] + o; while (j < b.length && b[j] < t - tol) j++; if (j < b.length && b[j] <= t + tol) n++; }
     return n / Math.max(1, Math.min(a.length, b.length));
   }
-  // subs: [{ l, u, c }] → las posibles en ese idioma, la mejor primero: [{ x: sub, r: velocidad, w: respaldo }]
+  // Cuánto hay que correr a para que caiga sobre b (±95 s; la hora que más se repite entre los comienzos) y qué parte calza ahí
+  function shift(a, b) {
+    var n = 760, h = new Uint16Array(n + 1), i, j = 0, k, bi = 0; if (!a.length || !b.length) return { o: 0, q: 0 };
+    for (i = 0; i < a.length; i++) { while (j < b.length && b[j] < a[i] - 95) j++; for (k = j; k < b.length && b[k] < a[i] + 95; k++) h[Math.floor((b[k] - a[i] + 95) * 4)]++; }
+    for (i = 0; i < n; i++) if (h[i] + h[i + 1] > h[bi] + h[bi + 1]) bi = i;
+    var o = (bi + 1) / 4 - 95; return { o: o, q: hit(a, b, o, 0.4) };
+  }
+  // subs: [{ l, u, c }] → las posibles en ese idioma, la mejor primero: [{ x: sub, r: velocidad, d: corrida de entrada, w: respaldo }]
   function guess(subs, lang, dur) {
     var H = [];
     subs.forEach(function (x) {
       var n = x.c.length; if (n < 40) return; var end = x.c[n - 1].s;
-      [1, PAL].forEach(function (r) { if (end * r < dur + (r === 1 ? 60 : 5) && end * r > dur * 0.6) H.push({ x: x, r: r, w: 0, s: x.c.map(function (c) { return c.s * r; }) }); });
+      [1, PAL].forEach(function (r) { if (end * r > dur * 0.6 && end * r < dur * 1.25) H.push({ x: x, r: r, d: 0, w: 0, fit: end * r < dur + (r === 1 ? 60 : 5), s: x.c.map(function (c) { return c.s * r; }) }); });
     });
+    // La Bella y la Bestia (29-12): el único en español de esa copia venía 34 s corrido (sin el logo del comienzo). Comparado con
+    // los demás textos se sabe al tiro: entra también corrido lo que diga la mayoría
+    var M = [];
     H.forEach(function (h) {
-      H.forEach(function (g) { if (g.x !== h.x) h.w += Math.max(0, (hit(h.s, g.s, 0, 0.5) - 0.35) / 0.65) * (g.r === 1 ? 1 : 0.4); });
+      if (h.x.l !== lang) return; var seen = [];
+      H.forEach(function (g) { if (g.x === h.x || g.r !== 1) return; var f = shift(h.s, g.s); if (Math.abs(f.o) < 5 || f.q < 0.5) return;
+        var c = seen.filter(function (y) { return Math.abs(y.o - f.o) < 1.5; })[0]; if (c) c.n += f.q; else seen.push({ o: f.o, n: f.q }); });
+      seen.sort(function (a, b) { return b.n - a.n; }).slice(0, 2).forEach(function (y) {
+        var end = h.s[h.s.length - 1] + y.o; if (y.n < 1 || end > dur + 5 || end < dur * 0.6) return;
+        M.push({ x: h.x, r: h.r, d: y.o, w: 0, fit: true, s: h.s.map(function (t) { return t + y.o; }) });
+      });
+    });
+    H.concat(M).forEach(function (h) {
+      if (!h.fit) return;
+      H.forEach(function (g) { if (g.x !== h.x && (g.fit || h.d)) h.w += Math.max(0, (hit(h.s, g.s, 0, 0.5) - 0.35) / 0.65) * (g.r === 1 ? 1 : 0.4); });
+      if (h.d) h.w *= 0.6; // corrida, tiene que ganar claro
       if (h.r !== 1) { h.w -= 0.5; return; }
       if (h.s[h.s.length - 1] > dur + 5) h.w = h.w * 0.3 - 0.5; // sigue hablando después del final
       // Existe la misma a velocidad de cine y también cabe: esta es de una copia acelerada
-      if (h.s[h.s.length - 1] * PAL >= dur + 5) return;
+      if (h.d || h.s[h.s.length - 1] * PAL >= dur + 5) return;
       var a = h.s.map(function (t) { return t * PAL; }), m = 0;
       H.forEach(function (g) { if (g.x !== h.x && g.r === 1) for (var o = -1.5; o <= 1.5; o += 0.5) m = Math.max(m, hit(a, g.s, o, 0.3)); });
       if (m > 0.4) h.w *= 0.3;
     });
     // Con el mismo respaldo, en español gana la que suena latina
-    H = H.filter(function (h) { return h.x.l === lang; });
+    H = H.concat(M).filter(function (h) { return h.fit && h.x.l === lang; });
     H.forEach(function (h) { h.v = h.w + (lang === 'es' ? Math.max(-20, Math.min(20, latin(h.x.c))) / 40 : 0); h.s = null; });
     return H.sort(function (a, b) { return b.v - a.v; }).slice(0, 8);
   }
@@ -196,7 +217,7 @@ var SubSync = (function () {
   // a otra hora distinta, harto. → { cur, best } (S = parecido con las voces + respaldo; t = solo el parecido)
   function refine(wins, hyps, dur, cur) {
     var RR = [1, 0.999, 1.001], sec = 0, mid = 0, best = null; wins.forEach(function (w) { sec += w.sec; mid += (w.t0 + w.sec / 2) * w.sec; }); var k = Math.sqrt(sec); mid /= sec || 1;
-    function lines(h) { if (!h.a) { var u = h.x.c.filter(function (c) { return !SOUND.test(c.t.trim()); }); h.a = u.map(function (c) { return c.s; }); h.b = u.map(function (c) { return Math.min(c.e, c.s + 0.6 + 0.07 * c.t.length); }); } }
+    function lines(h) { if (!h.a) { var u = h.x.c.filter(function (c) { return !SOUND.test(c.t.trim()); }); var d = (h.d || 0) / h.r; h.a = u.map(function (c) { return c.s + d; }); h.b = u.map(function (c) { return Math.min(c.e, c.s + 0.6 + 0.07 * c.t.length) + d; }); } }
     function rate(h, r, o) { lines(h); var t = score(wins, h.a, h.b, h.r * r, o) * k; return { h: h, r: r, o: o, t: t, S: t + Math.min(h.w, 4) * 0.35 - gap(Math.max(Math.abs(o + (r - 1) * dur / 2), Math.abs(o + (r - 1) * mid))) - (r !== 1 ? 0.3 : 0) }; }
     function gap(a) { return a <= 5.5 ? Math.min(1.5, a * 0.4) : FAR; }
     hyps.forEach(function (h) { RR.forEach(function (r) { for (var i = -25; i <= 25; i++) { var x = rate(h, r, i * 0.2); if (!best || x.S > best.S) best = x; } });
@@ -412,12 +433,12 @@ var SubSync = (function () {
         var cur = { h: hyps[0], r: 1, o: 0 }, shown = null;
         // Se cambia lo que se ve solo si es otro texto o se corre más de 0,15 s en alguna parte
         function put(sure) {
-          var c = cur, rate = c.h.r * c.r;
-          if (!shown || shown.h !== c.h || Math.abs(c.o - shown.o) > 0.15 || Math.abs((c.r - shown.r) * o.duration + c.o - shown.o) > 0.15) { shown = c; show(c.h.x.c, rate, c.o); }
+          var c = cur, rate = c.h.r * c.r, off = c.o + (c.h.d || 0) * c.r;
+          if (!shown || shown.h !== c.h || Math.abs(c.o - shown.o) > 0.15 || Math.abs((c.r - shown.r) * o.duration + c.o - shown.o) > 0.15) { shown = c; show(c.h.x.c, rate, off); }
           if (!sure) return;
           var u = c.h.x.u;
-          try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: u, r: rate, o: c.o }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
-          if (sure === 1 && o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: src, u: u, r: rate, o: c.o }); } catch (e) {}
+          try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: u, r: rate, o: off }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
+          if (sure === 1 && o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: src, u: u, r: rate, o: off }); } catch (e) {}
         }
         put(0);
         if (o.duration < 300 || !o.url) return last;

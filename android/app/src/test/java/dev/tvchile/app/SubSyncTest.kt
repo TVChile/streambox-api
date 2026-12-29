@@ -241,8 +241,17 @@ class SubSyncTest {
         // Una corrida de 20 s que va primero se corrige apenas se escucha un poco
         val w = listOf(300, 780).map { win(it, 15) }; val bad = h.first { it.x.url == "corrido" && it.rate == 1.0 }
         val (now, _) = SubSync.refine(w, h, 1240.0, SubSync.Pick(bad, 1.0, 0.0))
-        val c = moved(1.0, -20.0); assertEquals("${now.h.x.url} ${now.o}", 600.0, when (now.h.x.url) { "corrido" -> (600.0 + 20) * now.rate + now.o; "pal" -> 600 / (25 / 23.976) * now.rate + now.o; else -> 600 * now.rate + now.o }, 0.5)
+        val c = moved(1.0, -20.0); assertEquals("${now.h.x.url} ${now.off}", 600.0, when (now.h.x.url) { "corrido" -> (600.0 + 20) * now.rate + now.off; "pal" -> 600 / (25 / 23.976) * now.rate + now.off; else -> 600 * now.rate + now.off }, 0.5)
         assertTrue(c.isNotEmpty())
+    }
+
+    // 29-12 (La Bella y la Bestia): el único en español venía 34 s corrido; los demás textos lo dicen, sin escuchar nada
+    @Test fun elQueVieneCorridoSaleEnSuHora() {
+        fun t(l: String, u: String, off: Double) = SubSync.Text(l, u, moved(1.0, off).filter { it.s > 0 })
+        val h = SubSync.guess(listOf(t("es", "corrido", -34.0), t("en", "e1", 0.0), t("en", "e2", 0.2), t("en", "e3", -0.1)), "es", 1240.0).first()
+        assertEquals(-34.0, SubSync.Pick(h, 1.0, 0.0).off, 0.4)
+        val w = listOf(300, 780, 500).map { win(it, 15) }; val (_, best) = SubSync.refine(w, listOf(h), 1240.0, SubSync.Pick(h, 1.0, 0.0))
+        assertEquals(-34.0, SubSync.polish(w, best).off, 0.35)
     }
 
     // 29-12, otra copia del mismo título (el inglés de otra fuente) con el texto 3,4 s corrido: lo que se confirma es la mejor hora

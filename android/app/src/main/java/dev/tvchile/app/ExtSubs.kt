@@ -87,7 +87,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
                 src = s; hyps = h; cur = SubSync.Pick(h[0], 1.0, 0.0)
                 // La misma copia otra vez (se salió y se volvió): sigue donde iba, con lo ya escuchado
                 kept?.takeIf { it.id == "$common|$l" }?.let { x ->
-                    h.firstOrNull { it.x.url == x.url }?.let { cur = SubSync.Pick(it, x.rate / it.rate, x.offset) }
+                    h.filter { it.x.url == x.url }.minByOrNull { abs(x.offset - it.d) }?.let { cur = SubSync.Pick(it, x.rate / it.rate, x.offset - it.d * x.rate / it.rate) }
                     if (wins.isEmpty()) wins += x.wins
                 }
                 put()
@@ -110,7 +110,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     // Se cambia lo que se ve solo si es otro texto o se corre más de 0,15 s en alguna parte
     private fun put() {
         val p = cur ?: return; val f = fit
-        if (f == null || cues !== p.h.x.cues || abs(p.o - f.offset) > 0.15 || abs((p.rate - f.rate) * durSec + p.o - f.offset) > 0.15) ready(p.h.x.cues, SubSync.Fit(1.0, 0.0, p.rate, p.o))
+        if (f == null || cues !== p.h.x.cues || abs(p.off - f.offset) > 0.15 || abs((p.rate - f.rate) * durSec + p.off - f.offset) > 0.15) ready(p.h.x.cues, SubSync.Fit(1.0, 0.0, p.rate, p.off))
     }
 
     // Con lo escuchado hasta ahora, ¿es la que se ve, un poco corrida, u otra?
@@ -229,7 +229,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
     private fun stop() {
         if (hyps != null && chosenAt > 0 && android.os.SystemClock.elapsedRealtime() - chosenAt > 30_000) told("no alcanzó")
         chosenAt = 0L
-        cur?.let { c -> if (hyps != null && copy.isNotEmpty()) kept = Kept("$key|$copy|${durSec.toInt()}|$lang", c.h.x.url, c.rate, c.o, wins.toList()) }
+        cur?.let { c -> if (hyps != null && copy.isNotEmpty()) kept = Kept("$key|$copy|${durSec.toInt()}|$lang", c.h.x.url, c.rate, c.off, wins.toList()) }
         gen++; lang = null; tr = null; told1 = false; tap.deep = false; cues = null; fit = null; hyps = null; cur = null; busy = false; again = false; top = null; tried = 0.0; shown = -1
         ui.removeCallbacks(draw); scout?.stop(); scout = null
         view.setCues(emptyList())
