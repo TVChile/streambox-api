@@ -424,6 +424,16 @@ const actions = {
     return { files: files.filter((f) => VIDEO_EXT.test(f.path)), next, skipped: files.filter((f) => !VIDEO_EXT.test(f.path)).length };
   },
 
+  // Qué contesta de verdad la nube al bajar un archivo (29-12: DemoSimps listaba bien y no entregaba ningún video). 1 subpetición
+  async check(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const t = Date.now();
+    const res = await fetch(await presignGet(b, String(body.path || '')), { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(15000) });
+    const text = res.ok ? '' : await res.text().catch(() => '');
+    if (res.ok) await res.arrayBuffer().catch(() => null);
+    return { ok: res.ok, status: res.status, ms: Date.now() - t, message: /<Message>([^<]*)/.exec(text)?.[1] || text.slice(0, 200) || null };
+  },
+
   // Buscar el título en Cinemeta (todo IMDb), 1 subpetición
   async find(c, body) {
     const q = String(body.q || '').trim();
