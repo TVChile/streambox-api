@@ -195,9 +195,9 @@ var SubSync = (function () {
   // Con lo escuchado hasta ahora: ¿sigue siendo la que se ve (cur), un poco corrida, u otra? Correrla poco cuesta poco; saltar
   // a otra hora distinta, harto. → { cur, best } (S = parecido con las voces + respaldo; t = solo el parecido)
   function refine(wins, hyps, dur, cur) {
-    var RR = [1, 0.999, 1.001], sec = 0, best = null; wins.forEach(function (w) { sec += w.sec; }); var k = Math.sqrt(sec);
+    var RR = [1, 0.999, 1.001], sec = 0, mid = 0, best = null; wins.forEach(function (w) { sec += w.sec; mid += (w.t0 + w.sec / 2) * w.sec; }); var k = Math.sqrt(sec); mid /= sec || 1;
     function lines(h) { if (!h.a) { var u = h.x.c.filter(function (c) { return !SOUND.test(c.t.trim()); }); h.a = u.map(function (c) { return c.s; }); h.b = u.map(function (c) { return Math.min(c.e, c.s + 0.6 + 0.07 * c.t.length); }); } }
-    function rate(h, r, o) { lines(h); var t = score(wins, h.a, h.b, h.r * r, o) * k; return { h: h, r: r, o: o, t: t, S: t + Math.min(h.w, 4) * 0.35 - gap(Math.abs(o + (r - 1) * dur / 2)) - (r !== 1 ? 0.3 : 0) }; }
+    function rate(h, r, o) { lines(h); var t = score(wins, h.a, h.b, h.r * r, o) * k; return { h: h, r: r, o: o, t: t, S: t + Math.min(h.w, 4) * 0.35 - gap(Math.max(Math.abs(o + (r - 1) * dur / 2), Math.abs(o + (r - 1) * mid))) - (r !== 1 ? 0.3 : 0) }; }
     function gap(a) { return a <= 5.5 ? Math.min(1.5, a * 0.4) : FAR; }
     hyps.forEach(function (h) { RR.forEach(function (r) { for (var i = -25; i <= 25; i++) { var x = rate(h, r, i * 0.2); if (!best || x.S > best.S) best = x; } });
       for (var i = 6; i <= 30; i += 0.3) for (var g = -1; g < 2; g += 2) { var x = rate(h, 1, g * i); if (x.S > best.S) best = x; } });
@@ -340,7 +340,7 @@ var SubSync = (function () {
   // show se llama AL TIRO con el que calza según los demás subtítulos, y otra vez solo si el sonido dice que hay que corregirlo.
   // → Promise<lo último mostrado | null> cuando ya no hay nada más que revisar
   function find(o) {
-    var store = 'subsync2', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {}, last = null;
+    var store = 'subsync3', id = [o.key, o.lang, o.copy, Math.round(o.duration)].join('|'), saved = {}, last = null;
     try { saved = JSON.parse(localStorage.getItem(store) || '{}'); } catch (e) {}
     function show(cues, rate, off) {
       if (!o.alive()) return last;

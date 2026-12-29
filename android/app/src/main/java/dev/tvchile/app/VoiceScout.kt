@@ -34,7 +34,7 @@ import java.nio.ByteOrder
  */
 @OptIn(UnstableApi::class)
 class VoiceTap : BaseAudioProcessor() {
-    private class Seg(val rate: Int, val talk: VoiceNet.Talk?) { val v = FloatList(); val base = ArrayList<Double>(); @Volatile var frames = 0L }
+    private class Seg(val rate: Int, val talk: VoiceNet.Talk?) { val v = FloatList(); val base = ArrayList<Double>(); @Volatile var frames = 0L; @Volatile var exact = false }
     private val segs = ArrayList<Seg>()
     private var voice: SubSync.Voice? = null
     private var chans = 0
@@ -68,9 +68,35 @@ class VoiceTap : BaseAudioProcessor() {
     /** Cada tanto, con el video andando: a qué segundo del video corresponde lo que pasó por aquí. */
     fun mark(posMs: Long) {
         val s = cur ?: return
-        if (s.frames <= 0 || s.base.size >= 40) return
+        if (s.exact || s.frames <= 0 || s.base.size >= 40) return
         // Lo que entró aquí suena un poco después (la cola de salida del equipo): se descuenta como en SkipIntro
         s.base += posMs + LAT_MS - s.frames * 1000.0 / s.rate
+    }
+    /**
+     * Lo que ya pasó por aquí termina en el segundo [endUs] del video. Lo dice la entrada del sonido ([sink]): exacto. 29-12
+     * (Happy Feet): estimado con la posición y una demora fija, en el celular quedaba 0,36 s corrido.
+     */
+    private fun sync(endUs: Long) {
+        val s = cur ?: return
+        if (s.frames <= 0 || (s.exact && s.base.size >= 40)) return
+        if (!s.exact) { s.base.clear(); s.exact = true }
+        s.base += endUs / 1000.0 - s.frames * 1000.0 / s.rate
+    }
+    /** La salida de sonido del reproductor, avisando a qué segundo del video corresponde lo que entra. */
+    fun sink(to: AudioSink): AudioSink = object : androidx.media3.exoplayer.audio.ForwardingAudioSink(to) {
+        private var offset = 0L; private var bytesPerSec = 0L; private var size = 0; private var fresh = true
+        override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) { offset = outputStreamOffsetUs; super.setOutputStreamOffsetUs(outputStreamOffsetUs) }
+        override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+            bytesPerSec = if (inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW && inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT) inputFormat.sampleRate * 2L * inputFormat.channelCount else 0L
+            fresh = true; super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        }
+        override fun flush() { fresh = true; super.flush() }
+        override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            if (fresh) size = buffer.remaining()
+            fresh = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (fresh && bytesPerSec > 0) sync(presentationTimeUs - offset + size * 1_000_000L / bytesPerSec)
+            return fresh
+        }
     }
     fun forget() { synchronized(segs) { segs.clear() }; cur = null }
 
@@ -93,8 +119,8 @@ class VoiceTap : BaseAudioProcessor() {
  * viendo: mientras [allow] diga que no, espera. [plan]: (desde, largo) en ms, en el orden en que conviene escucharlos.
  */
 @OptIn(UnstableApi::class)
-class VoiceScout(private val ctx: Context, private val item: MediaItem, private val sources: MediaSource.Factory, private val plan: List<Pair<Long, Long>>,
-    private val lowest: Boolean, private val onWin: (SubSync.Win) -> Unit, private val onEnd: () -> Unit, private val cleanup: () -> Unit = {}) {
+class VoiceScout(private val ctx: Context, private val item: MediaItem, private val sources: MediaSource.Factory, private var plan: List<Pair<Long, Long>>,
+    private val lowest: Boolean, private val onWin: (SubSync.Win) -> Unit, private val onEnd: () -> Unit, private val direct: VoiceDirect? = null, private val cleanup: () -> Unit = {}) {
     private val ui = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var thread: HandlerThread? = null
@@ -104,6 +130,12 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
 
     fun start() {
         if (plan.isEmpty()) return end()
+        val d = direct ?: return listen()
+        ui.postDelayed(limit, MAX_MS)
+        // Lo que no se pueda sacar directo del trozo lo escucha el reproductor escondido
+        d.start({ w -> ui.post { if (!ended) onWin(w) } }) { miss -> ui.post { if (!ended) { plan = miss.map { plan[it] }; if (plan.isEmpty()) end() else listen() } } }
+    }
+    private fun listen() {
         val ear = Ear { gen, win -> ui.post { if (!ended && gen == at) { ui.removeCallbacks(stuck); ui.postDelayed(stuck, STUCK_MS); onWin(win); step() } } }.also { this.ear = it }
         val th = HandlerThread("subs-voces", PRIO).also { it.start(); thread = it }
         val r = object : DefaultRenderersFactory(ctx) {
@@ -130,14 +162,14 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
         p.setMediaItem(item, plan[0].first)
         p.playWhenReady = true
         p.prepare()
-        ui.postDelayed(limit, MAX_MS)
+        ui.removeCallbacks(limit); ui.postDelayed(limit, MAX_MS)
         ui.postDelayed(stuck, STUCK_MS)
     }
     // Un pedazo que no llega en 30 s: se prueba el siguiente
     private val stuck: Runnable = object : Runnable { override fun run() { if (ended) return; skipped++; step(); player?.prepare(); if (!ended) ui.postDelayed(this, STUCK_MS) } }
     private var skipped = 0
     private var why: String? = null
-    fun state() = "pedazo ${at + 1}, saltados $skipped, errores $errors${why?.let { " ($it)" } ?: ""}, ${player?.let { "estado ${it.playbackState} en ${it.currentPosition / 1000} s, cargado ${(it.bufferedPosition - it.currentPosition) / 1000} s" } ?: "cerrado"}"
+    fun state() = (direct?.let { it.state() + " · " } ?: "") + if (player == null) "sin reproductor" else "pedazo ${at + 1}, saltados $skipped, errores $errors${why?.let { " ($it)" } ?: ""}, ${player?.let { "estado ${it.playbackState} en ${it.currentPosition / 1000} s, cargado ${(it.bufferedPosition - it.currentPosition) / 1000} s" } ?: "cerrado"}"
     private var errors = 0
     private var ear: Ear? = null
 
@@ -151,7 +183,7 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
     fun stop() {
         if (ended) return
         ended = true; ui.removeCallbacks(limit); ui.removeCallbacks(stuck)
-        player?.release(); player = null
+        direct?.stop(); player?.release(); player = null
         thread?.quitSafely(); thread = null
         cleanup()
     }
@@ -231,9 +263,11 @@ class VoiceScout(private val ctx: Context, private val item: MediaItem, private 
          * Pedazos de ~15 s: 8 repartidos por toda la película y otros 8 entremedio por si hacen falta (casi siempre bastan 6 o
          * 7). [segs]: los trozos de la lista (desde, largo): se toman trozos enteros, así no se baja nada que no se escuche.
          */
+        /** Los mismos lugares de [spread], como parte del total. */
+        val PLACES = doubleArrayOf(0.3, 0.75).flatMap { x -> intArrayOf(4, 1, 6, 3, 0, 5, 2, 7).map { i -> 0.03 + 0.92 * (i + x) / 8 } }
         fun spread(durMs: Long, segs: List<Pair<Long, Long>> = emptyList()): List<Pair<Long, Long>> {
             if (durMs < 300_000) return emptyList()
-            return doubleArrayOf(0.3, 0.75).flatMap { x -> intArrayOf(4, 1, 6, 3, 0, 5, 2, 7).map { i -> ((0.03 + 0.92 * (i + x) / 8) * durMs).toLong() } }.map { at ->
+            return PLACES.map { (it * durMs).toLong() }.map { at ->
                 val j = segs.indexOfFirst { it.first + it.second > at }; if (j < 0) return@map at to 15_000L
                 var len = 0L; var k = j; while (k < segs.size && len < 14_000) len += segs[k++].second
                 // Un poco adentro por los dos lados: justo en el borde el reproductor pediría también el trozo vecino

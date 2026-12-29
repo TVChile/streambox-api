@@ -116,8 +116,9 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         tried = sec; busy = true
         val g = gen; val big = own && wins.size % 8 == 0 // con 2 min y nada claro, puede que todos vengan corridos: ±90 s
         pool.execute {
-            val (next, best) = SubSync.refine(all, h, durSec, now); top = best
-            var sure: SubSync.Pick? = if (if (own) sec >= 40 && best.s > SubSync.SURE else sec >= 100 && best.s > SubSync.SURE + 1) SubSync.polish(all, best) else null
+            val (next, best, clear) = SubSync.refine(all, h, durSec, now); top = best
+            // Con pedazos seguidos (lo que suena), los turnos de una sola escena calzan en varias horas parecidas: tiene que ganar claro
+            var sure: SubSync.Pick? = if (if (own) sec >= 40 && best.s > SubSync.SURE else sec >= 100 && best.s > SubSync.SURE + 1 && clear > 1.5) SubSync.polish(all, best) else null
             if (sure == null && big && best.t < SubSync.WEAK) h.map { it.x }.distinct().map { x -> if (g != gen) return@execute; x to SubSync.align(all, x.cues) }.filter { it.second.sure }.maxByOrNull { it.second.z }
                 ?.let { (x, f) -> sure = SubSync.Pick(SubSync.Hyp(x, f.rate, 0.0), 1.0, f.offset) }
             ui.post {
@@ -170,7 +171,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         if (p.all.size > 200) e.clear()
         e.putString("$key|$lang|$copy|${durSec.toInt()}", "$u|${f.rate}|${f.offset}").apply()
     }
-    private fun prefs() = ctx.getSharedPreferences("subsync2", Context.MODE_PRIVATE)
+    private fun prefs() = ctx.getSharedPreferences("subsync3", Context.MODE_PRIVATE)
 
     private val draw = object : Runnable {
         override fun run() {

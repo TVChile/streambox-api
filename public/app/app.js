@@ -943,8 +943,8 @@ function outsideSubs(s, r, player) {
     warm: () => S.warm(key),
     get: async (lang, show, alive) => {
       await S.find({ key, lang, url: r.url, master: await text(r.url), audio: player.audioTracks?.[player.audioTrack]?.name, duration: video.duration, copy: r.sourceId || new URL(r.url).host,
-        shared: (k) => api(`/subfit?v=2&k=${encodeURIComponent(k)}`).then((x) => x.fits),
-        share: (b) => { fetch(`${API_BASE}/v1/subfit?v=2${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify(b) }).catch(() => {}); },
+        shared: (k) => api(`/subfit?v=3&k=${encodeURIComponent(k)}`).then((x) => x.fits),
+        share: (b) => { fetch(`${API_BASE}/v1/subfit?v=3${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`, { method: 'POST', body: JSON.stringify(b) }).catch(() => {}); },
         text, bytes: (u) => fetch(u).then((x) => (x.ok ? x.arrayBuffer() : Promise.reject(new Error(x.status)))), allow: calm, alive, show: (g) => show(g && g.cues.map((c) => ({ start: c.s, end: c.e, text: c.t }))) });
     },
   };

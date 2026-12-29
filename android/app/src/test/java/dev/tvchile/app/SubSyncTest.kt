@@ -136,14 +136,14 @@ class SubSyncTest {
     @Test fun siElQueEscuchaNoEntregaSeCorrigeConLoQueSuena() {
         val h = serve(1); val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
         h.files["/uno.srt"] = srt(moved(1.0, 9.0).filter { it.s > 0 })
-        h.files["/movie/tt0000002.json"] = """{"subtitles":[{"url":"${h.url}/uno.srt","lang":"eng"}]}""".toByteArray()
+        h.files["/movie/tt0000003.json"] = """{"subtitles":[{"url":"${h.url}/uno.srt","lang":"eng"}]}""".toByteArray()
         NetSubs.baseForTests = h.url
         val tap = VoiceTap(); tap.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(sr, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)); tap.flush()
         var pos = 0L; val ext = ExtSubs(ctx, androidx.media3.ui.SubtitleView(ctx), tap, { pos }) { _, _ -> }
         fun <T> f(n: String): T { @Suppress("UNCHECKED_CAST") return ExtSubs::class.java.getDeclaredField(n).apply { isAccessible = true }.get(ext) as T }
         fun run(ms: Long, ok: () -> Boolean = { false }) { val t0 = System.currentTimeMillis(); while (!ok() && System.currentTimeMillis() - t0 < ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) } }
         // Uno que nunca entrega: los pedidos esperan para siempre
-        ext.onVideo("movie/tt0000002", "x", 1_190_000L) { _, w, e -> VoiceScout(ctx, MediaItem.fromUri("${h.url}/a.wav"), DefaultMediaSourceFactory(ctx).setDataSourceFactory(VoiceScout.gate(DefaultHttpDataSource.Factory()) { false }), VoiceScout.spread(1_190_000L), false, w, e) }
+        ext.onVideo("movie/tt0000003", "x", 1_190_000L) { _, w, e -> VoiceScout(ctx, MediaItem.fromUri("${h.url}/a.wav"), DefaultMediaSourceFactory(ctx).setDataSourceFactory(VoiceScout.gate(DefaultHttpDataSource.Factory()) { false }), VoiceScout.spread(1_190_000L), false, w, e) }
         ext.choose("en"); run(8000) { f<Any?>("scout") != null }; assertNotNull(f<Any?>("scout"))
         val asked = ExtSubs::class.java.getDeclaredField("asked").apply { isAccessible = true }; var at = -1
         for (t in 0 until 90) {
@@ -154,7 +154,7 @@ class SubSyncTest {
         println("corregido a los $at s · ${f<SubSync.Fit>("fit").offset}")
         assertTrue("$at", at in 0..70); assertEquals(9.0, f<SubSync.Fit>("fit").offset, 0.6)
         // Se salió y se volvió con el mismo video sin haberlo confirmado: parte ya corregido
-        ext.onLinkClosed(); ext.onVideo("movie/tt0000002", "x", 1_190_000L) { _, _, _ -> null }; ext.choose("en"); run(8000) { ext.showing }
+        ext.onLinkClosed(); ext.onVideo("movie/tt0000003", "x", 1_190_000L) { _, _, _ -> null }; ext.choose("en"); run(8000) { ext.showing }
         assertEquals(9.0, f<SubSync.Fit>("fit").offset, 0.6)
         ext.release(); h.s.close(); NetSubs.baseForTests = null
     }

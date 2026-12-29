@@ -1024,8 +1024,8 @@ var Vod = (function () {
     var hearIt = !l.nuve && !l.torrent && isHls(l);
     SubSync.find({ key: extKey(), lang: lang, url: hearIt ? l.masterUrl || l.url : null, master: l.master, audio: l.audio, duration: video.duration, copy: l.sourceId || hostOf(l.url),
       text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
-      shared: function (k) { return Api.get(Api.url('/v1/subfit?v=2&k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
-      share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit?v=2'), true); x.send(JSON.stringify(b)); },
+      shared: function (k) { return Api.get(Api.url('/v1/subfit?v=3&k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
+      share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit?v=3'), true); x.send(JSON.stringify(b)); },
       bytes: xbytes(l), allow: calm, alive: alive, show: show }).catch(function () { return null; }).then(function () {
       clearTimeout(slow); if (!alive() || ok) return;
       try { Report.add('subtitulos', { ok: false, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}

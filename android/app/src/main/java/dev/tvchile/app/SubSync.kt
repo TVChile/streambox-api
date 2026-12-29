@@ -205,23 +205,25 @@ object SubSync {
 
     /**
      * Con lo escuchado hasta ahora: ¿sigue siendo la que se ve ([cur]), un poco corrida, u otra? Correrla poco cuesta poco;
-     * saltar a otra hora distinta, harto. → lo que hay que mostrar y la mejor de todas.
+     * saltar a otra hora distinta, harto. → lo que hay que mostrar, la mejor de todas y cuánto le gana esa a la misma puesta en otra hora.
      */
-    fun refine(wins: List<Win>, hyps: List<Hyp>, dur: Double, cur: Pick): Pair<Pick, Pick> {
-        val k = sqrt(wins.sumOf { it.sec })
+    fun refine(wins: List<Win>, hyps: List<Hyp>, dur: Double, cur: Pick): Triple<Pick, Pick, Double> {
+        val k = sqrt(wins.sumOf { it.sec }); val mid = wins.sumOf { (it.t0 + it.sec / 2) * it.sec } / max(1e-9, wins.sumOf { it.sec })
         fun rate(h: Hyp, r: Double, o: Double): Pick {
-            val t = score(wins, h.a, h.b, h.rate * r, o) * k; val gap = abs(o + (r - 1) * dur / 2)
+            val t = score(wins, h.a, h.b, h.rate * r, o) * k; val gap = max(abs(o + (r - 1) * dur / 2), abs(o + (r - 1) * mid)) // también donde se escuchó
             return Pick(h, r, o, t, t + min(h.w, 4.0) * 0.35 - (if (gap <= 5.5) min(1.5, gap * 0.4) else FAR) - (if (r != 1.0) 0.3 else 0.0))
         }
         var best: Pick? = null
-        fun see(x: Pick) { if (best == null || x.s > best!!.s) best = x }
+        val seen = ArrayList<Pick>(hyps.size * 320)
+        fun see(x: Pick) { seen += x; if (best == null || x.s > best!!.s) best = x }
         for (h in hyps) {
             for (r in doubleArrayOf(1.0, 0.999, 1.001)) for (i in -25..25) see(rate(h, r, i * 0.2))
             for (i in 0..80) { val o = 6 + i * 0.3; see(rate(h, 1.0, -o)); see(rate(h, 1.0, o)) }
         }
         val b = best ?: cur; val now = rate(cur.h, cur.r, cur.o)
         val far = if (cur.h === b.h) abs((b.r - now.r) * dur / 2 + b.o - now.o) > 2 else now.t < b.t - 1
-        return (if (b.s > now.s + (if (far) 1.5 else 0.5)) b else now) to b
+        return (if (b.s > now.s + (if (far) 1.5 else 0.5)) b else now).let { n ->
+            val at = b.o + b.r * mid; Triple(n, b, b.s - (seen.filter { it.h === b.h && abs(it.o + it.r * mid - at) > 1 }.maxOfOrNull { it.s } ?: -9.0)) }
     }
 
     /**

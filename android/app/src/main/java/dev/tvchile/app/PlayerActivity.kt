@@ -1518,13 +1518,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // modo Android deja el volumen del equipo fijo): se decodifica en el equipo y el volumen funciona siempre
             else object : DefaultRenderersFactory(this) {
                 override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                    @Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                    voiceTap.sink(@Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
                         // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
                         .setAudioProcessors(if (skipIntro != null) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, voiceTap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(voiceTap))
-                        .build()
+                        .build())
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
                     enableDecoderFallback: Boolean, audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
@@ -4670,7 +4670,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Los calces ya hechos por otro equipo con esta misma copia (1 pedido; con cuerpo, guarda uno). Bloquea
     private fun subfit(k: String?, body: JSONObject?): JSONObject? {
         val base = req.optString("api").trimEnd('/').ifEmpty { return null }; val key = req.optString("key")
-        val q = listOfNotNull("v=2", k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
+        val q = listOfNotNull("v=3", k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
         val c = URL("$base/v1/subfit?$q").openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 3000; c.readTimeout = 4000
         return try {
@@ -4712,6 +4712,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null || !l.url.startsWith("http")) return null
         val http = OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers).setGate(if (l.nuve == null) 1 else -1)
         fun sources(up: DataSource.Factory, ok: () -> Boolean) = DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(VideoStart.wrap(this, up), ok))
+        // Directo de los trozos (29-12), sin otro reproductor
+        fun direct(u: android.net.Uri, up: DataSource.Factory, ok: () -> Boolean) = if (duration < 300_000 || skip >= VoiceScout.PLACES.size) null
+            else VoiceDirect(u, VoiceScout.gate(up, ok), VoiceScout.PLACES.drop(skip), if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 1 else 2)
         val m = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.multivariantPlaylist
         val playing = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
         val segs = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.segments.orEmpty().map { it.relativeStartTimeUs / 1000 to it.durationUs / 1000 }
@@ -4720,7 +4723,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val light = aside ?: low?.takeIf { it.format.bitrate <= 1_300_000 }?.url
         if (light != null) {
             val item = MediaItem.Builder().setUri(light).setMimeType(MimeTypes.APPLICATION_M3U8).build()
-            return VoiceScout(this, item, sources(http) { if (aside != null) extSome else extFair }, VoiceScout.spread(duration, segs).drop(skip), false, w, e)
+            val ok = { if (aside != null) extSome else extFair }
+            return VoiceScout(this, item, sources(http, ok), VoiceScout.spread(duration, segs).drop(skip), false, w, e, direct(light, VideoStart.wrap(this, http), ok))
         }
         if (VideoStart.unmetered(this) && VideoStart.freeBytes(this) > 1_000_000_000L) {
             val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("subs-baja")); val pf = HlsPrefetcher().apply { this.skip = { true } }
@@ -4729,7 +4733,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             val item = MediaItem.Builder().setUri((if (l.hls) low?.url else null) ?: android.net.Uri.parse(l.url)).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
             return VoiceScout(this, item, DefaultMediaSourceFactory(this, MkvSeek.factory()).setDataSourceFactory(VoiceScout.gate(keep) { extCalm }),
-                VoiceScout.spread(duration, segs).drop(skip), false, w, e) { pool.shutdownNow(); pf.shutdown() }
+                VoiceScout.spread(duration, segs).drop(skip), false, w, e, if (l.hls) direct(low?.url ?: android.net.Uri.parse(l.url), keep) { extCalm } else null) { pool.shutdownNow(); pf.shutdown() }
         }
         val ra = readAhead ?: return null
         val from = p.currentPosition + 5_000 + skip * 75_000L
