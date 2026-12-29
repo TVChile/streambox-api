@@ -157,6 +157,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val DRIP_MS = 12_000L
         const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
         private const val START_SLOW_MAX_MS = 20_000L // 15-12: llegando MUY justo (< 0,85 de lo que pide), 20 s
+        private const val START_UNSURE_MS = 4_000L // 29-12: sin poder medir todavía si alcanza (o alcanza justo)
         private const val START_SLOW_MS = 8_000L // Nuve+ llegando lento: lo que se junta antes de partir (antes 1,5 s)
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
@@ -461,6 +462,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HostGate.init(this) // 29-12: cuántas conexiones acepta cada servidor
         HostSpeed.init(this) // 16-12: lo que entregó cada servidor (calidad con que se parte)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         if (!req.optBoolean("live")) NetTrace.begin(tOpen) // 12-12: tiempos de red del arranque (reporte «reproducir»)
@@ -1496,6 +1498,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .setConnectTimeoutMs(8000) // 1.9.172: un servidor caído ya no traba 15 s antes de pasar a otro
             .setReadTimeoutMs(20000)
             .setDefaultRequestProperties(l.headers)
+            .setGate(if (vod && l.nuve == null && l.drm == null) 0 else -1)
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
         // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
         val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
@@ -1570,7 +1573,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 // 1.9.202: se guardan los últimos 20 s ya vistos: atrasar 10 s es instantáneo (antes se volvía a bajar)
                 if (req.optBoolean("live")) 0 else BACK_MS.toInt(),
                 // 18-12: si una pista (el sonido) se queda sin nada, se sigue bajando hasta este tope (ver RebufferLoadControl)
-                if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 64 * 1024 * 1024 else 96 * 1024 * 1024).also { loadCtl = it; applyRebufferGoal() })
+                if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 64 * 1024 * 1024 else 96 * 1024 * 1024).also { loadCtl = it; applyRebufferGoal(); if (vod && !loaded) it.startGoalUs = START_UNSURE_MS * 1000 })
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «partir en calidad
@@ -1817,6 +1820,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (loaded) lastTracksAt = SystemClock.elapsedRealtime()
                 checkVideo(p, tracks)
                 pickAudio(tracks)
                 pickSubs(tracks)
@@ -1935,13 +1939,15 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }.minByOrNull { it.key }
 
     /** Lo que pide el video por segundo (bits): el formato que suena o la calidad elegida de la lista; si no se sabe, ~2,5 Mb/s. */
-    private fun neededBps(p: ExoPlayer): Int {
-        p.videoFormat?.bitrate?.takeIf { it > 0 }?.let { return it }
+    private fun neededBps(p: ExoPlayer): Int = p.videoFormat?.bitrate?.takeIf { it > 0 } ?: tracksBps(p).takeIf { it > 0 } ?: RESCUE_DEFAULT_BPS
+
+    /** El peso de la calidad elegida según la lista (0 = no lo dice). */
+    private fun tracksBps(p: ExoPlayer): Int {
         for (g in p.currentTracks.groups) {
             if (g.type != C.TRACK_TYPE_VIDEO) continue
             for (i in 0 until g.length) if (g.isTrackSelected(i)) g.getTrackFormat(i).bitrate.takeIf { it > 0 }?.let { return it }
         }
-        return RESCUE_DEFAULT_BPS
+        return 0
     }
 
     private fun rescueTo(p: ExoPlayer, l: Link, now: Long, waited: Long): Boolean {
@@ -1964,7 +1970,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             startDead(p, l, waited, now - netMovedAt)
             return true
         }
-        val slow = waited >= RESCUE_MAX_MS || (bps >= 0 && bps < neededBps(p) * 7L / 10)
+        // 29-12: si llega bien y ya está juntando video, está por partir: no se bota (Volver al Futuro: 8,5 Mb/s para un video
+        // de 2,1 y se cambió a otra peor)
+        val coming = bps >= neededBps(p) && p.totalBufferedDuration > 0 && waited < START_MAX_MS
+        val slow = (waited >= RESCUE_MAX_MS && !coming) || (bps >= 0 && bps < neededBps(p) * 7L / 10)
         if (!slow) return false
         val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
 
@@ -2040,6 +2049,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private var loadErrors = 0
     private var lastLoadError: String? = null
     private var stallAt = 0L
+    private var lastTracksAt = 0L
+    private var startedAt = 0L
     private var stallSnap: JSONObject? = null
 
     // Se quedó sin video viendo (no al abrir, ni justo después de adelantar/atrasar, ni en En vivo): foto del momento
@@ -2353,6 +2364,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("ritmo", paceRatio().let { if (it < 0) -1.0 else Math.round(it * 100) / 100.0 }) // 15-12: lo que entrega el servidor / lo que pide el video
             .put("parteCon", startEstimate / 1000) // 16-12: con qué velocidad supuesta partió (kb/s; 4000 = sin recordar)
             .put("ancho", l != null && ParallelHttpDataSource.isWide(runCatching { URL(l.url).host }.getOrNull(), l.headers)) // 1.9.511: modo ancho
+            .put("tope", HostGate.limit(ParallelHttpDataSource.lastHost ?: HostSpeed.hostOf(l?.url ?: "")).let { if (it >= HostGate.FREE) 0 else it }) // 29-12: conexiones que acepta ese servidor (0 = sin tope)
+            .put("pista", if (lastTracksAt > 0) SystemClock.elapsedRealtime() - lastTracksAt else -1L) // 29-12: ms desde que se cambió de audio, subtítulo o calidad
+            .put("salto", if (lastSeekAt > 0) SystemClock.elapsedRealtime() - lastSeekAt else -1L)
+            .put("vuelta", if (startedAt > 0) SystemClock.elapsedRealtime() - startedAt else -1L) // desde que la pantalla volvió a verse
             .put("separadas", l != null && Net.splits(runCatching { URL(l.url).host }.getOrNull(), l.headers)) // 26-12: conexiones separadas (Net.splits)
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
@@ -3099,14 +3114,27 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val videoMs = ahead - base[1]
         val first = startRate.first()
         val span = now - first[0]
-        if (videoMs < 800 || span < 1_500) { priorGate(ctl); return }
-        val need = (got - base[0]).toDouble() / videoMs // bytes por ms de video
-        val rate = (got - first[1]).toDouble() / span // bytes por ms que llegan
-        if (need <= 0) return
-        // 15-12: para todas las fuentes (antes solo Nuve+) y, si llega MUY justo, más colchón (hasta 20 s)
-        val goal = if (rate < need * 0.85) START_SLOW_MAX_MS else if (rate < need * 1.1) START_SLOW_MS else 0L
-        if (goal > ctl.startGoalUs / 1000) { ctl.startGoalUs = goal * 1000; startNeedMs = goal }
-        else if (rate >= need * 1.5 && ctl.startGoalUs > 0) { ctl.startGoalUs = 0; startNeedMs = 1_500 }
+        val rate = if (span > 0) (got - first[1]).toDouble() / span else 0.0 // bytes por ms que llegan
+        // 29-12: cuánto pide el video sale de la lista o del archivo si lo dicen. Antes se calculaba con TODO lo que llegaba,
+        // también lo del adelanto (que no está en lo cargado): parecía pedir 2 o 3 veces más, «llega justo», y esperaba a
+        // juntar 20 s sin motivo (LaMovie: 8,5 Mb/s para un video de 2,1, 20 s sin partir y se cambió de fuente)
+        val told = (p.videoFormat?.bitrate?.takeIf { it > 0 } ?: tracksBps(p)).takeIf { it > 0 }
+        val need = if (told != null) (told + 128_000) / 8_000.0 * maxOf(1f, speed) else if (videoMs >= 800) (got - base[0]).toDouble() / videoMs else 0.0
+        // Alcanza de sobra: parte ya
+        if (need > 0 && span >= 400 && rate >= need * 2) { setStartGoal(ctl, 0L); return }
+        // Todavía no se puede medir: no se parte con 1,5 s (casi todas las trabadas de los reportes eran a los 2–9 s de
+        // partir: Wallace y Gromit 15 s, Volver al Futuro 5,5 s, Bambi 2,4 s): se espera a tener 4 s o a poder medir
+        if (need <= 0 || span < 1_200) { if (ctl.startGoalUs == 0L) setStartGoal(ctl, START_UNSURE_MS); priorGate(ctl); return }
+        val measured = when { rate < need * 0.85 -> START_SLOW_MAX_MS; rate < need * 1.25 -> START_SLOW_MS; rate < need * 2 -> START_UNSURE_MS; else -> 0L }
+        // Nunca más de lo que llega en 25 s; y con un servidor que demora en EMPEZAR a mandar cada pedido, dos de esas esperas
+        val cap = (STALL_MAX_WAIT_MS * rate / need).toLong().coerceAtLeast(START_UNSURE_MS)
+        val waits = (ParallelHttpDataSource.waitOf(ParallelHttpDataSource.lastHost).takeIf { it >= 1_500 && link?.hls == true } ?: 0L) * 2
+        setStartGoal(ctl, maxOf(minOf(measured, cap), minOf(waits, START_SLOW_MS)))
+    }
+
+    private fun setStartGoal(ctl: RebufferLoadControl, ms: Long) {
+        if (ctl.startGoalUs == ms * 1000) return
+        ctl.startGoalUs = ms * 1000; startNeedMs = maxOf(ms, 1_500L)
     }
 
     // 16-12: sin medición todavía (un video parte antes de alcanzar a medir: el primer trozo llega de golpe), lo que este
@@ -5205,6 +5233,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     override fun onStart() {
         super.onStart()
         started = true
+        startedAt = SystemClock.elapsedRealtime()
         ui.post(ticker)
         ui.removeCallbacks(bgRelease)
         // 02-12: siguió cargando de fondo: arranca donde quedó, sin volver a pedir nada

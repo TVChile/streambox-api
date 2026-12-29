@@ -38,6 +38,7 @@ class OkDataSource private constructor(
     private val split: (() -> OkHttpClient)?, // 26-12: conexiones separadas para un servidor de video lento (Net.splits)
     private val userAgent: String?,
     private val defaults: HttpDataSource.RequestProperties,
+    private val gate: Int = -1, // 29-12: 0 o 1 = pide su lugar en el servidor (HostGate); -1 = no (Nuve+, En vivo, licencias)
 ) : BaseDataSource(true), HttpDataSource {
 
     /** Igual que DefaultHttpDataSource.Factory (mismos nombres), para cambiarlo sin tocar nada más. */
@@ -50,6 +51,9 @@ class OkDataSource private constructor(
         @Volatile private var built: OkHttpClient? = null
         @Volatile private var quick: OkHttpClient? = null
         private var live = false
+        private var gate = -1
+        /** Pide su lugar en el servidor antes de conectar (HostGate): 0 = el reproductor, 1 = adelanto. */
+        fun setGate(prio: Int) = apply { gate = prio }
         private var quickReadMs = 0L
         /** En vivo (08-12): HTTP/1.1 con su propio guardado de conexiones (Net.liveClient). */
         fun setLive() = apply { live = true; built = null; quick = null }
@@ -82,7 +86,7 @@ class OkDataSource private constructor(
             .readTimeout(readMs, TimeUnit.MILLISECONDS).build().also { builtSplit = it }
 
         override fun createDataSource(): OkDataSource =
-            OkDataSource(client(), if (live) null else ({ splitClient() }), ua, defaults).also { ds -> listener?.let { ds.addTransferListener(it) } }
+            OkDataSource(client(), if (live) null else ({ splitClient() }), ua, defaults, gate).also { ds -> listener?.let { ds.addTransferListener(it) } }
     }
 
     private val props = HttpDataSource.RequestProperties()
@@ -102,7 +106,31 @@ class OkDataSource private constructor(
     override fun clearRequestProperty(name: String) { props.remove(name) }
     override fun clearAllRequestProperties() { props.clear() }
 
+    private var slot: HostGate.Slot? = null
+    private fun free() { slot?.let { slot = null; HostGate.release(it) } }
+
+    // 29-12: con [gate], un rechazo por demasiadas conexiones a la vez no es un error: se espera y se pide otra vez
     override fun open(dataSpec: DataSpec): Long {
+        if (gate < 0) return open0(dataSpec)
+        free()
+        var tries = 0
+        while (true) {
+            val sl = HostGate.acquire(dataSpec.uri.host, gate)
+            slot = sl
+            sl.onCut { call?.cancel() }
+            try {
+                return open0(dataSpec).also { HostGate.ok(sl) }
+            } catch (e: IOException) {
+                val rest = if (e is InvalidResponseCodeException && e.responseCode in intArrayOf(403, 429, 503)) { HostGate.refused(sl); HostGate.denied(sl, tries++) } else -1L
+                free()
+                if (sl.preempted) throw InterruptedIOException("cedió su lugar")
+                if (rest < 0) throw e
+                try { Thread.sleep(rest * (gate + 1)) } catch (x: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
+            }
+        }
+    }
+
+    private fun open0(dataSpec: DataSpec): Long {
         spec = dataSpec
         readSoFar = 0; toSkip = 0
         transferInitializing(dataSpec)
@@ -216,6 +244,7 @@ class OkDataSource private constructor(
         val r = try { s.read(buffer, offset, len) } catch (e: IOException) {
             // 11-12: un trozo de GTD que se corta a mitad: el próximo pedido va a otro servidor hermano (LiveEdges)
             dev.tvchile.app.tv.LiveEdges.readFailed(response, e)
+            if (slot?.preempted == true) throw InterruptedIOException("cedió su lugar") // el reproductor lo necesitaba
             throw HttpDataSourceException.createForIOException(e, spec ?: DataSpec(Uri.EMPTY), HttpDataSourceException.TYPE_READ)
         }
         if (r == -1) return C.RESULT_END_OF_INPUT
@@ -231,6 +260,7 @@ class OkDataSource private constructor(
             transferEnded()
             closeQuietly()
         } else closeQuietly()
+        free()
         response = null
         spec = null
     }

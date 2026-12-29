@@ -87,7 +87,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private var lastClean = 0L
 
     private val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
+        .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers).setGate(if (gentle) -1 else 1)
     // 1.9.201: los trozos HLS por partes con pedido de respaldo (ParallelHttpDataSource): un trozo que se queda
     // goteando (videoapi.la, 1 de cada 5) ya no frena el adelanto 10–25 s. Sin trozos por adelantado propios
     // (`noPrefetch` no conoce listas): este hilo ya va trozo por trozo
@@ -255,8 +255,9 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // en total). En modo ancho las partes de todos los trozos comparten 16 conexiones: 4 trozos bastan para llenarlas. Un
         // servidor que pidió calma (403/429/503), 1 por 3 min
         val segHost = lists.values.firstOrNull()?.firstOrNull()?.uri?.let { android.net.Uri.parse(it).host }
-        val max = if (gentle || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
-            else if (ParallelHttpDataSource.isWide(segHost, headers)) WIDE_AHEAD else if (low) lowParallel() else parallel()
+        val room = if (gentle) 1 else HostGate.room(segHost, playerLoading) // 29-12: lo que acepta el servidor, dejándole una al reproductor
+        val max = minOf(room, if (gentle || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
+            else if (ParallelHttpDataSource.isWide(segHost, headers)) WIDE_AHEAD else if (low) lowParallel() else parallel())
         // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
         // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
         if (low && firstFrame && !gentle && inflight.size > max) {
@@ -266,7 +267,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
         while (inflight.size < max && !stopped) {
             val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
-                segs.firstOrNull { it.startMs >= from && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && (failed[it.uri] ?: 0) < 2 }?.let { k to it }
+                segs.firstOrNull { it.startMs >= from && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && !gaveUp(it.uri) }?.let { k to it }
             }.minByOrNull { it.second.startMs } ?: break
             val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
             inflight[next.uri] = w to next.startMs
@@ -275,7 +276,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             runCatching { segPool.execute {
                 try {
                     val t0 = System.nanoTime() / 1_000_000 // reloj que corre también en las pruebas
-                    val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(next.uri, 1, Int::plus) }.isSuccess
+                    val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(next.uri) }.isSuccess
                     val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
                     val took = System.nanoTime() / 1_000_000 - t0
                     if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
@@ -316,18 +317,19 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
         // 27-12 (Mr. Bean de archive.org): en un servidor que da poco por conexión, con poco video cargado el reproductor usa
         // TODAS las conexiones para lo que viene ahora (FileParts); el adelanto le peleaba el internet con pedazos lejanos
-        if (low && playerLoading && ParallelHttpDataSource.isWide(android.net.Uri.parse(url).host, headers)) {
+        val host = android.net.Uri.parse(url).host
+        if (low && playerLoading && (ParallelHttpDataSource.isWide(host, headers) || HostGate.limited(host))) {
             inflight.values.forEach { it.first.cancel() }
             return false
         }
-        val max = if (shy) 1 else if (low) lowParallel(bps) else parallel(bps)
+        val max = minOf(HostGate.room(host, playerLoading), if (shy) 1 else if (low) lowParallel(bps) else parallel(bps))
         if (low && inflight.size > max) inflight.entries.sortedBy { it.value.second }.drop(max).forEach { it.value.first.cancel() }
         var launched = false
         var pos = from - from % chunk
         while (pos < until && inflight.size < max && !stopped) {
             val key = "$url#$pos"
             val len = minOf(chunk, length - pos)
-            if (!inflight.containsKey(key) && !VideoStart.cache(ctx).isCached(url, pos, len) && (failed[key] ?: 0) < 2) {
+            if (!inflight.containsKey(key) && !VideoStart.cache(ctx).isCached(url, pos, len) && !gaveUp(key)) {
                 val at = pos
                 val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(url).setPosition(at).setLength(len).build(), null, null)
                 inflight[key] = w to (at / bps).toLong()
@@ -335,7 +337,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 runCatching { segPool.execute {
                     try {
                         val t0 = System.nanoTime() / 1_000_000
-                        val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(key, 1, Int::plus) }.isSuccess
+                        val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(key) }.isSuccess
                         val took = System.nanoTime() / 1_000_000 - t0
                         if (ok && took > 50) noteRate(len.toDouble() / took)
                     } finally {
@@ -403,7 +405,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private fun cached(uri: String) = VideoStart.cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).let { it > 0 && VideoStart.cache(ctx).getContentMetadata(uri).get("exo_len", -1L).let { len -> len < 0 || it >= len } }
 
     // 1.9.248: un trozo que falla 2 veces se salta (antes se reintentaba cada 3 s para siempre y el adelanto no avanzaba)
-    private val failed = ConcurrentHashMap<String, Int>()
+    // 29-12: pasado 1 min se prueba de nuevo (One Piece en mp4upload: unos rechazos pasajeros dejaban al adelanto sin nada que
+    // bajar el resto del capítulo, y el reproductor sin colchón)
+    private val failed = ConcurrentHashMap<String, LongArray>()
+    private fun noteFail(k: String) { failed.compute(k) { _, o -> longArrayOf((o?.get(0) ?: 0L) + 1, System.nanoTime() / 1_000_000) } }
+    private fun gaveUp(k: String): Boolean = failed[k]?.let { f ->
+        if (System.nanoTime() / 1_000_000 - f[1] > 60_000) { failed.remove(k); false } else f[0] >= 2 } ?: false
 
     private fun write(uri: String, pos: Long, len: Long, atMs: Long) {
         val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null, null)
@@ -411,7 +418,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         try {
             runCatching { w.cache() }.onFailure {
                 if (it is InterruptedException) throw it
-                if (it !is java.io.InterruptedIOException) failed.merge(uri, 1, Int::plus)
+                if (it !is java.io.InterruptedIOException) noteFail(uri)
                 // Dejado por un salto (onSeek): se sigue enseguida con el punto nuevo, sin la espera de un error
                 if (it !is java.io.InterruptedIOException || stopped) Thread.sleep(3000)
             }

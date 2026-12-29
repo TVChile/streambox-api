@@ -12,6 +12,27 @@
 
 // La carrera entre fuentes (25-12), la misma regla para el reproductor (vod.js) y la preparación: dado el estado de las
 // opciones en orden ({ o, v, settled, done, at }), dice cuál gana, si queda alguna por llegar y cuáles se pasaron de tiempo.
+// Fuentes que en ESTA TV no dieron el video de un título (29-12; reportes de «Miraculous»: en cada capítulo la LG esperaba 4–22 s
+// a un StreamWish que su reproductor no puede ver, y recién después usaba la que siempre anda). La próxima vez, en ese título
+// (todos sus capítulos), van al final: no se pierden, solo dejan de hacer esperar. 7 días o hasta que una funcione. 0 peticiones
+var SrcBad = (function () {
+  var KEEP = 7 * 86400000;
+  function all() { try { return JSON.parse(localStorage.getItem('srcbad') || '{}'); } catch (e) { return {}; } }
+  function save(m) {
+    var ks = Object.keys(m); if (ks.length > 150) ks.sort(function (a, b) { return m[a] - m[b]; }).slice(0, ks.length - 150).forEach(function (k) { delete m[k]; });
+    try { localStorage.setItem('srcbad', JSON.stringify(m)); } catch (e) {}
+  }
+  function note(id, src) { if (!id || !src || src === 'mifuente') return; var m = all(); m[id + '|' + src] = Date.now(); save(m); }
+  function ok(id, src) { var m = all(); if (m[id + '|' + src]) { delete m[id + '|' + src]; save(m); } }
+  // Orden de la carrera: el de la API, con esas al final
+  function sort(id, opts) {
+    var m = all(), now = Date.now();
+    function bad(x) { var t = m[id + '|' + (x.o.sourceId || '')]; return t && now - t < KEEP ? 1 : 0; }
+    return opts.sort(function (x, y) { return bad(x) - bad(y) || x.a - y.a; });
+  }
+  return { note: note, ok: ok, sort: sort };
+})();
+
 var Race = (function () {
   var GRACE = 2500, MAX = 20000;
   // Cuánto frena a las de abajo una opción que todavía se está sacando (como Android: las de prioridad alta, más)
@@ -72,7 +93,7 @@ var Prep = (function () {
           st.opts.push(x);
         } else st.unsure = true; // Nuve+, torrents, Telegram: la LG no los abre (no se sabe si lo tiene)
       });
-      st.opts.sort(function (x, y) { return x.a - y.a; });
+      SrcBad.sort(d.id, st.opts);
       return st;
     });
   }

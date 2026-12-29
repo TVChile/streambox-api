@@ -311,7 +311,9 @@ function serveBuffer(req, res, b, type, extra) {
 // en el punto nuevo (antes seguía bajando el trozo viejo, peleándole el internet); después sigue desde ahí
 var RA_AHEAD_S = 90, RA_MAX = 64 * 1024 * 1024, RA_BEHIND_S = 30;
 var raLists = {}, raWhere = {}, inflight = {};
-var RA_CONNS = 5, raJobs = [], raHoldUntil = 0, raHoldT = null, raCool = 0;
+var RA_CONNS = 5, raJobs = [], raHoldUntil = 0, raHoldT = null, raCool = 0, raLim = RA_CONNS, raAt = 0; // raAt: cuándo terminó (o se cortó) la última del adelanto
+// 29-12 (como HostGate.kt): el servidor rechazó por demasiadas conexiones: por 3 min, una menos de las que había
+function raRefused() { raLim = Math.max(1, Math.min(raLim, raJobs.length) - 1); raCool = now() + 180000; }
 function cacheDel(u) {
   var e = cache[u]; if (!e) return;
   cacheBytes -= e.b.length; delete cache[u];
@@ -372,13 +374,14 @@ function raPump() {
   }
   if (!best) return;
   // Al partir (o si el servidor pidió calma: 403/429/503), pocos: el internet es del trozo que el reproductor necesita ya
-  if (raJobs.length >= (now() < raCool ? 1 : best.seen < 3 ? 2 : RA_CONNS)) return;
+  if (now() >= raCool) raLim = RA_CONNS;
+  if (raJobs.length >= Math.min(raLim, best.seen < 3 ? 2 : RA_CONNS)) return;
   var s = best.segs[bestI]; s.tries = (s.tries || 0) + 1;
   inflight[s.u] = []; raJobs.push(s); s.aborted = false;
   var finished = false;
   function done(b) {
     if (finished) return; finished = true;
-    raJobs.splice(raJobs.indexOf(s), 1);
+    raJobs.splice(raJobs.indexOf(s), 1); raAt = now();
     s.done = null; s.req = null;
     if (b) cachePut(s.u, b, 'ra', s.t);
     var w = inflight[s.u]; delete inflight[s.u];
@@ -389,7 +392,8 @@ function raPump() {
   s.req = request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
     if (err) return done(null);
     r.on('aborted', function () { done(null); });
-    if (r.statusCode === 403 || r.statusCode === 429 || r.statusCode === 503) raCool = now() + 180000;
+    // Un rechazo no gasta los intentos del trozo mientras otros sí andan: se pide de nuevo
+    if (r.statusCode === 403 || r.statusCode === 429 || r.statusCode === 503) { if (raJobs.length > 1) s.tries--; raRefused(); }
     s.t = r.headers['content-type']; readAll(r, function (e, b) { done(!e && r.statusCode === 200 && b && b.length ? b : null); });
   });
   setTimeout(raPump, 0); // el siguiente, por otra conexión
@@ -573,7 +577,18 @@ function handleV(req, res, p) {
   // 12-12 (como Android 1.9.430): las LISTAS se piden comprimidas. Las de Vimeos traen 1.049 trozos con direcciones
   // largas: 384 KB cada una sin comprimir y 4 KB comprimidas (por un camino lento a su servidor tapaban el arranque)
   var asList = !range && /\.m3u8?(\?|$)/i.test(urlm.parse(u).pathname || '');
-  var preq = request(u, { headers: h, range: range, gzip: asList }, function (err, up, final) {
+  var preq = null, asks = 0, gone = false;
+  (function ask() {
+  preq = request(u, { headers: h, range: range, gzip: asList }, function (err, up, final) {
+    // 29-12: el trozo que el reproductor necesita YA falló o lo rechazaron (el adelanto tenía muchas conexiones): se cortan
+    // las del adelanto y se pide otra vez, en vez de pasarle el error al reproductor (que se detiene)
+    var no = !err && (up.statusCode === 403 || up.statusCode === 429 || up.statusCode >= 500);
+    if (ra && !gone && (err || no) && asks < 2 && (err || up.statusCode >= 500 || raJobs.length || now() - raAt < 8000)) {
+      asks++;
+      if (up) up.resume();
+      if (no) { raRefused(); raHoldUntil = now() + 3000; raJobs.slice().forEach(function (c) { c.aborted = true; c.tries = Math.max(0, (c.tries || 1) - 1); try { if (c.req) c.req.abort(); } catch (e) {} if (c.done) c.done(null); }); }
+      return void setTimeout(function () { if (!gone) ask(); }, 600 * asks);
+    }
     if (err) { if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
     var ct = String(up.headers['content-type'] || '');
     var isList = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(urlm.parse(final).pathname || '') ||
@@ -616,8 +631,9 @@ function handleV(req, res, p) {
     up.on('end', function () { if (!first && !res.headersSent) { var hh = cors(res); hh['Content-Length'] = 0; res.writeHead(up.statusCode, hh); res.end(); } });
     up.on('error', function () { res.end(); });
   });
+  })();
   // Si el reproductor corta (cambio de canal, salto), se corta también el pedido de afuera
-  res.on('close', function () { if (!res.finished) try { preq.abort(); } catch (e) {} });
+  res.on('close', function () { gone = true; if (!res.finished) try { preq.abort(); } catch (e) {} });
 }
 
 function sendList(res, t, final, hq, c, u, h, ra) {

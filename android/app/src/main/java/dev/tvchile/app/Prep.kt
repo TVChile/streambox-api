@@ -316,6 +316,7 @@ object Prep {
         SlowHosts.init(ctx)
         Gnula.init(ctx) // 19-12: la página de cada título en GnulaHD (se salta la búsqueda en el sitio)
         CineCalidad.init(ctx) // 20-12: camino rápido de Filemoon apagado 12 h si da la dirección falsa
+        HostGate.init(ctx) // 29-12: cuántas conexiones acepta cada servidor
         HostSpeed.init(ctx) // 16-12: el comienzo guardado en la misma calidad con que va a partir el reproductor
         val item = itemKey(req)
         if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
