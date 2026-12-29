@@ -109,6 +109,18 @@ function sane(src, out) {
   return t;
 }
 
+// Lo gratis del día se acabó (4006) o hay demasiados pedidos: se espera
+function pauseIf(error) {
+  if (/4006|neuron|allocation|quota|limit|429|capacity/i.test(error)) st.pauseUntil = /4006|neuron|allocation|quota/i.test(error) ? nextMidnightUtc() : Date.now() + 10 * 60000;
+}
+// La misma IA y la misma pausa, para los subtítulos (subtr.js)
+export const aiPaused = () => Date.now() < st.pauseUntil;
+export async function aiRun(c, messages, max) {
+  try {
+    return await c.env.AI.run(MODEL, { messages, temperature: 0.2, max_completion_tokens: max, chat_template_kwargs: { enable_thinking: false } });
+  } catch (e) { pauseIf(String(e?.message || e)); throw e; }
+}
+
 async function translateBatch(c, items, context) {
   const input = {};
   items.forEach((it, i) => { input[`${it.kind}${i}`] = it.src; });
@@ -172,8 +184,7 @@ export async function translateDetails(c, type, id, key) {
           else {
             st.failed++;
             st.lastError = { at: new Date().toISOString(), id, error: String(x.reason?.message || x.reason).slice(0, 200) };
-            // Lo gratis del día se acabó (4006) o hay demasiados pedidos: se espera
-            if (/4006|neuron|allocation|quota|limit|429|capacity/i.test(st.lastError.error)) st.pauseUntil = /4006|neuron|allocation|quota/i.test(st.lastError.error) ? nextMidnightUtc() : Date.now() + 10 * 60000;
+            pauseIf(st.lastError.error);
           }
         }
         if (Date.now() < st.pauseUntil) break;
