@@ -149,7 +149,8 @@ var Subs = (function () {
   }
   function tick() {
     if (!cues || !video) return;
-    var hit = find(video.currentTime), key = hit.join(',');
+    var hit = find(video.currentTime), key;
+    hit = hit.filter(function (i) { return cues[i].t; }); key = hit.join(','); // sin texto: su traducción aún no llega
     if (key === at) return; at = key;
     box.innerHTML = hit.length ? '<span>' + hit.map(function (i) { return html(cues[i].t); }).join('<br>') + '</span>' : '';
   }

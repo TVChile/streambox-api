@@ -117,6 +117,28 @@ class SubSyncTest {
     }
 
     // El que escucha aparte, con un reproductor de verdad (WAV por http): los tramos salen en su lugar exacto y rápido
+    // Nadie lo tiene en español: el inglés, ya calzado, traducido de a pedazos (solo lo que viene)
+    @Test fun sinEspanolSeTraduceElIngles() {
+        val h = serve(1190); val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
+        h.files["/en.srt"] = srt(turns); h.files["/movie/tt0000003.json"] = """{"subtitles":[{"url":"${h.url}/en.srt","lang":"eng"}]}""".toByteArray()
+        NetSubs.baseForTests = h.url
+        val view = androidx.media3.ui.SubtitleView(ctx); var pos = 0L; val seen = ArrayList<ExtSubs.Status>(); var asked = 0; var off = false; val keys = ArrayList<String>()
+        val ext = ExtSubs(ctx, view, VoiceTap(), { pos }, share = { keys += it.getString("lang") }, translate = { t -> asked++; Thread.sleep(200)
+            if (off) org.json.JSONObject("""{"off":true}""") else org.json.JSONObject().put("t", org.json.JSONArray(t.map { "es:$it // dos" })) }) { s, _ -> seen += s }
+        fun until(ms: Long, ok: () -> Boolean) { val t0 = System.currentTimeMillis(); while (!ok() && System.currentTimeMillis() - t0 < ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) } }
+        fun shown(): String { val f = androidx.media3.ui.SubtitleView::class.java.getDeclaredField("cues").apply { isAccessible = true }; return (f.get(view) as List<*>).joinToString { (it as androidx.media3.common.text.Cue).text.toString() } }
+        ext.onVideo("movie/tt0000003", "prueba", 1_190_000L) { _, _, _ -> null }
+        val c = turns[60]; pos = ((c.s + c.e) / 2 * 1000).toLong()
+        ext.choose("es"); assertFalse(ext.showing); until(8000) { ExtSubs.Status.READY in seen }; until(300) { false }
+        assertTrue("$seen", ext.showing); assertEquals("es", ext.lang); assertTrue(shown(), shown().startsWith("es:") && shown().endsWith("${c.text}\ndos"))
+        until(3000) { false }; assertTrue("pidió todo: $asked", asked < turns.size / SubTr.PIECE)
+        // En inglés, tal cual y sin traducir
+        val n = asked; ext.choose("en"); until(4000) { shown().isNotEmpty() }; assertTrue(shown(), shown().endsWith(c.text) && !shown().startsWith("es:")); assertEquals(n, asked)
+        // Se acabó lo gratis del día: se dice, no queda esperando
+        off = true; seen.clear(); ext.choose("es"); until(5000) { ExtSubs.Status.NONE in seen }; assertTrue("$seen", ExtSubs.Status.NONE in seen); assertFalse(ext.on)
+        ext.release(); h.s.close(); NetSubs.baseForTests = null
+    }
+
     @Test fun escuchaTramosSinSonar() {
         val sec = 600; val srv = serve(sec)
         val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()

@@ -991,7 +991,7 @@ var Vod = (function () {
   function extKey() { return d && window.SubSync ? SubSync.keyOf(d.type, d.id, req.season, req.episode) : null; }
   function extStop() { extN++; ext = null; pill(null); }
   function hasSub(l) { return ((cur && cur.subs) || []).some(function (t) { return subName(t).indexOf(l === 'es' ? 'Español' : 'Inglés') === 0; }); }
-  function extLangs() { var k = extKey(), h = k && SubSync.known(k); return !h || !cur ? [] : [['es', 'Español'], ['en', 'Inglés']].filter(function (x) { return h[x[0]].length && !hasSub(x[0]); }); }
+  function extLangs() { var k = extKey(), h = k && SubSync.known(k); return !h || !cur ? [] : [['es', 'Español'], ['en', 'Inglés']].filter(function (x) { return (h[x[0]].length || x[0] === 'es' && h.en.length) && !hasSub(x[0]); }); } // sin español, el inglés traducido
   function pill(t, pct, ms) {
     var p = $('vPill'); clearTimeout(pillT); p.classList.toggle('hidden', !t); if (!t) return;
     p.firstChild.textContent = t; p.lastChild.style.display = pct == null ? 'none' : 'block'; p.lastChild.firstChild.style.width = Math.max(4, pct || 0) + '%';
@@ -1026,6 +1026,14 @@ var Vod = (function () {
       text: function (u) { return Local.text(u, l.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); },
       shared: function (k) { return Api.get(Api.url('/v1/subfit?v=3&k=' + encodeURIComponent(k)), 4000).then(function (t) { return JSON.parse(t).fits; }); },
       share: function (b) { var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subfit?v=3'), true); x.send(JSON.stringify(b)); },
+      pos: function () { return video.currentTime; },
+      translate: function (t) {
+        return new Promise(function (ok, no) {
+          var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/subtr'), true); x.timeout = 45000;
+          x.onload = function () { try { ok(JSON.parse(x.responseText)); } catch (e) { no(e); } }; x.onerror = x.ontimeout = function () { no(new Error('red')); };
+          x.send(JSON.stringify({ title: String(d.name || d.title || ''), texts: t }));
+        });
+      },
       bytes: xbytes(l), allow: calm, alive: alive, show: show }).catch(function () { return null; }).then(function () {
       clearTimeout(slow); if (!alive() || ok) return;
       try { Report.add('subtitulos', { ok: false, lang: lang, ms: Date.now() - t0, solos: !!silent, fuente: l.source || l.sourceId || null, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}

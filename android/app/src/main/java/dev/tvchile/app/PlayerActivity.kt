@@ -69,6 +69,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.delay
 import java.io.IOException
@@ -506,7 +507,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         bufLogoBack = findViewById(R.id.bufLogoBack)
         subs.setUserDefaultStyle() // tamaño y estilo de subtítulos del sistema (Accesibilidad)
         subs.setUserDefaultTextSize()
-        ext = ExtSubs(this, subs, voiceTap, { player?.currentPosition ?: 0L }, { k -> subfit(k, null) }, { b -> Bg.thread("subs-comparte") { runCatching { subfit(null, b) } } }) { s, n -> extStatus(s, n) }
+        ext = ExtSubs(this, subs, voiceTap, { player?.currentPosition ?: 0L }, { k -> subfit(k, null) }, { b -> Bg.thread("subs-comparte") { runCatching { subfit(null, b) } } }, { t -> subsApi("subtr", "", JSONObject().put("title", req.optString("title")).put("texts", JSONArray(t)), 45_000) }) { s, n -> extStatus(s, n) }
         video.subtitleView?.visibility = View.GONE
         loading = findViewById(R.id.loading)
         spinner = findViewById(R.id.spinner)
@@ -4665,17 +4666,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun hasSub(text: List<Tracks.Group>, l: String) = text.any { g -> (0 until g.length).any { i -> val f = g.getTrackFormat(i); !isForced(f) && g.isTrackSupported(i) && trackName(f, text)?.startsWith(if (l == "es") "Español" else "Inglés") == true } }
     private fun extLangs(text: List<Tracks.Group>): List<Pair<String, String>> {
         val have = extKey()?.let { NetSubs.known(it) } ?: return emptyList()
-        return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> !have[l].isNullOrEmpty() && !hasSub(text, l) }
+        return listOf("es" to "Español", "en" to "Inglés").filter { (l, _) -> (!have[l].isNullOrEmpty() || l == "es" && !have["en"].isNullOrEmpty()) && !hasSub(text, l) } // sin español, el inglés traducido
     }
     // Los calces ya hechos por otro equipo con esta misma copia (1 pedido; con cuerpo, guarda uno). Bloquea
-    private fun subfit(k: String?, body: JSONObject?): JSONObject? {
+    private fun subfit(k: String?, body: JSONObject?): JSONObject? = subsApi("subfit", "v=3" + (k?.let { "&k=" + URLEncoder.encode(it, "UTF-8") } ?: ""), body, 4_000)?.optJSONObject("fits")
+    private fun subsApi(path: String, q: String, body: JSONObject?, wait: Int): JSONObject? {
         val base = req.optString("api").trimEnd('/').ifEmpty { return null }; val key = req.optString("key")
-        val q = listOfNotNull("v=3", k?.let { "k=" + java.net.URLEncoder.encode(it, "UTF-8") }, key.takeIf { it.isNotEmpty() }?.let { "key=" + java.net.URLEncoder.encode(it, "UTF-8") }).joinToString("&")
-        val c = URL("$base/v1/subfit?$q").openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 3000; c.readTimeout = 4000
+        val all = listOfNotNull(q.takeIf { it.isNotEmpty() }, key.takeIf { it.isNotEmpty() }?.let { "key=" + URLEncoder.encode(it, "UTF-8") }).joinToString("&")
+        val c = URL("$base/v1/$path?$all").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 3000; c.readTimeout = wait
         return try {
             if (body != null) { c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toString().toByteArray()) } }
-            if (c.responseCode == 200) JSONObject(c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)).optJSONObject("fits") else null
+            if (c.responseCode == 200) JSONObject(c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)) else null
         } finally { c.disconnect() }
     }
 
