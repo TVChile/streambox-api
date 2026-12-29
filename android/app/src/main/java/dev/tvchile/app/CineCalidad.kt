@@ -50,6 +50,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 object CineCalidad {
     const val UA = "Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private const val TIMEOUT_MS = 25_000L
+    // 29-12 (reportes «ventana» de la TV box de Entel: el video salía a los 26–27 s, justo después de rendirse a los 25):
+    // en un equipo lento la página avanza de a poco; mientras siga avanzando (pidió algo hace < 7 s) se la espera hasta 45 s
+    private const val TIMEOUT_MAX_MS = 45_000L
+    private const val STEP_MS = 7_000L
+    @Volatile private var stepAt = 0L
+    /** La ventana escondida está abierta y sigue avanzando hacia el video. */
+    fun windowAlive(): Boolean = stepAt > 0 && SystemClock.elapsedRealtime() - stepAt < STEP_MS
     private const val REUSE_MS = 2 * 60 * 60_000L
     internal var filemoonBase = "https://bysedikamoum.com" // se cambia en las pruebas
 
@@ -428,6 +435,7 @@ object CineCalidad {
                     return empty()
                 }
                 if (done.get() || isJunk(u)) return empty()
+                stepAt = SystemClock.elapsedRealtime()
                 // 20-12 (1.9.496): todo lo que pide (también scripts y marcos), para ver en qué paso se queda
                 val kind = if (request.isForMainFrame) "" else if (u.contains("/api/") || u.contains(".m3u8")) "" else "· "
                 note("$kind${request.method} ${u.substringAfter("://").substringBefore('?').take(90)}")
@@ -478,8 +486,10 @@ object CineCalidad {
             }
             web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
-            val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
-            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed && !stop() && !refused) {
+            stepAt = SystemClock.elapsedRealtime()
+            val end = stepAt + TIMEOUT_MS
+            val endMax = stepAt + TIMEOUT_MAX_MS
+            while (!got.isCompleted && SystemClock.elapsedRealtime().let { it < end || (it < endMax && windowAlive()) } && !a.isDestroyed && !stop() && !refused) {
                 val bad = sslHost
                 if (bad != null && reloads < 2) {
                     sslHost = null
@@ -497,13 +507,14 @@ object CineCalidad {
                     val probe = CompletableDeferred<String?>()
                     runCatching { web.evaluateJavascript(PROBE_JS) { probe.complete(it) } }.onFailure { probe.complete(null) }
                     val state = withTimeoutOrNull(1_500) { probe.await() }
-                    windowReport(a, page, ArrayList(log), state, if (a.isDestroyed) "salió antes" else "no salió en ${TIMEOUT_MS / 1000} s")
+                    windowReport(a, page, ArrayList(log), state, if (a.isDestroyed) "salió antes" else "no salió en ${(SystemClock.elapsedRealtime() - t0) / 1000} s")
                 }
                 null
             }
         } finally {
             withContext(kotlinx.coroutines.NonCancellable) {
                 done.set(true)
+                stepAt = 0L
                 ui.removeCallbacks(tap)
                 web.stopLoading()
                 web.webViewClient = WebViewClient()

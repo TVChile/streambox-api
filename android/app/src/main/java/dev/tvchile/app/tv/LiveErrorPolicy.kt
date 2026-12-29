@@ -43,7 +43,25 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
             // veces, a 1 s, con el mismo reproductor (antes no se reintentaba aquí y la pantalla reabría el canal entero)
             return if (info.errorCount <= STARTUP_LIST_RETRIES) 1000L else C.TIME_UNSET
         }
+        // 29-12 (reporte de TVN en la TV box: 66 s pegado, 103 errores 404 con internet bueno): con el canal ya visto, un
+        // TROZO con 404/410 es uno que el servidor ya botó o que nunca va a tener; antes se le insistía ~45 s con el canal
+        // congelado. Se pide cada 1 s hasta 10 veces (por si el servidor cercano aún no lo tiene) y, si no, la pantalla
+        // sigue en el vivo con el mismo reproductor (goneSegment). Mientras quede video guardado no se nota
+        if (!startup && info.mediaLoadData.dataType == C.DATA_TYPE_MEDIA && e is HttpDataSource.InvalidResponseCodeException && e.responseCode in GONE)
+            return if (info.errorCount <= GONE_RETRIES) 1000L else C.TIME_UNSET
         return super.getRetryDelayMsFor(info)
+    }
+
+    /** Hasta [max] veces cada [perMs]. */
+    class Budget(private val max: Int, private val perMs: Long) {
+        private val at = ArrayDeque<Long>()
+        fun take(): Boolean {
+            val now = android.os.SystemClock.elapsedRealtime()
+            while (at.isNotEmpty() && now - at.first() > perMs) at.removeFirst()
+            if (at.size >= max) return false
+            at.addLast(now)
+            return true
+        }
     }
 
     // 11-12 (pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y
@@ -57,6 +75,12 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     companion object {
         const val STARTUP_LIST_RETRIES = 2
         const val PLAYING_RETRIES = 12
+        const val GONE_RETRIES = 10
+        private val GONE = setOf(404, 410)
+        /** ¿El canal se detuvo por un trozo de video que el servidor ya no tiene? (no la lista) */
+        fun goneSegment(e: Throwable?): Boolean = generateSequence(e) { it.cause }.take(8)
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+            ?.let { it.responseCode in GONE && !it.dataSpec.uri.toString().contains(".m3u8") && !it.dataSpec.uri.toString().contains(".mpd") } == true
         /** 25-12: ¿el canal falló porque a la APP le faltó memoria? (no es el canal ni su servidor) */
         fun appFault(e: Throwable?): Boolean = generateSequence(e) { it.cause }.take(10).any { it is OutOfMemoryError }
         // Errores que no se arreglan reintentando al momento: el servidor dice que no (4xx) o no existe

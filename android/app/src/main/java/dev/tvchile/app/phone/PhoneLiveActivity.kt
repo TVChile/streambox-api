@@ -211,6 +211,10 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
                         }
                         // Tras un corte largo quedó detrás de lo que guarda el servidor: sigue en el vivo, mismo reproductor
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
+                        // 29-12: un trozo que el servidor ya botó (404): lo mismo, ver LiveActivity
+                        if (everReady && cur?.let { !dev.tvchile.app.tv.SimChannel.isSim(it.url) } == true && dev.tvchile.app.tv.LiveErrorPolicy.goneSegment(error) && goneSkip.take()) {
+                            keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return
+                        }
                         // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                         val wc = cur
                         if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(p, wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url))); return }
@@ -401,6 +405,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     // de la app, o el siguiente enlace no existe) se vuelve a abrir solo, lo mismo que salir y volver; el aviso de caído sale
     // solo si al reabrirlo tampoco se ve. NO es un vigilante: el reproductor ya se rindió y si no quedaría el aviso puesto.
     // Hasta 2 veces cada 5 min
+    private val goneSkip = dev.tvchile.app.tv.LiveErrorPolicy.Budget(2, 60_000L)
     private val seenRetries = ArrayDeque<Long>()
     private fun seenRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()

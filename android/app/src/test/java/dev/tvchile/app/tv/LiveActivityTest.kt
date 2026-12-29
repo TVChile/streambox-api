@@ -1043,6 +1043,71 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 29-12 (reporte de TVN: 66 s pegado con 404 e internet bueno): si el servidor botó el trozo que toca, el canal sigue en
+    // el vivo con el mismo reproductor en vez de insistir ~45 s con ese trozo
+    @Test fun trozoBotadoSigueEnElVivo() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(26, "Botado", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 26).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+        }
+        fun step() { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
+        for (i in 0 until 60) { step(); if (player()?.isPlaying == true) break }
+        org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
+        val p0 = player()
+        val calls = LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }
+        val arranques = (calls.get(act) as Collection<*>).size
+        val gone = androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(404, "Not Found", null, emptyMap(),
+            androidx.media3.datasource.DataSpec(android.net.Uri.parse("http://127.0.0.1:${srv.localPort}/s1.ts")), ByteArray(0))
+        repeat(2) { n ->
+            player()!!.createMessage { _, _ -> throw androidx.media3.exoplayer.ExoPlaybackException.createForSource(gone, androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) }.send()
+            for (i in 0 until 50) { loop.idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(20); if (player()?.isPlaying != true) break }
+            org.junit.Assert.assertFalse("la prueba no detuvo el canal", player()?.isPlaying == true)
+            for (i in 0 until 80) { step(); if (player()?.isPlaying == true) break }
+            org.junit.Assert.assertTrue("no siguió (${n + 1})", player()?.isPlaying == true)
+            org.junit.Assert.assertSame("armó otro reproductor", p0, player())
+            org.junit.Assert.assertEquals("reabrió el canal", arranques, (calls.get(act) as Collection<*>).size)
+        }
+        org.junit.Assert.assertNotEquals(android.view.View.VISIBLE, act.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr).visibility)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
+    // 29-12 (cierre de la app en la TV box, 3 veces): la lista llega cuando ya se salió de En vivo
+    @Test fun listaQueLlegaConLaPantallaCerrada() {
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        c.pause().stop().destroy()
+        val ch = Api.Channel(27, "Tarde", "Nacionales", "http://127.0.0.1:9/x.m3u8", "http://127.0.0.1:9/logo.png")
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, listOf(ch))
+        LiveActivity::class.java.getDeclaredMethod("warmZap", Api.Channel::class.java).apply { isAccessible = true }.invoke(act, ch)
+        LiveActivity::class.java.getDeclaredMethod("playOrAdopt", Api.Channel::class.java).apply { isAccessible = true }.invoke(act, ch)
+        org.junit.Assert.assertNull(LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act))
+        loop.idle()
+    }
+
     // 14-12 (la TV box de Entel se cerró sin memoria tras 14 h viendo canales): hacer zapping muchas veces no deja
     // reproductores vivos de más (el que suena, el anterior estacionado, la reserva y el de repuesto: 4 como mucho)
     @Test fun zappingLargoNoAcumulaReproductores() {
