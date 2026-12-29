@@ -12,7 +12,7 @@ import { enrichStep, vocabStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { posterShapeStep, posterStep } from './posters.js';
-import { autoPlay, prepareLinks, reportSeen } from './streams.js';
+import { autoPlay, seenRow, prepareLinks, reportSeen } from './streams.js';
 import { healthStatus, reportHealth, suspendedIds } from './srchealth.js';
 import { resolveItems, epgArt } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
@@ -951,6 +951,8 @@ async function route(req, c) {
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
     // Fuentes suspendidas solas (srchealth.js): no se ofrecen al reproducir (en memoria: 0 lecturas casi siempre)
+    c.playAt = Date.now();
+    if (action === 'play') { getPools(c).catch(() => {}); if (q.get('nm') === '1') c.seenJob = seenRow(c, type, id); } // parten ya, a la vez que lo de abajo
     const susp = await suspendedIds(c);
     if (susp.size) disabled = new Set([...(disabled || []), ...susp]);
     // Fuentes pausadas solo en este título (FUENTES_PAUSADAS_EN, 14-12): no se ofrecen al reproducir ni al preparar
@@ -997,7 +999,22 @@ async function route(req, c) {
     // Preparación de la ficha (prep=1, sin hs=1): AllCalidad se resuelve de fondo para que al tocar Reproducir ya
     // esté guardado y aparezca desde la 1.ª vez (allcalidad.js, 12-12)
     if (q.get('prep') === '1' && !(Number(q.get('hs')) >= 1)) { allcalidadWarm(c, type, id); cinecalidadAmWarm(c, type, id); }
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: Number(q.get('hs')) || 0, pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
+    const opts = { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: Number(q.get('hs')) || 0, pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled };
+    // Preparación por partes (29-12, app 1.9.548; el usuario: «que arranque casi instantáneo»): una línea por fuente apenas se
+    // sabe ({early: …}) y al final el play de siempre. Mismo trabajo que sin stream: 0 lecturas ni subpeticiones nuevas
+    if (q.get('prep') === '1' && q.get('stream') === '1') {
+      const { readable, writable } = new TransformStream();
+      const out = writable.getWriter();
+      const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`)).catch(() => {});
+      c.ctx.waitUntil((async () => {
+        const r = await autoPlay(c, type, id, { ...opts, onEarly: (e) => line({ early: e }) }).catch(() => null);
+        if (r?.url && twinOf(r.url)) r.url = await fastTwin(r.url);
+        await line(r || { error: { code: c.needsUpdate ? 'update' : 'unavailable' } });
+        await out.close();
+      })().catch(() => out.abort()));
+      return new Response(readable, { headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    const r = await autoPlay(c, type, id, opts);
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

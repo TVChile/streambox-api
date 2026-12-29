@@ -248,8 +248,7 @@ function savedName(info, poolId) {
   return from ? `enlace guardado de ${from}` : 'enlace guardado';
 }
 
-async function savedLinks(c, titleKey, list, disabled) {
-  const { results } = await c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
+async function savedLinks(c, { results }, list, disabled) {
   if (!results.length) return [];
   const pools = await getPools(c);
   const known = new Set(list.flatMap((s) => [s.stream.url, s.check?.finalUrl]));
@@ -505,8 +504,9 @@ const GNULA_FIXED_AT = 1794980676999;
 const SEEN_WON_MS = 30 * 24 * 3600 * 1000;
 const seenKey = (type, id) => `seen:${type}:${id}`;
 
+export const seenRow = (c, type, id) => c.cache.get(seenKey(type, id)).catch(() => null);
 async function sharedSeen(c, type, id) {
-  const e = await c.cache.get(seenKey(type, id)).catch(() => null);
+  const e = await (c.seenJob || seenRow(c, type, id)); // la ruta ya la pidió (29-12)
   const v = e?.value;
   if (!v) return { won: null, miss: new Set() };
   const now = Date.now();
@@ -537,15 +537,16 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, cc, lm, va, md, tp, tg, prefer, pin, fresh, hs, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, cc, lm, va, md, tp, tg, prefer, pin, fresh, hs, attempt = 0, disabled, onEarly } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
-  const seen = app && !fresh ? await sharedSeen(c, type, id) : { won: null, miss: new Set() };
+  // 29-12: a la vez que las cuentas (antes, una espera detrás de otra)
+  const t00 = c.playAt || Date.now();
+  const [seen, pools] = await Promise.all([app && !fresh ? sharedSeen(c, type, id) : { won: null, miss: new Set() }, getPools(c)]);
   if (!prefer && seen.won) prefer = seen.won;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
-  const pools = await getPools(c);
   const rounds = 1 + pools.reduce((n, p) => n + p.accounts.length, 0);
   // Las películas y el 1.er episodio de una serie (lo que se verifica) actualizan si se pueden reproducir: si
   // no queda ningún enlace que funcione, el título deja de mostrarse al instante (ver verify.js)
@@ -557,7 +558,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   // Cuánto tarda cada parte del play (pedido del usuario 17-11: «optimiza al máximo»): va en la respuesta (`timing`,
   // y en la cabecera Server-Timing) para medir sin adivinar. 0 subpeticiones, 0 lecturas
   const t0 = Date.now();
-  const timing = [];
+  const timing = [`antes;dur=${t0 - t00}`];
   const timed = (name, p) => Promise.resolve(p).then((v) => (timing.push(`${name};dur=${Date.now() - t0}`), v), (e) => (timing.push(`${name};dur=${Date.now() - t0}`), Promise.reject(e)));
   // App (nm=1), 1.er pedido: videoapi.la va siempre ÚLTIMA y la app nunca la mete en la carrera, así que no se la espera
   // (tardaba ~1 s en cada play). Si aún no respondió cuando lo demás está listo, va un lugar reservado al final con los
@@ -576,6 +577,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     return Promise.race([p, new Promise((r) => setTimeout(() => { if (!done) late.push(name); r([]); }, ms))]);
   };
   const optMs = (ms) => (app ? Math.min(ms, 1000) : ms);
+  // 29-12: lo ya verificado de cada fuente se lee apenas responde (todas a la vez), no al final una detrás de otra
+  const checked = (p) => p && Promise.resolve(p).then(async (l) => (await attachChecks(c, l).catch(() => {}), l));
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
@@ -648,21 +651,34 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       : null;
     const pfTake = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixStart(c, type, id, { priority: pools.length + 1 }) : null;
     // 25-12: Mi fuente y los datos de Nuve+ (solo D1) también parten a la vez que lo demás (antes, uno detrás de otro)
-    const minePromise = round === 0 && !disabled?.has(MIFUENTE_ID) ? mifuenteCandidates(c, type, id, { tg }).catch(() => []) : null;
+    const minePromise = round === 0 && !disabled?.has(MIFUENTE_ID) ? checked(mifuenteCandidates(c, type, id, { tg }).catch(() => [])) : null;
+    const [mbReady, fcReady, vcReady, avReady, laReady] = [mbPromise, fcPromise, vcPromise, avPromise, laPromise].map(checked);
+    const savedRows = c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
+    savedRows.catch(() => {});
     const nvPromise = round === 0 && nv && !disabled?.has(NUVE_ID) ? nuveCandidate(c, type, id).catch(() => []) : null;
+    // 29-12 (onEarly, prep=1&stream=1): los datos de las fuentes que saca el teléfono salen apenas se saben (~0,3 s), sin
+    // esperar a las demás: la app las va sacando mientras llega el resto. Nada si el título es de Mi fuente (va primera)
+    const noMine = onEarly && round === 0 ? (minePromise ? minePromise.then((l) => !l.length) : Promise.resolve(true)) : null;
+    const early = (p, key, of) => {
+      if (!noMine || !p) return p;
+      Promise.all([p, noMine]).then(([v, ok]) => { if (ok) for (const x of of(v)) if (x?.pool && !seen.miss.has(x.pool.id) && !disabled?.has(x.pool.id)) onEarly({ source: x.pool.name, sourceId: x.pool.id, [key]: x[{ netmirror: 'nmExtract', gnula: 'gnExtract', vidrift: 'vrExtract', cinecalidad: 'ccExtract', hoster: 'hsExtract' }[key]] }); }).catch(() => {});
+      return p;
+    };
+    early(ccPromise, 'cinecalidad', (l) => l);
+    early(hsPromise, 'hoster', (l) => l.filter((s) => s.hsExtract && !needsNewer(s, hs)));
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled, capMs: app && !fresh ? 1200 : 0 })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length })) : { items: [] },
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', early(netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }), 'netmirror', (n) => (n.extract ? [n.extract] : []))) : { items: [] },
       // NasriPlay (nasriplay.js): lo resuelve el dispositivo (np=1). Después de las configuradas, antes de videoapi.la
       round === 0 && np && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
       // TONPlayer (tonplayer.js): servidores latinos por TMDB, sin clave. Solo si el cliente sabe abrirlo (tp=1)
       round === 0 && tp && !disabled?.has(TONPLAYER_ID) ? tonplayerCandidate(c, type, id, { priority: pools.length }) : [],
       // VidRift (vidrift.js): audio dual, lo saca la app de Android (vr=1). 0 subpeticiones a VidRift
-      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? timed('vidrift', vidriftCandidate(c, type, id, { priority: pools.length })) : [],
+      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? timed('vidrift', early(vidriftCandidate(c, type, id, { priority: pools.length }), 'vidrift', (l) => l)) : [],
       // GnulaHD (gnula.js): latino hasta 1080p, lo saca la app de Android (gn=1). 0 subpeticiones a GnulaHD
-      round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', gnulaCandidate(c, type, id, { gn, priority: pools.length })).catch(() => []) : [],
+      round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', early(gnulaCandidate(c, type, id, { gn, priority: pools.length }), 'gnula', (l) => l)).catch(() => []) : [],
       // LaMovie (lamovie.js): torrents dual latino+inglés 1080p, lo saca la app (lm=1). 0 subpeticiones
       round === 0 && lm && !disabled?.has(LAMOVIE_ID) ? lamovieCandidate(c, type, id, { lm, hs, priority: pools.length + 1, onlinePriority: pools.length }).catch(() => []) : [],
     ]).then(([l, v, n, p, t, r, g, lmItems]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t, r, g, lmItems]));
@@ -670,24 +686,18 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vapiItems = typeof vapi === 'function' ? await vapi(!(live.length || nm.length || npItems.length || tpItems.length || vrItems.length || gnItems.length || lmItems.length || nmExtract)) : vapi;
     await timed('verificadas', attachChecks(c, live));
     // 07-12: los guardados de fuentes «+latino» también pasan por el idioma real del audio (audiolang.js)
-    const saved = await langFilter(c, await savedLinks(c, titleKey, live, disabled));
+    const saved = await langFilter(c, await savedLinks(c, await savedRows, live, disabled));
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = minePromise ? await minePromise : [];
-    await attachChecks(c, mine);
     let mdItems = mdPromise ? await timed('moviedays', mdPromise) : [];
-    const mbItems = mbPromise ? await timed('mubiplex', mbPromise) : [];
-    const fcItems = fcPromise ? await timed('fuegocine', fcPromise) : [];
-    await attachChecks(c, fcItems);
-    await attachChecks(c, mbItems);
-    const vcItems = vcPromise ? await timed('vercine', vcPromise) : [];
-    await attachChecks(c, vcItems);
+    const mbItems = mbPromise ? await timed('mubiplex', mbReady) : [];
+    const fcItems = fcPromise ? await timed('fuegocine', fcReady) : [];
+    const vcItems = vcPromise ? await timed('vercine', vcReady) : [];
     // Sin attachChecks: lo guardado de una prueba desde Cloudflare es un 403 de Pixeldrain (no dice nada del video)
     const pxItems = pxPromise ? await timed('proflix', pxPromise) : [];
-    const avItems = avPromise ? await timed('animeav1', avPromise) : [];
-    await attachChecks(c, avItems);
-    const laItems = laPromise ? await timed('latanime', laPromise) : [];
-    await attachChecks(c, laItems);
+    const avItems = avPromise ? await timed('animeav1', avReady) : [];
+    const laItems = laPromise ? await timed('latanime', laReady) : [];
     const anItems = anPromise ? await timed('animeneon', anPromise) : [];
     // El mismo video de Filemoon que ya trae AnimeNeon/LatAnime no se repite
     const asSeen = new Set([...anItems, ...laItems].map((s) => s.stream?.url));
@@ -871,7 +881,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
-        timing: timing.join(', '),
+        timing: timing.concat(`total;dur=${Date.now() - t00}`).join(', '),
         remaining: Math.max(0, usable.length - attempt - 1),
         // Las demás opciones, en orden: el cliente cambia al instante (attempt=N) si una falla o si
         // la red no alcanza para su tasa de bits, sin tener que adivinar

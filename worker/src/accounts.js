@@ -220,21 +220,27 @@ async function loadStates(db) {
 }
 
 // Construye los grupos de cuentas para esta petición (manifests y estados desde caché)
-export async function getPools(c) {
-  if (c.pools) return c.pools;
+export function getPools(c) {
+  if (c.pools) return Promise.resolve(c.pools);
+  // Varios lo piden a la vez al empezar un play: se arma una sola vez
+  return (c.poolsJob ||= buildPools(c).finally(() => (c.poolsJob = null)));
+}
+
+async function buildPools(c) {
   const defs = await Promise.all(
     c.cfg.sources.map(async (s) => {
       if (!ids.has(s.url)) ids.set(s.url, (await sha1(s.url)).slice(0, 12));
       return { ...s, id: ids.get(s.url) }; // index: posición en su secreto ("cuenta 2"…)
     }),
   );
-  const rows = await loadStates(c.db);
+  const rowsJob = loadStates(c.db); // a la vez que los manifests (29-12)
+  rowsJob.catch(() => {});
   const accounts = await Promise.all(
     defs.map(async (d) => {
       const manifest = await c.cache
         .swr(`manifest:${d.id}`, c.cfg.manifestTtl, () => fetchJson(d.url, c.cfg.sourceTimeoutMs))
         .catch(() => null);
-      return new Account(c, d, manifest, rows.get(d.id));
+      return new Account(c, d, manifest, (await rowsJob).get(d.id));
     }),
   );
   const pools = [];
