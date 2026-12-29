@@ -131,6 +131,10 @@ export async function streamwishHas(code) {
       const html = await r.text();
       if (/file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted/i.test(html)) return 0;
       if (/eval\(function\(p,a,c,k,e/.test(html) || /\.m3u8/.test(html)) return 1;
+      // 29-12 («El Chavo animado» no reproducía): StreamWish pasa de a poco sus videos a un reproductor nuevo
+      // (filesunny-play.com) que bloquea a los programas («Automated browsers are blocked»): no se salta. Para la app ese
+      // código es como si no existiera, así que no confirma el título (los que siguen en la página antigua, sí)
+      if (/sf-boot|filesunny/i.test(html)) return 0;
     } catch { /* el siguiente espejo */ }
   }
   return null;
@@ -144,7 +148,9 @@ export async function embed69Check(c, type, id) {
     if (!servers.length) return 0;
     const sw = servers.find((s) => s.host === 'streamwish');
     if (!sw) return null; // sin StreamWish el Worker no puede mirar el video: lo decide otra fuente o la casa
-    return await streamwishHas(sw.code).catch(() => null);
+    const has = await streamwishHas(sw.code).catch(() => null);
+    // Con otro servidor que la app abre (Vidara, Filemoon), que StreamWish ya no sirva no prueba que no se vea
+    return has === 0 && servers.some((s) => s.host === 'vidara' || s.host === 'filemoon') ? null : has;
   } catch {
     return null;
   }

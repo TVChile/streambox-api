@@ -66,7 +66,7 @@ import { embed69Status, embed69Probe } from './embed69.js';
 import { relatedTail, tasteOrder } from './searchplus.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
-import { onlyTrusted, unreleased, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
+import { onlyTrusted, unreleased, playable, probeTitle, recheckFailed, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -1023,6 +1023,7 @@ async function route(req, c) {
         return fail(503, 'limited', `Las cuentas llegaron a su límite de reproducciones. Vuelve a intentarlo en ${min} min.`);
       }
       if (c.needsUpdate) return fail(503, 'update', 'Actualiza la app para ver este título');
+      if (q.get('prep') !== '1') c.ctx.waitUntil(recheckFailed(c, type, id).then((hidden) => { if (hidden) homeMemo.clear(); }).catch(() => {}));
       return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
     }
     // archive.org: el mismo archivo está en dos servidores; se entrega el que responde más rápido ahora (archivetwin.js)

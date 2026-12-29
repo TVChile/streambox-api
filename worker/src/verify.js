@@ -410,6 +410,22 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs 
   return new Map(out); // copia: lo que llegue después no cambia lo ya respondido
 }
 
+// 29-12 («El Chavo animado»: su única fuente dejó de servir y seguía a la vista hasta su próxima revisión semanal): cuando a
+// un equipo se le acaban todas las opciones, el título se vuelve a verificar YA, de fondo; si ninguna fuente lo confirma
+// queda oculto (REGLA 2). No toca los de confianza (Nuve+…) ni lo revisado hace menos de 1 h. Consumo: 1 lectura por play
+// que falla del todo (máx. 1 por título cada 6 h por instancia) y la verificación de siempre de ese título.
+const rechecked = new Map();
+export async function recheckFailed(c, type, streamId) {
+  const id = String(streamId).split(':')[0];
+  const key = `${type}:${id}`;
+  if (Date.now() - (rechecked.get(key) || 0) < 6 * 3600e3) return false;
+  if (rechecked.size > 500) rechecked.clear();
+  rechecked.set(key, Date.now());
+  const row = await c.db.prepare('SELECT type, id, title, year, ok, checked FROM titles WHERE type = ? AND id = ?').bind(type, id).first();
+  if (!row || row.ok !== 1 || row.checked >= TRUSTED || Date.now() - row.checked < 3600e3) return false;
+  return (await verifyMany(c, [row])).get(key) === 0;
+}
+
 // Cron: verifica los títulos nunca verificados o con la verificación vencida (los más atrasados primero, por
 // índice: lee solo esas filas). Si no hay ninguno, 1 lectura.
 // 26-12 (el usuario: «que todo el catálogo de las fuentes sea reproducible»): un «no se sabe» no cambia `checked`, así que
