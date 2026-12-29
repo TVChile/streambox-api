@@ -137,7 +137,11 @@ export function airedOnly(d, now = Date.now()) {
   for (const s of d.seasons) {
     const eps = [];
     for (const e of s.episodes || []) {
-      const at = Date.parse(e.released || '');
+      // Cinemeta pone «04:00 UTC» (o 05:00) a lo que solo tiene día: es la medianoche UTC de ese día, o sea la noche
+      // anterior en América, que es cuando de verdad se estrena (comprobado con Harry Potter y Los Simpson)
+      let at = Date.parse(e.released || '');
+      const h = /T0([45]):00:00/.exec(e.released || '');
+      if (h) at -= Number(h[1]) * 3600e3;
       const generic = !e.title || GENERIC_EPISODE.test(e.title);
       if (at > now || (Number.isNaN(at) && future && generic)) { future = changed = true; continue; }
       const name = generic ? `Episodio ${e.episode}` : e.title;

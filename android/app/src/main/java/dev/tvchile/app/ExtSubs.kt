@@ -198,7 +198,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
             if (x != null) { x.want(t); when (x.ready(t)) { true -> if (!told1) { told1 = true; status(Status.READY, 100) }; null -> if (!told1 || x.off) { stop(); status(Status.NONE, 0); return }; else -> {} } }
             val say = live.mapNotNull { i -> if (x == null) c[i].text else x.text(i)?.takeIf { it.isNotEmpty() } }
             val id = if (say.isEmpty()) 0 else live.first() * 64 + live.size * 8 + say.size
-            if (id != shown) { shown = id; view.setCues(say.map { Cue.Builder().setText(it).build() }) }
+            if (id != shown) { shown = id; view.setCues(if (say.isEmpty()) emptyList() else listOf(SubLines.one(say))) }
             ui.postDelayed(this, 80)
         }
     }

@@ -1821,14 +1821,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // Texto: sin altura ni posición fijas del archivo (quedan abajo, crecen hacia arriba). Imágenes (PGS): tal cual
             override fun onCues(cueGroup: CueGroup) {
                 if (ext.on) return // se está viendo (o preparando) uno de afuera
-                subs.setCues(cueGroup.cues.map { c ->
-                    if (c.bitmap != null) c
-                    else c.buildUpon()
-                        .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET).setLineAnchor(Cue.TYPE_UNSET)
-                        .setPosition(Cue.DIMEN_UNSET).setPositionAnchor(Cue.TYPE_UNSET)
-                        .setSize(Cue.DIMEN_UNSET).setVerticalType(Cue.TYPE_UNSET)
-                        .build()
-                })
+                subs.setCues(SubLines.join(cueGroup.cues))
             }
 
             override fun onTracksChanged(tracks: Tracks) {
