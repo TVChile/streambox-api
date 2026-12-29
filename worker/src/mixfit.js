@@ -5,7 +5,7 @@
 //
 // Consumo: 1 lectura de kv por película que se prepara; 1 lectura y 1 escritura por copia nueva.
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
-const okKey = (k) => typeof k === 'string' && /^movie\/tt\d+\|[^|]{1,80}\|\d{2,6}$/.test(k);
+const okKey = (k) => typeof k === 'string' && /^(movie\/tt\d+|series\/tt\d+:\d+:\d+)\|[^|]{1,80}\|\d{2,6}$/.test(k);
 
 // ?k=movie/tt…|<fuente>|<segundos> → { fits: { "VidNest:<segundos>": "-127" | "no se parecen" } }
 export async function mixfitGet(c, q) {

@@ -63,7 +63,7 @@ class LatinMixTest {
         VoiceDirect.decoder = { s, pcm -> ff(adts(s.csd, s.count, s::frame), pcm) }
         val (lat, ref, ua, en, want) = p.split('|')
         val log = ArrayList<String>(); val t = System.currentTimeMillis()
-        val off = LatinMix.offset(LatinMix.open(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(mapOf("Referer" to ref)))), LatinMix.open(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)), System.getProperty("mezclaPar")?.toIntOrNull() ?: 3) { log += it }
+        val off = LatinMix.offset(LatinMix.open(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(if (ref.isEmpty()) emptyMap() else mapOf("Referer" to ref)))), LatinMix.open(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)), System.getProperty("mezclaPar")?.toIntOrNull() ?: 3) { log += it }
         println("MEZCLA $off · $log · ${System.currentTimeMillis() - t} ms")
         assertEquals(want.toDouble(), off, 0.12)
     }

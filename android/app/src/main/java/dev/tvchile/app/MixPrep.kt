@@ -32,7 +32,7 @@ object MixPrep {
     /** La copia latina de la que sale el sonido. */
     class Latin(val url: String, val headers: Map<String, String>, val ua: String, val audio: String?, val source: String?, val sourceId: String?)
     class Got(val latin: Latin, val url: String, val headers: Map<String, String>, val ua: String, val name: String, val height: Int, val offMs: Long, val steps: String) { val at = SystemClock.elapsedRealtime() }
-    private class Job(val latinUrl: String, val task: FutureTask<Got>) { val at = SystemClock.elapsedRealtime() }
+    private class Job(val latinUrl: String, val task: FutureTask<Got>, val dead: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()) { val at = SystemClock.elapsedRealtime() }
 
     const val MIN_MBPS = 9.0
     private const val FRESH_MS = 20 * 60_000L
@@ -45,9 +45,9 @@ object MixPrep {
     fun on(ctx: Context) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("mixLatino", true) && VideoStart.unmetered(ctx) &&
         ctx.getSharedPreferences("mezcla", Context.MODE_PRIVATE).let { it.getInt("fallas", 0) < 2 || System.currentTimeMillis() - it.getLong("fallaAt", 0) !in 0 until 86_400_000L }
 
-    /** La ficha a la vista de esta película: apenas haya copia latina lista se busca su mejor imagen. */
+    /** La ficha a la vista de este título (o el reproductor, preparando el capítulo que sigue): apenas haya copia latina lista se busca su mejor imagen. */
     fun host(a: Activity, item: String, req: JSONObject) {
-        if (req.has("season") || req.optBoolean("live") || !on(a)) return
+        if (req.optBoolean("live") || !on(a)) return
         hosts.entries.removeAll { it.value.first.get()?.isFinishing != false }
         hosts[item] = java.lang.ref.WeakReference(a) to req
     }
@@ -60,14 +60,18 @@ object MixPrep {
         jobs[item]?.let { if (it.latinUrl == r.url && !it.task.isCancelled && !it.interrupted() && SystemClock.elapsedRealtime() - it.at < FRESH_MS) return }
         val lat = Latin(r.url, r.headers, r.ua, r.latino, r.source, r.sourceId)
         val t0 = SystemClock.elapsedRealtime(); val steps = java.util.Collections.synchronizedList(ArrayList<String>())
-        val seen = { (a as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true }
+        // Desde el reproductor (el capítulo que sigue) solo mientras a lo que suena le sobre lo guardado
+        val seen = { if (a is PlayerActivity) playerCalm else (a as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true }
+        val dead = java.util.concurrent.atomic.AtomicBoolean()
+        // Uno a la vez: al pasar por varios capítulos sigue solo el último
+        jobs.values.filter { !it.task.isDone }.forEach { it.dead.set(true); it.task.cancel(true) }
         val job = Job(r.url, FutureTask(Callable {
             var ok: Got? = null; var why: String? = null
-            try { find(a, item, req, lat, null, steps, ok = { seen() || playerCalm }, stop = { a.isFinishing || a.isDestroyed }, window = seen).also { ok = it } }
+            try { find(a, item, req, lat, null, steps, ok = { seen() || playerCalm }, stop = { dead.get() || a.isFinishing || a.isDestroyed }, window = seen).also { ok = it } }
             catch (e: Throwable) { why = e.message ?: e.javaClass.simpleName; throw e }
-            finally { report(a, ok, why, steps, t0, true, req, lat) }
-        }))
-        jobs.put(item, job)?.task?.cancel(true)
+            finally { if (!dead.get()) report(a, ok, why, steps, t0, true, req, lat) }
+        }), dead)
+        jobs[item] = job
         Bg.thread("mejor-imagen") {
             job.task.run()
             // Lo primero que va a bajar el reproductor, ya en el disco
@@ -81,7 +85,7 @@ object MixPrep {
     /** Al tocar Reproducir: la copia mejor ya calzada, o null. */
     fun ready(item: String): Got? = jobs[item]?.let { fresh(it) }
     internal fun put(item: String, g: Got) { jobs[item] = Job(g.latin.url, FutureTask(Callable { g }).also { it.run() }) } // pruebas
-    fun forget(item: String) { jobs.remove(item)?.task?.cancel(true) }
+    fun forget(item: String) { jobs.remove(item)?.let { it.dead.set(true); it.task.cancel(true) } }
     /** Lo que se está buscando (o ya se supo) para esta misma copia latina; null si nadie la buscó. Bloquea. Lanza lo que dijo. */
     fun join(item: String, latinUrl: String): Got? {
         val j = jobs[item]?.takeIf { it.latinUrl == latinUrl } ?: return null
@@ -118,7 +122,9 @@ object MixPrep {
 
         class Cand(val name: String, val url: String, val headers: Map<String, String>, val ua: String, val master: String)
         // VidRock va por IMDb, contesta al tiro y tiene casi todo: con ella no hace falta preguntarle nada a la API
-        val rock = go { val id = req.optString("path").substringAfterLast('/'); VidRock.master(id)?.let { Cand("VidRock", VidRock.url(id), emptyMap(), VidRock.UA, it) } }
+        val tt = req.optString("path").substringAfterLast('/')
+        val own = if (req.has("season")) req.optInt("season") to req.optInt("episode") else null
+        val rock = go { VidRock.master(tt, own)?.let { Cand("VidRock", VidRock.url(tt, own), emptyMap(), VidRock.UA, it) } }
         val shared = go { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, opened.out()), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
 
         fun attempt(t: FutureTask<Cand?>): Got? {
@@ -149,18 +155,20 @@ object MixPrep {
         fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { r -> (0 until r.length()).mapNotNull { r.optJSONObject(it) } } ?: emptyList())
         var all = Prep.plan(a, item).orEmpty()
         // fresh=1: sin él la API se salta las fuentes que «no tienen latino», justo las que aquí sirven (1.9.556: «nadie la tiene»)
-        if (VidNest.id(all) == null || (lat.sourceId != "netmirror" && all.none { it.has("netmirror") })) call(req, "/v1${req.optString("path")}/play?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1$key", null)?.let { all = list(it) }
+        if (VidNest.id(all) == null || (lat.sourceId != "netmirror" && all.none { it.has("netmirror") })) call(req, "/v1${req.optString("path")}/play${own?.let { "/${it.first}/${it.second}" } ?: ""}?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1$key", null)?.let { all = list(it) }
 
         val nest = VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
         // Si la latina ya es de NetMirror, su copia en inglés es el mismo video
         val mirror = if (lat.sourceId == "netmirror") null else all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm -> { val v = NetMirror.video(nm, any = true); v.master?.let { Cand("NetMirror", v.url, v.headers, NetMirror.UA, it) } } }
         val order = (if (uhd) listOf(nest, mirror) else listOf(mirror, nest)).filterNotNull().map { go(it) }
+        // La serie se numera distinto en TMDB (Futurama): lo de antes era otro capítulo (el sonido no calzó); ahora el que es
+        VidNest.episode(all)?.takeIf { own != null && it != own }?.let { ep -> attempt(go { VidRock.master(tt, ep)?.let { Cand("VidRock", VidRock.url(tt, ep), emptyMap(), VidRock.UA, it) } })?.let { return it } }
         for (t in if (uhd) order.take(1) + rock + order.drop(1) else order) attempt(t)?.let { return it }
         if (!window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
         throw LatinMix.No(steps.lastOrNull() ?: "nadie la tiene con mejor imagen")
     }
 
-    private fun shareKey(req: JSONObject, lat: Latin, x: LatinMix.Opened) = "movie/${req.optString("path").substringAfterLast('/')}|${lat.sourceId ?: Uri.parse(lat.url).host}|${x.dur.toInt()}"
+    private fun shareKey(req: JSONObject, lat: Latin, x: LatinMix.Opened) = "${if (req.has("season")) "series" else "movie"}/${req.optString("path").substringAfterLast('/')}${if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else ""}|${lat.sourceId ?: Uri.parse(lat.url).host}|${x.dur.toInt()}"
     private fun keep(p: android.content.SharedPreferences, req: JSONObject, lat: Latin, x: LatinMix.Opened, local: String, id: String, v: String, key: String) {
         p.edit().putString(local, v).apply()
         Bg.thread("mejor-imagen-api") { runCatching { call(req, "/v1/mixfit?$key".replace("?&", "?"), JSONObject().put("k", shareKey(req, lat, x)).put("id", id).put("v", v)) } }

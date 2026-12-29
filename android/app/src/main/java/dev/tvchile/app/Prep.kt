@@ -324,7 +324,8 @@ object Prep {
         val item = itemKey(req)
         if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
             windowHosts[item] = java.lang.ref.WeakReference(ctx)
-        if (req.optBoolean("ficha")) { registerFicha(ctx, item); if (ctx is android.app.Activity) MixPrep.host(ctx, item, req) }
+        if (req.optBoolean("ficha")) registerFicha(ctx, item)
+        if (ctx is android.app.Activity && (req.optBoolean("ficha") || req.has("season"))) MixPrep.host(ctx, item, req)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }

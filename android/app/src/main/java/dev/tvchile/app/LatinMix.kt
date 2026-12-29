@@ -215,22 +215,29 @@ object LatinMix {
     /** [par] > 1: las dos copias se bajan a la vez, y las dos últimas partes también (3 veces más rápido). */
     fun offset(lat: Opened, en: Opened, par: Int, say: (String) -> Unit = {}): Double {
         val a = lat.k as Track; val b = en.k as Track
-        if (abs(a.dur - b.dur) > maxOf(25.0, a.dur * 0.006)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min", true)
+        // Los créditos del doblaje o el resumen del comienzo cambian el largo 1 o 2 min aunque sea la misma versión (Fundación,
+        // Stranger Things): decide el sonido en tres partes. Solo se descarta de una lo que no puede ser
+        val gap = abs(a.dur - b.dur)
+        if (gap > maxOf(150.0, a.dur * 0.05)) throw No("otra versión: ${(a.dur / 60).toInt()} y ${(b.dur / 60).toInt()} min", true)
         fun <T> go(f: () -> T) = java.util.concurrent.FutureTask(java.util.concurrent.Callable { f() }).also { t -> if (par <= 1) t.run() else Bg.thread("mejor-imagen") { t.run() } }
         fun <T> out(t: java.util.concurrent.FutureTask<T>): T = try { t.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
-        fun at(f: Double, near: Double?): Double {
-            val from = a.dur * f; val room = if (near == null) 15.0 else 8.0
+        fun at(f: Double, near: Double?, wide: Double = 15.0): Double {
+            val from = a.dur * f; val room = if (near == null) wide else 8.0
             // La inglesa se puede ir bajando mientras llega la latina: se sabe más o menos dónde cae (±1 trozo)
             val early = if (par > 1) go { b.segs.filter { it.t + it.d > from + (near ?: 0.0) - room && it.t < from + (near ?: 0.0) + 24 + room }.let { l -> l.map { s -> go { bytes(en.c, s) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } } else null
             val x = hear(lat.c, a, from, from + 24, if (par > 1) a.segs.filter { it.t + it.d > from && it.t < from + 24 }.let { l -> l.map { s -> go { bytes(lat.c, s) } }.map { out(it) }.zip(l).associate { (x, s) -> s.spec.uri.toString() + s.spec.position to x } } else null); val sx = shape(x.a).let { if (it.size > PIECE * BANDS) it.copyOf(PIECE * BANDS) else it }
             val y = hear(en.c, b, maxOf(0.0, x.t0 + (near ?: 0.0) - room), x.t0 + (near ?: 0.0) + sx.size / BANDS / FPS + room, early?.let { out(it) })
             val (at, s, z) = place(shape(y.a), sx); val off = y.t0 + at - x.t0
             say("${(f * 100).toInt()}%: ${"%.2f".format(java.util.Locale.ROOT, off)} s (${"%.1f".format(java.util.Locale.ROOT, s)}/${"%.1f".format(java.util.Locale.ROOT, z)})")
-            if (s < 6.5 || s < z * 1.4) throw No("no se parecen", true)
+            // Con la primera parte ya segura, que otra caiga en la misma hora vale mucho: se pide menos parecido (X-Men: Primera
+            // generación se descartó con −1,11 y −1,17 s por un 5,7 en una escena casi sin música)
+            val same = near != null && abs(off - near) <= 0.3
+            if (s < (if (same) 4.2 else 6.5) || s < z * (if (same) 1.15 else 1.4)) throw No("no se parecen", true)
             if (near != null && abs(off - near) > 0.3) throw No("cambia a lo largo de la película", true)
             return off
         }
-        val first = at(PLACES[0], null)
+        // Si no está cerca y duran distinto, puede ir corrida lo que duran de más (un resumen o un logo al comienzo)
+        val first = try { at(PLACES[0], null) } catch (e: No) { if (e.final && gap > 12) at(PLACES[0], null, minOf(gap + 12, 160.0)) else throw e }
         return (listOf(first) + PLACES.drop(1).map { p -> go { at(p, first) } }.map { out(it) }).average()
     }
     private val PLACES = doubleArrayOf(0.3, 0.62, 0.88)

@@ -674,7 +674,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (attempt == 0 && !prepTried && forcedSource == null) {
             prepTried = true
             // La mejor imagen ya encontrada y calzada mientras se miraba la ficha: se parte de una con ella
-            if (!req.has("season") && MixPrep.on(this) && !savedNotSpanish()) MixPrep.ready(itemKey())?.let { g ->
+            if (MixPrep.on(this) && !savedNotSpanish()) MixPrep.ready(itemKey())?.let { g ->
                 fromPrep = true; tVia = "mejor imagen"
                 val lat = g.latin
                 pendingSource = lat.source; pendingSourceId = lat.sourceId; latinoHint = lat.audio
@@ -1454,7 +1454,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     /** [aside]: se arma de fondo desde ese punto, sin tocar lo que se está viendo (el relevo de la imagen, mixAside). */
     private fun play(l: Link, aside: Long? = null) {
-        if (aside == null) sideDrop(null)
+        if (aside == null) { sideDrop(null); MixPrep.playerCalm = false }
         val at = aside ?: position
         if (aside == null && deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
         val again = aside == null && l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
@@ -1564,7 +1564,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
                         // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
-                        .setAudioProcessors(if (skipIntro != null) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, tap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(tap))
+                        .setAudioProcessors(if (skipIntro != null && aside == null /* uno solo escucha */) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, tap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(tap))
                         .build())
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -4817,7 +4817,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun mixTick(p: ExoPlayer, l: Link, duration: Long) {
         val item = itemKey()
         if (mixAsked == item || l.mix != null || !mixOn() || !extCalm || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 3_000) return
-        if (req.has("season") || req.optBoolean("live") || duration < 1_800_000 || altOn || savedNotSpanish() || forcedSource != null) return
+        if (req.optBoolean("live") || duration < 600_000 || altOn || savedNotSpanish() || forcedSource != null) return
         if (!l.hls || !l.url.startsWith("http") || l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null) return
         mixAsked = item
         val had = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).let { f -> LatinMix.tall(f.width, f.height) to maxOf(f.bitrate, 0) } } }.maxByOrNull { it.first } ?: (0 to 0)
@@ -5097,12 +5097,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
                 fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
                 // 29-12 (el usuario: «tampoco aparece la nueva fuente como pista de inglés»): VidNest, solo películas (una vez por título)
-                fun nest(l: List<JSONObject>) = VidNest.id(l)?.takeIf { !req.has("season") && tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
+                fun nest(l: List<JSONObject>) = VidNest.id(l)?.takeIf { tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
                     ?.let { Alt(item, Link(it.url, true, it.headers, CineCalidad.UA, spoken = "en"), "VidNest", "vidnest") }
                 val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it, any = true) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }) }
-                val rock = if (lang == "en" && !req.has("season") && tried.add("vidrock")) runCatching { val id = showKey().substringAfterLast('/'); VidRock.master(id)?.let { Alt(item, Link(VidRock.url(id), true, emptyMap(), VidRock.UA, spoken = "en"), "VidRock", "vidrock") } }.getOrNull() else null
+                val ep = VidNest.episode(all) // con la numeración de TMDB; si no se sabe, no se arriesga otro capítulo
+                val rock = if (lang == "en" && (!req.has("season") || ep != null) && tried.add("vidrock")) runCatching { val id = showKey().substringAfterLast('/'); VidRock.master(id, ep)?.let { Alt(item, Link(VidRock.url(id, ep), true, emptyMap(), VidRock.UA, spoken = "en"), "VidRock", "vidrock") } }.getOrNull() else null
                 return got.receive() ?: got.receive() ?: rock ?: nest(all) ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
             }
             fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
