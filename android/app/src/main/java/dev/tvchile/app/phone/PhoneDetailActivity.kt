@@ -95,6 +95,9 @@ class PhoneDetailActivity : ComponentActivity() {
             Api.ensureConfig(this@PhoneDetailActivity)
             // 21-11 («tarda mucho en abrir las fichas»): primero los datos de la ficha y después la preparación del video
             // (antes partía la preparación y la ficha salía detrás de ella)
+            // 29-12: el enlace del video se empieza a buscar YA, a la vez que la ficha (Prep no repite lo que ya va; el
+            // comienzo del video lo agrega prepareBest al llegar los datos)
+            PlayLauncher.prepareQuick(this@PhoneDetailActivity, type, id, precache = false)
             if (!::detail.isInitialized) {
                 tNetAt = android.os.SystemClock.elapsedRealtime()
                 try { val d = Api.details(type, id); tNet = android.os.SystemClock.elapsedRealtime() - tNetAt; if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada

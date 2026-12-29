@@ -436,7 +436,7 @@ object Prep {
         // Vidara, Savefiles, Dropload, StreamWish) también quedan listos al abrir la ficha. Antes una película pasaba casi
         // siempre por la API y la carrera al tocar Reproducir (6–21 s) esperando a CineCalidad, y un título que solo
         // tenía AllCalidad no se preparaba nunca. Voe y Vidhide (necesitan la ventana) siguen solo al tocar Reproducir
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=2&va=1&md=1&tg=2&prep=1")
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=2&va=1&md=1&tg=2&prep=1&stream=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         if (SourceMemory.pinned(ctx, req.optString("path")) != null) q.append("&pin=1")
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -446,10 +446,22 @@ object Prep {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 15_000
         c.setRequestProperty("User-Agent", UA)
+        // 29-12 (1.9.548, el usuario: «que arranque lo más rápido posible, casi instantáneo»): la API manda cada fuente que
+        // saca el teléfono apenas la sabe (una línea {"early": …}, ~0,3 s) y al final la lista entera (~1–2 s). Se van sacando
+        // mientras tanto; si NetMirror (la primera después de Mi fuente; la API no la adelanta si el título es de Mi fuente)
+        // ya lo tiene, queda listo sin esperar el resto. Con otra fuente fijada a mano, no
+        val early = Early(ctx, item, g)
+        var won: Ready? = null
+        val canWin = SourceMemory.pinned(ctx, req.optString("path")) == null && !Api.isMine(ctx, req.optString("path"))
+        early.onLink = { e, l ->
+            val mine = canWin && e.optJSONObject("netmirror") != null && !stale(g) && !SlowHosts.isSlowUrl(l.url) &&
+                synchronized(early) { if (won == null) { won = l; keepReady(ctx, item, l, since); true } else false }
+            if (mine) { Log.i(TAG, "listo $item: ${l.source} (sin esperar a la API)"); if (wantsBytes(req, item)) doPrecache(ctx, item, l, startOf(req, item), g) }
+        }
         val r = try {
             if (c.responseCode != 200) return
-            JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-        } finally { c.disconnect() }
+            readPlay(c.inputStream) { early.offer(it) }
+        } finally { c.disconnect() } ?: run { early.await(); return }
         if (stale(g)) { started.remove(item); return } // se abrió otra ficha: no se corre la carrera
         // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+ ni torrents). 1.9.203: videoapi.la sí
         val blocked = listOf("nuve", "peerflix", "lamovie", "tonplayer", "telegram")
@@ -468,7 +480,9 @@ object Prep {
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
-        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) { stale(g) }
+        synchronized(early) { won }?.let { savePlan(ctx, item, r); return }
+        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS, early) { stale(g) || synchronized(early) { won != null } }
+            ?: synchronized(early) { won }?.let { savePlan(ctx, item, r); return }
             ?: run { if (stale(g)) started.remove(item) else if (!pendingWindow.containsKey(item)) { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return } // 25-12: con uno de Filemoon pendiente no es «nadie lo tiene» (antes iba primero a Nuve+)
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
         keepReady(ctx, item, win, since)
@@ -477,19 +491,63 @@ object Prep {
         if (!stale(g) && wantsBytes(req, item)) doPrecache(ctx, item, win, startOf(req, item), g)
     }
 
+    /** La respuesta de la preparación: líneas {"early": …} y al final el play. null si no hay nada que reproducir. */
+    internal fun readPlay(i: java.io.InputStream, onEarly: (JSONObject) -> Unit): JSONObject? = i.bufferedReader().use { b ->
+        var last: JSONObject? = null
+        while (true) {
+            val l = b.readLine() ?: break
+            if (l.isBlank()) continue
+            val o = JSONObject(l)
+            o.optJSONObject("early")?.let(onEarly) ?: run { last = o }
+        }
+        last?.takeIf { !it.has("error") }
+    }
+
+    /** Las fuentes que la API adelantó: se van sacando y la carrera usa lo que ya haya (o esté por salir). */
+    private class Early(val ctx: Context, val item: String, val g: Int) {
+        val runs = java.util.concurrent.ConcurrentHashMap<String, Run>()
+        @Volatile var onLink: ((JSONObject, Ready) -> Unit)? = null
+        private val threads = java.util.Collections.synchronizedList(ArrayList<Thread>())
+        fun key(e: JSONObject): String? = when {
+            e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null || e.optJSONObject("vidrift") != null || e.optJSONObject("cinecalidad") != null -> e.optString("sourceId")
+            else -> e.optJSONObject("hoster")?.let { h -> h.optString("host") + ":" + h.optString("code") }
+        }
+        fun offer(e: JSONObject) {
+            val k = key(e)?.ifEmpty { null } ?: return
+            if (k in SourceMemory.skipped(ctx, item) || runs.containsKey(k)) return
+            // Lo que puede necesitar la ventana escondida espera su turno en la carrera
+            if (e.optJSONObject("hoster")?.optString("host") in setOf("filemoon", "voe", "vidhide")) return
+            val run = Run()
+            val cc = e.optJSONObject("cinecalidad")
+            if (cc == null) runs[k] = run
+            threads += Thread {
+                try {
+                    // CineCalidad: solo la búsqueda en su sitio (queda guardada); el video lo saca la carrera
+                    if (cc != null) try { CineCalidad.codeFor(cc.optString("base").trimEnd('/'), cc) }
+                        catch (_: CineCalidad.NotFound) { SourceMemory.notHave(ctx, item, "cinecalidad"); run.done = true; runs[k] = run }
+                    else run.link = resolve(ctx, e, item, Turn({ stale(g) }, { false }, { false }))
+                } catch (_: Throwable) { }
+                run.done = true
+                run.link?.let { l -> runCatching { onLink?.invoke(e, l) } }
+            }.also { it.start() }
+        }
+        fun await() { synchronized(threads) { threads.toList() }.forEach { it.join(TIMEOUT_MS) } }
+    }
+
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }
 
-    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, stop: () -> Boolean = { false }): Ready? {
+    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, early: Early? = null, stop: () -> Boolean = { false }): Ready? {
         val runs = arrayOfNulls<Run>(entries.size)
         val decided = java.util.concurrent.atomic.AtomicBoolean(false)
         fun start(i: Int) {
+            early?.key(entries[i])?.let { k -> early.runs[k] }?.let { runs[i] = it; return } // ya partió con lo adelantado por la API
             val run = Run(); runs[i] = run
             val turn = Turn({ decided.get() || stop() }, { (0 until i).any { runs[it]?.link?.let { l -> !SlowHosts.isSlowUrl(l.url) } == true } },
                 { (0 until i).any { runs[it]?.done != true } })
             Thread { run.link = try { resolve(ctx, entries[i], item, turn) } catch (_: Throwable) { null }; run.done = true }.start()
         }
         val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift", "videoapi", "nasriplay").none { e.optJSONObject(it) != null } }
-        entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
+        entries.forEachIndexed { i, e -> if (i == 0 || direct(e) || early?.key(e)?.let { early.runs.containsKey(it) } == true) start(i) }
         val t0 = SystemClock.elapsedRealtime()
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) solo gana si no hay otro: se espera a los
         // demás (como mucho SLOW_WAIT_MS desde que quedó listo)
