@@ -401,6 +401,12 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w667dp-h300dp-land-xxhdpi")
     @Test fun celErrorReproducir() = capturaError("cel-error-reproducir")
 
+    // 30-12: demos del diseño de celular (el usuario: «muestra varias demos»), acostado y parado
+    @Config(sdk = [35], qualifiers = "w667dp-h300dp-land-xxhdpi")
+    @Test fun celErrorDemos() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "A" }
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-port-xxhdpi")
+    @Test fun celErrorDemosParado() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-parado-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "A" }
+
     private fun capturaError(name: String) {
         fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
         val bg = runCatching { bmp("https://images.metahub.space/background/medium/tt15239678/img") }.getOrNull()
@@ -408,6 +414,8 @@ class CapturasTest {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
         val a = c.get(); actual = a
+        // 30-12: el celular tiene su propio diseño; las capturas «tv»/«celtv» van con la interfaz de TV
+        a.getSharedPreferences("tv", android.content.Context.MODE_PRIVATE).edit().putString("uiMode", if (name.startsWith("cel-")) "phone" else "tv").commit()
         val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
         esperar(1)
         dev.tvchile.app.ErrorScreen.show(a, root, dev.tvchile.app.ErrorScreen.Kind.GENERIC, bg, lg, {}, {})
