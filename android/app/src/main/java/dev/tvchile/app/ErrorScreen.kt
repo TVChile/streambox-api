@@ -30,6 +30,7 @@ object ErrorScreen {
 
     fun show(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?,
              retry: () -> Unit, back: () -> Unit): View {
+        if (!PlayerOptions.tvUi(a)) return showPhone(a, root, kind, backdrop, logo, retry, back)
         fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
         val frame = FrameLayout(a).apply { setBackgroundColor(Color.BLACK); isClickable = true; tag = "errorScreen" }
         if (backdrop != null) frame.addView(ImageView(a).apply {
@@ -100,6 +101,110 @@ object ErrorScreen {
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
         frame.alpha = 0f; frame.animate().alpha(1f).setDuration(250).withLayer().start()
         retryB.requestFocus()
+        return frame
+    }
+
+    /** Diseño del celular (demos del 30-12; el elegido queda de fábrica). */
+    internal var phoneLook = "N"
+
+    // 30-12 (el usuario con foto: «en TV está bien el diseño pero en celular se ve como muy de TV»): diseño propio del
+    // celular, más chico y con botones de celular. Demos: A centrado, B a la izquierda compacto, C tarjeta, D ícono;
+    // el usuario eligió «tipo Netflix» (N): fondo negro, todo centrado, sin imagen ni logo, el código bajo el texto y
+    // los botones rectangulares lado a lado («Reintentar» blanco, «Volver» gris)
+    private fun showPhone(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?,
+                          retry: () -> Unit, back: () -> Unit): View {
+        fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
+        val look = phoneLook
+        val center = look != "B"
+        val frame = FrameLayout(a).apply { setBackgroundColor(Color.BLACK); isClickable = true; tag = "errorScreen" }
+        if (backdrop != null && look != "D" && look != "N") frame.addView(ImageView(a).apply {
+            setImageBitmap(backdrop); scaleType = ImageView.ScaleType.CENTER_CROP
+            setColorFilter(Color.argb(if (look == "B") 140 else 205, 0, 0, 0))
+        }, FrameLayout.LayoutParams(-1, -1))
+        if (look == "B") frame.addView(View(a).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.argb(235, 0, 0, 0), Color.argb(160, 0, 0, 0), Color.argb(30, 0, 0, 0)))
+        }, FrameLayout.LayoutParams(-1, -1))
+        val col = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL; gravity = if (center) Gravity.CENTER_HORIZONTAL else Gravity.START
+            if (look == "C") {
+                background = GradientDrawable().apply { setColor(Color.parseColor("#F215181C")); cornerRadius = dp(18).toFloat() }
+                setPadding(dp(24), dp(22), dp(24), dp(20))
+            }
+        }
+        val tg = if (center) Gravity.CENTER else Gravity.START
+        if (look == "D") col.addView(TextView(a).apply {
+            text = "!"; setTextColor(Color.WHITE); textSize = 26f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), Color.WHITE) }
+        }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { bottomMargin = dp(16); gravity = Gravity.CENTER_HORIZONTAL })
+        else if (logo != null && look != "N") col.addView(ImageView(a).apply {
+            setImageBitmap(logo); adjustViewBounds = true; alpha = 0.9f
+            scaleType = if (center) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.FIT_START
+        }, LinearLayout.LayoutParams(-2, dp(if (look == "C") 38 else 44)).apply { bottomMargin = dp(16); gravity = if (center) Gravity.CENTER_HORIZONTAL else Gravity.START })
+        col.addView(TextView(a).apply {
+            text = kind.title; setTextColor(Color.WHITE); textSize = 19f; setTypeface(typeface, Typeface.BOLD); gravity = tg
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        col.addView(TextView(a).apply {
+            text = kind.text; setTextColor(Color.parseColor("#C2C6D0")); textSize = 14f; gravity = tg; setLineSpacing(0f, 1.15f)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (look == "N") 6 else 20) })
+        if (look == "N") col.addView(TextView(a).apply {
+            text = "Código de error: ${kind.code}"; setTextColor(Color.parseColor("#A8A8AE")); textSize = 12f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(22) })
+        fun button(label: String, filled: Boolean, outline: Boolean, action: () -> Unit) = TextView(a).apply {
+            text = label; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            isClickable = true; isFocusable = true; minHeight = dp(44); minWidth = dp(120); setPadding(dp(20), 0, dp(20), 0)
+            setTextColor(if (filled) Color.BLACK else Color.WHITE)
+            background = StateListDrawable().apply {
+                fun r(fill: Int, stroke: Int) = GradientDrawable().apply {
+                    setColor(fill); cornerRadius = dp(if (look == "B") 8 else if (look == "N") 4 else 22).toFloat(); if (stroke != 0) setStroke(dp(1), stroke)
+                }
+                when {
+                    look == "N" && !filled -> { addState(intArrayOf(android.R.attr.state_pressed), r(Color.parseColor("#4A4A4F"), 0)); addState(intArrayOf(), r(Color.parseColor("#333336"), 0)) }
+                    filled -> { addState(intArrayOf(android.R.attr.state_pressed), r(Color.parseColor("#D9D9DE"), 0)); addState(intArrayOf(), r(Color.WHITE, 0)) }
+                    outline -> { addState(intArrayOf(android.R.attr.state_pressed), r(Color.argb(60, 255, 255, 255), Color.argb(150, 255, 255, 255))); addState(intArrayOf(), r(Color.TRANSPARENT, Color.argb(150, 255, 255, 255))) }
+                    else -> { addState(intArrayOf(android.R.attr.state_pressed), r(Color.argb(40, 255, 255, 255), 0)); addState(intArrayOf(), r(Color.TRANSPARENT, 0)) }
+                }
+            }
+            setOnClickListener { action() }
+        }
+        if (look == "C") {
+            // Tarjeta: los botones uno sobre otro, a todo el ancho
+            col.addView(button("Reintentar", true, false, retry), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            col.addView(button("Volver", false, false, back), LinearLayout.LayoutParams(-1, -2))
+        } else if (look == "D") {
+            col.addView(button("Reintentar", true, false, retry), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4) })
+            col.addView(button("Volver", false, false, back), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        } else {
+            val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (center) Gravity.CENTER else Gravity.START }
+            if (look == "N") {
+                row.addView(button("Reintentar", true, false, retry), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
+                row.addView(button("Volver", false, false, back))
+            } else if (center) {
+                row.addView(button("Volver", false, true, back), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+                row.addView(button("Reintentar", true, false, retry))
+            } else {
+                row.addView(button("Reintentar", true, false, retry), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
+                row.addView(button("Volver", false, true, back))
+            }
+            col.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (look != "N") col.addView(TextView(a).apply {
+            text = "Código de error: ${kind.code}"; setTextColor(Color.parseColor("#8A8F98")); textSize = 12f; gravity = tg
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        val m = a.resources.displayMetrics
+        val colW = when (look) { "B" -> minOf(dp(380), (m.widthPixels * 0.55f).toInt()); "C" -> minOf(dp(340), m.widthPixels - dp(48)); else -> minOf(dp(400), m.widthPixels - dp(48)) }
+        val screenH = root.height.takeIf { it > 0 } ?: m.heightPixels
+        col.measure(View.MeasureSpec.makeMeasureSpec(colW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val natural = col.measuredHeight
+        val room = screenH - dp(40)
+        val fit = natural > room && room > 0
+        frame.addView(col, FrameLayout.LayoutParams(colW, if (fit) natural else -2).apply {
+            gravity = if (center) Gravity.CENTER else (Gravity.CENTER_VERTICAL or Gravity.START)
+            if (!center) marginStart = dp(36)
+        })
+        if (fit) { val sc = room.toFloat() / natural; col.pivotX = if (center) colW / 2f else 0f; col.pivotY = natural / 2f; col.scaleX = sc; col.scaleY = sc }
+        root.addView(frame, ViewGroup.LayoutParams(-1, -1))
+        frame.alpha = 0f; frame.animate().alpha(1f).setDuration(250).withLayer().start()
         return frame
     }
 }
