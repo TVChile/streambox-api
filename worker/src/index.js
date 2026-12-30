@@ -65,6 +65,7 @@ import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './ci
 import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
 import { embed69Status, embed69Probe } from './embed69.js';
 import { relatedTail, tasteOrder } from './searchplus.js';
+import { recDump, recEmbed } from './recdata.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, unreleased, playable, probeTitle, recheckFailed, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
@@ -587,6 +588,13 @@ async function route(req, c) {
   // Fuentes desactivadas por el usuario (panel de la web): se excluyen del catálogo y del play
   const disabledList = (q.get('disabled') || '').split(',').map((x) => x.trim()).filter(Boolean);
   let disabled = disabledList.length ? new Set(disabledList) : undefined;
+
+  // Datos para armar el índice de recomendaciones (30-12, recdata.js; los pide scripts/rec-index.mjs)
+  if (path === '/v1/rec/dump') return new Response(await recDump(c, Number(q.get('after')) || 0, Math.min(400, Number(q.get('limit')) || 400)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (path === '/v1/rec/embed') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    return json(await recEmbed(c, await req.json().catch(() => null)));
+  }
 
   if (path === '/v1/home') {
     // El inicio YA ARMADO como texto, 60 s por instancia (22-11, optimización extrema): antes, en cada pedido se revisaba
