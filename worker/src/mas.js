@@ -11,7 +11,8 @@
 // La página armada queda 10 min en la memoria de la instancia. La app pide la siguiente solo al ir llegando al final.
 import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf, themeQuery, themesOf, toItems, withPlus } from './daily.js';
 import { LAND } from './paises.js';
-import { ADULT, NICHE, THEME_KEY, tasteOf } from './recomienda.js';
+import { planFor, savedImp, THEME_KEY, THEMES_HOME } from './recomienda.js';
+import { hydrate, recIndex } from './gustos.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { withEdits } from './edits.js';
 
@@ -186,36 +187,33 @@ export async function morePage(c, page, { state = null, ver = '', pid = '', disa
   const hit = memo.get(mk);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.v;
   let all = pool(day);
-  const taste = state ? tasteOf(state) : null;
   const seen = new Set();
-  if (taste && taste.strength > 0) {
-    if (taste.kids) all = all.filter(({ t }) => !ADULT.has(t.key));
-    // Lo de sus gustos primero; un tema de nicho que no le gusta, al final
-    const v = ({ t, i }) => i * 0.02 - 1.6 * taste.aff(t.key) + (NICHE.has(t.key) && taste.aff(t.key) <= 0.05 ? 3 : 0)
-      + (t.type === 'movie' ? 0.4 * (0.5 - taste.movieShare) : t.type === 'series' ? 0.4 * (taste.movieShare - 0.5) : 0);
-    all = all.map((x) => [v(x), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-    // Dos filas seguidas nunca del mismo tema (si queda otro cerca)
-    for (let i = 1; i < all.length; i++) {
-      if (all[i].t.key !== all[i - 1].t.key) continue;
-      const j = all.findIndex((x, k) => k > i && k < i + 12 && x.t.key !== all[i - 1].t.key);
-      if (j > 0) all.splice(i, 0, all.splice(j, 1)[0]);
-    }
-    for (const k of Object.keys(state.hist || {})) seen.add(k);
+  // Con perfil (30-12): las filas que siguen en su plan del día (recomienda.js, planFor), cada una ya en el orden de sus
+  // gustos y sin nada visto. Sin el índice de gustos o sin nada visto, las de todos
+  const ix = state ? await recIndex(c) : null;
+  const plan = ix ? planFor(ix, pid, state, day, Date.now(), await savedImp(c, pid), THEMES_HOME + page * PER_PAGE) : null;
+  let got = null;
+  if (plan?.personal) {
+    all = plan.themes.slice(THEMES_HOME).map((x) => ({ t: x.th, top: x.top }));
+    const slice = all.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+    const data = await hydrate(c, ix, slice.flatMap((x) => x.top), { disabled, onlyTrusted, unreleased });
+    got = slice.map((x) => toItems(x.top.map((i) => data.get(i)).filter(Boolean)));
   }
   const themes = all.slice((page - 1) * PER_PAGE, page * PER_PAGE).map((x) => x.t);
-  const got = await lists(c, themes);
-  const ok = await alive(c, got.flat(), disabled);
+  const mine = !!got;
+  got ||= await lists(c, themes);
+  const ok = mine ? null : await alive(c, got.flat(), disabled);
   const used = new Set(), rows = [];
   for (let n = 0; n < themes.length; n++) {
     const t = themes[n], key = (i) => `${i.type}:${i.id}`;
-    const can = dailyMix(got[n].filter((i) => ok.has(key(i)) && !unreleased(i)), `${day}|mas|${t.id}`);
+    const can = mine ? got[n] : dailyMix(got[n].filter((i) => ok.has(key(i)) && !unreleased(i)), `${day}|mas|${t.id}`);
     // Sin repetir títulos entre las filas de la página (salvo que la fila quede corta); lo ya visto, al final
     const fresh = can.filter((i) => !used.has(key(i)));
     const min = t.cols === 'people' ? MIN_PERSON : MIN_ROW;
     let items = fresh.length >= min ? fresh : [...fresh, ...can.filter((i) => used.has(key(i)))];
     if (items.length < min) continue;
     items = [...items.filter((i) => !seen.has(key(i))), ...items.filter((i) => seen.has(key(i)))].slice(0, SHOW)
-      .map((i) => (ok.get(key(i)).poster ? { ...i, poster: ok.get(key(i)).poster } : i));
+      .map((i) => (ok?.get(key(i)).poster ? { ...i, poster: ok.get(key(i)).poster } : i));
     items.forEach((i) => used.add(key(i)));
     rows.push({ id: `mas~${t.id}`, type: t.type || '', title: nameOf(t, day), items: await withEdits(c, items) });
   }

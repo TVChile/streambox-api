@@ -22,24 +22,23 @@
 //    - Todo pesa menos con el tiempo (lo de hace 2 meses vale la mitad): los gustos cambian.
 // 2) GUSTOS: cuánto le gusta cada género, país (cine coreano, series turcas…), persona (director o actor que aparece en
 //    2+ títulos que le gustaron), si prefiere películas o series, y si es un perfil infantil.
-// 3) CANDIDATOS: (a) las sugerencias de cada título que le gustó (TMDB: lo que ve la gente que vio ese título; el
-//    filtrado colaborativo de millones de personas que nosotros no tenemos), sumando cuando varios títulos sugieren lo
-//    mismo; (b) lo más popular de sus géneros y país, y de sus 2 géneros juntos; (c) lo de su persona favorita;
-//    (d) estrenos de sus géneros; (e) lo popular del día, para descubrir.
-// 4) PUNTAJE: sugerencias + parecido con sus gustos (etiquetas) + popularidad + estreno, por su preferencia de
-//    película o serie, menos lo ya mostrado y no tocado (impresiones), menos los temas que no le gustan.
-// 5) RESULTADO: portada (Destacados), «Elegidos para ti», «Porque viste…», filas por gusto, «Sigue la saga», «Nuevos
-//    para ti», «Más de <persona>», «Volver a ver», «Porque agregaste … a Mi lista»; las filas de siempre en su orden
-//    (sus temas arriba) y dentro de cada fila lo suyo primero, lo ya mostrado más atrás y lo ya visto al final.
+// 5.ª versión (30-12, el usuario: «dedícate a full… que sea como Netflix o hasta mejor»; PERFILES.md):
+// 3) PUNTAJE DE TODO EL CATÁLOGO (gustos.js, sin D1): qué les gusta a las personas que ven lo mismo (32 millones de notas
+//    de 200.000 personas), votos de los títulos más parecidos a lo que vio, sus temas y países, calidad y estrenos; lo que
+//    dejó a medias resta. Antes solo se miraban ~300 candidatos y dos tercios del catálogo no tenía sugerencias.
+// 4) FILAS POR TEMA ELEGIDAS: de ~160 temas (daily.js y mas.js) salen las que más le convienen a ese perfil hoy, cada una en
+//    su orden, sin repetir títulos ni temas, y las que se mostraron días seguidos dejan paso a otras.
+// 5) RESULTADO: portada, «Elegidos para ti» (con las proporciones de sus gustos y una joya cada 5), «Porque viste…»,
+//    estrenos, sagas, joyas, lo que ven quienes comparten sus gustos, cortas, clásicos, «Más de <persona>»…
 //
 // Consumo (REGLA 1): el inicio de cada perfil o equipo se arma de nuevo solo si cambió su estado (vio algo, tocó Mi
-// lista, buscó) o el día: 1 lectura del estado + 1 de lo armado antes + 1 consulta de sugerencias guardadas (varias
-// claves en un SELECT) + hasta 7 consultas al índice (≤ 60 filas; iguales entre perfiles con los mismos gustos, en
-// memoria de la instancia por día) + el estado de los candidatos (con memoria) + 1 escritura. Si nada cambió: 1–2
-// lecturas y 304. 0 subpeticiones.
-import { onlyLand } from './paises.js';
-import { COMEDY, JOIN_OK, ANIM, toItems, dailyMix, chileDay, THEMES, nameOf, themeById, themeQuery } from './daily.js';
-import { playable } from './verify.js';
+// lista, buscó) o el día: 1 lectura del estado + 1 de lo armado antes + 1 consulta por clave primaria con los títulos
+// elegidos (≤ ~1.000 filas) + 0–1 al buscador (su persona favorita) + 1 escritura; el índice de gustos, 1 subpetición a
+// Pages cada 12 h por instancia. Antes: hasta 9 consultas al buscador. Si nada cambió: 1–2 lecturas y 304.
+import { JOIN_OK, toItems, chileDay, THEMES, nameOf } from './daily.js';
+import { MORE } from './mas.js';
+import { audience, bestOf, genresOf, hydrate, likeness, numOfKey, ranking, recIndex, scoreAll, similarTo, themeList, withFeatures } from './gustos.js';
+import { onlyTrusted, unreleased } from './verify.js';
 import { normalize } from './text.js';
 import { etagOf } from './cache.js';
 import { withEdits } from './edits.js';
@@ -51,9 +50,11 @@ const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Vo
 const SAGA_MAX = 8; // partes de una misma saga en «Sigue la saga»
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 7; // (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 8; // (8, 30-12: gusto de 200.000 personas, puntaje a todo el catálogo y filas por tema elegidas) (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
-const IMP_MAX = 320; // impresiones recordadas por perfil
+const MIN_THEME = 10; // una fila por tema con menos no sale
+export const THEMES_HOME = 14; // filas por tema en el inicio (las demás, en «30 filas más»)
+const IMP_MAX = 420; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
 
 // ---------- Rasgos de un título (de su ficha o de las etiquetas del índice) ----------
@@ -79,28 +80,6 @@ const TAG_CO = [
 export const ADULT = new Set(['terror', 'suspenso', 'crimen', 'belicas']);
 const KIDS = new Set(['infantiles', 'animadas']);
 
-// Consulta al índice (search_fts, columna tags) de cada gusto; los de país piden también el idioma (como daily.js)
-const Q = {
-  accion: 'accion OR action', aventura: 'aventura OR aventuras OR adventure', animadas: 'animacion OR animated OR animation',
-  comedia: COMEDY, crimen: 'crimen OR crime OR policiaco OR policial', documentales: 'documental OR documentary', drama: 'drama',
-  infantiles: 'infantil OR children OR family OR familiar', fantasia: 'fantasia OR fantasy', historia: 'historia OR history OR historico',
-  terror: 'terror OR horror', musicales: 'musical', misterio: 'misterio OR mystery', romance: 'romance OR romantica OR romantico OR romantic',
-  scifi: '"ciencia ficcion" OR "science fiction"', suspenso: 'suspenso OR suspense OR thriller', belicas: 'guerra OR war OR belico OR belica',
-  western: 'western', anime: 'anime', telenovela: 'telenovela OR "soap opera"', reality: 'reality',
-  mexico: '(mexico OR mexicana OR mexicano) AND (espanol OR spanish)', corea: '(corea OR korea) AND (coreano OR korean)',
-  japon: '(japon OR japan) AND (japones OR japanese)', turquia: '(turquia OR turkey) AND (turco OR turkish)',
-  espana: '(espana OR spain) AND (espanol OR spanish)', colombia: 'colombia AND (espanol OR spanish)',
-  argentina: 'argentina AND (espanol OR spanish)', chile: 'chile AND (espanol OR spanish)', india: 'india AND (hindi OR india)',
-};
-// Cómo se llaman las filas por gusto («<nombre> para ti»)
-const LABEL = {
-  accion: 'Acción', aventura: 'Aventuras', animadas: 'Animación', comedia: 'Comedias', crimen: 'Crimen',
-  documentales: 'Documentales', drama: 'Dramas', infantiles: 'Infantiles', fantasia: 'Fantasía', historia: 'Historia',
-  terror: 'Terror', musicales: 'Musicales', misterio: 'Misterio', romance: 'Romance', scifi: 'Ciencia ficción',
-  suspenso: 'Suspenso', belicas: 'Bélicas', western: 'Western', reality: 'Realities', telenovela: 'Telenovelas',
-  anime: 'Anime', mexico: 'Cine mexicano', corea: 'Doramas y cine coreano', japon: 'Cine japonés', turquia: 'Series turcas',
-  espana: 'Cine español', colombia: 'Cine colombiano', argentina: 'Cine argentino', chile: 'Cine chileno', india: 'Cine de la India',
-};
 // Las filas por tema del inicio (daily.js) y el gusto que representan
 export const THEME_KEY = {
   accion: 'accion', comedia: 'comedia', terror: 'terror', animadas: 'animadas', romance: 'romance', suspenso: 'suspenso',
@@ -116,41 +95,6 @@ export const THEME_KEY = {
   accion80: 'accion', comedia90: 'comedia', terror2000: 'terror', 'animadas-clasicas': 'animadas', 's-sitcom': 'comedia',
   's-medicos': 'drama', 's-abogados': 'drama', 's-truecrime': 'crimen', 's-epoca': 'historia', 's-juveniles': 'drama', 's-heroes': 'accion',
 };
-// 14-12 (el usuario: «que no tenga nombres como "Películas nuevas" o "Destacados", se ve muy amateur, Netflix no lo hace
-// así»): las filas por gusto ya no se llaman «<Tema> para ti» sino con el nombre con gancho del tema (el mismo de
-// daily.js, que ese día no está en el inicio de todos) o, si no hay tema, uno de estos
-const GUSTO_NAMES = {
-  historia: 'Historias que marcaron época', reality: 'Realities que enganchan', telenovela: 'Telenovelas que enganchan',
-  anime: 'Lo mejor del anime', india: 'Lo mejor de Bollywood', chile: 'Hecho en Chile', argentina: 'Lo mejor del cine argentino',
-  colombia: 'Lo mejor de Colombia', espana: 'Lo mejor del cine español',
-};
-// Dos gustos juntos (ordenados por nombre): como los micro-géneros de Netflix
-const COMBO_NAMES = {
-  'accion|aventura': 'Acción y aventuras épicas', 'accion|scifi': 'Acción futurista', 'crimen|suspenso': 'Thrillers de crimen',
-  'crimen|drama': 'Dramas criminales', 'comedia|romance': 'Comedias románticas', 'comedia|infantiles': 'Comedias para toda la familia',
-  'drama|romance': 'Dramas románticos', 'misterio|suspenso': 'Misterio y suspenso', 'aventura|fantasia': 'Aventuras fantásticas',
-  'suspenso|terror': 'Terror y suspenso', 'animadas|aventura': 'Aventuras animadas', 'animadas|comedia': 'Comedias animadas',
-  'drama|historia': 'Dramas históricos', 'accion|crimen': 'Acción y crimen', 'aventura|scifi': 'Aventuras de ciencia ficción',
-  'belicas|drama': 'Dramas de guerra', 'accion|suspenso': 'Acción y suspenso', 'comedia|drama': 'Comedias dramáticas',
-  'crimen|misterio': 'Crimen y misterio', 'drama|misterio': 'Dramas de misterio', 'fantasia|scifi': 'Fantasía y ciencia ficción',
-  'animadas|infantiles': 'Animadas para toda la familia', 'aventura|infantiles': 'Aventuras para toda la familia',
-};
-// Micro-géneros (daily.js, `micro`) que calzan con cada gusto: el algoritmo elige para cada perfil los de sus gustos
-// (como Netflix, que elige qué filas mostrar a cada persona)
-const MICRO = {
-  suspenso: ['psico', 'noir', 'espias'], crimen: ['atracos', 'noir', 's-truecrime'], comedia: ['romcom', 'accioncomedia', 's-sitcom', 'comedia90'],
-  romance: ['romcom'], accion: ['marciales', 'espias', 'accioncomedia', 'accion80'], terror: ['slasher', 'monstruos', 'terror2000'],
-  drama: ['deportes', 's-medicos', 's-abogados', 's-epoca'], scifi: ['monstruos', 's-heroes'], aventura: ['supervivencia'],
-  documentales: ['s-truecrime'], historia: ['s-epoca'], animadas: ['animadas-clasicas'], infantiles: ['animadas-clasicas'],
-  misterio: ['psico', 's-truecrime'], fantasia: ['s-heroes'], belicas: ['supervivencia'],
-};
-// El tema de daily.js que representa un gusto (el de su tipo preferido si hay dos)
-function themeForKey(k, movieShare) {
-  const all = THEMES.filter((t) => !t.micro && THEME_KEY[t.id] === k);
-  if (!all.length) return null;
-  return all.find((t) => (movieShare >= 0.5 ? t.type === 'movie' : t.type === 'series')) || all[0];
-}
-
 // Lo que se busca y el tema que delata
 const QUERY_KEY = [
   [/\b(accion)\b/, 'accion'], [/\b(terror|miedo|horror|zombi\w*)\b/, 'terror'], [/\b(comedia|risa)\b/, 'comedia'],
@@ -287,7 +231,8 @@ export function tasteOf(s, now = Date.now()) {
     if (a > 0) {
       strength += w;
       posW += w;
-      if (gs.some((x) => KIDS.has(x))) kidW += w;
+      // De niños: lo dice el índice (edad y géneros, gustos.js); sin él, por los géneros (el anime no cuenta)
+      if (h.kid ?? (gs.some((x) => KIDS.has(x)) && !gs.includes('anime'))) kidW += w;
       for (const name of h.pp || []) {
         const key = norm(name);
         const e = pp.get(key) || { w: 0, n: 0, name };
@@ -316,6 +261,7 @@ export function tasteOf(s, now = Date.now()) {
     peopleAll: [...pp.entries()].sort((a, b) => b[1].w - a[1].w).slice(0, 12),
     movieShare: mv + sr ? mv / (mv + sr) : 0.5,
     kids: posW > 0.5 && kidW / posW >= 0.6, // casi todo lo que le gusta es infantil o animado
+    kidsOnly: posW > 1.5 && kidW / posW >= 0.88, // un perfil de niños de verdad: nada de adultos
     scored,
     strength,
     // De −1 a 1: cuánto le gusta un tema (género o país) comparado con su favorito
@@ -323,24 +269,7 @@ export function tasteOf(s, now = Date.now()) {
   };
 }
 
-// Cuánto se parece un título a sus gustos, por sus rasgos (−1,5 a 1,6 aprox.). null = no se conocen sus rasgos
-function contentScore(t, f) {
-  if (!f || (!f.g.length && !f.co.length && !f.people)) return null;
-  let v = 0;
-  if (f.g.length) v += f.g.reduce((s, k) => s + t.aff(k), 0) / Math.sqrt(f.g.length);
-  if (f.co.length) v += 0.6 * Math.max(...f.co.map((k) => t.aff(k)));
-  if (f.people) {
-    let hits = 0;
-    for (const [key] of t.peopleAll) if (key.length > 4 && f.people.includes(key) && ++hits >= 2) break;
-    v += 0.25 * hits;
-  }
-  return v;
-}
-
-// Para la búsqueda (searchplus.js): cuánto calza un resultado del índice con los gustos (null = no se sabe)
-export const tagsScore = (t, tags, people) => contentScore(t, featuresOfTags(tags, people));
-
-// ---------- 3) Candidatos ----------
+// ---------- Lo de su persona favorita (1 consulta al buscador) ----------
 
 // Una consulta al índice, con las etiquetas y personas de cada título. La misma consulta (perfiles con los mismos
 // gustos) se reusa en la instancia durante el día
@@ -386,402 +315,318 @@ function impressionsOf(prev, today) {
   return n;
 }
 
-// El inicio armado para un perfil o equipo: las filas de siempre (`base`, ya armadas para todos) + las suyas, en su
-// orden. Devuelve { rows, imp } (imp: las impresiones para la próxima vez) o null si no hay inicio de todos
-export async function personalRows(c, pid, s, base, disabled, day = chileDay(), now = Date.now(), prevImp = {}, opts = {}) {
-  if (!base?.length) return null;
-  const t = tasteOf(s, now);
+// ---------- 3) El plan del día de un perfil: puntaje de todo el catálogo y filas por tema en su orden ----------
+
+// Todos los temas (daily.js + mas.js) con el gusto que representan
+let themePool = null;
+const allThemes = () => (themePool ||= [...THEMES.map((t) => ({ t, key: THEME_KEY[t.id] || null })), ...MORE.map((t) => ({ t, key: t.key }))]);
+
+// Lo usan el inicio y «30 filas más» (mas.js): con el mismo estado, día e impresiones sale lo mismo
+//   S: el puntaje de hoy de cada título = cuánto le gustaría (gustos.js) − lo ya mostrado sin tocarlo + un poco de azar
+//      propio de este perfil y día (así cada día sube otra cosa entre lo que le gusta por igual)
+//   themes: las filas por tema, de la que más le conviene a la que menos (no un orden al azar): el valor de una fila es
+//      cuánto le gustarían sus primeros 12 títulos, y baja si ya se le mostró días seguidos o si se repite el tema
+//   need: cuántas filas por tema hay que ordenar de verdad (las demás van detrás, por afinidad)
+export function planFor(ix, pid, s, day, now, prevImp, need = THEMES_HOME + 6) {
+  const t = tasteOf(withFeatures(ix, s), now);
   const today = dayNum(day);
   const imp = impressionsOf(prevImp, today);
-  const impF = (k) => Math.pow(0.7, imp.get(k) || 0); // 1 = nunca mostrado; 0,7 = un día arriba sin tocarlo…
-  const rnd = rng(`${pid}|${day}`);
-  const personal = t.strength >= MIN_TASTE;
-
-  // Lo ya visto o descartado, y lo de Continuar viendo
-  const out = new Set(s.cw.map((x) => x.k));
+  const rnd = rng(`${pid}|${day}|v8`);
   const inCw = new Set(s.cw.map((x) => x.k));
+  const out = new Set(inCw);
   for (const [k, h] of Object.entries(s.hist)) if (consumed(k, h) || affinity(k, h, now, inCw.has(k)) < 0) out.add(k);
-  const listKeys = new Set(s.list.map((x) => x.k));
-  const typeFactor = (type) => 0.6 + 0.8 * (type === 'series' ? 1 - t.movieShare : t.movieShare);
+  const seen = new Set();
+  for (const k of out) { const i = ix.pos.get(numOfKey(k)); if (i != null) seen.add(i); }
+  const { p: P } = scoreAll(ix, t, seen, { now, year: Number(day.slice(0, 4)) });
+  const S = new Float32Array(P);
+  for (let i = 0; i < S.length; i++) if (P[i] > -1) S[i] += 0.1 * rnd();
+  for (const [k, n] of imp) { const i = ix.pos.get(numOfKey(k)); if (i != null && S[i] > -1) S[i] = Math.max(-0.9, S[i] - 0.13 * Math.min(4, n)); }
+  for (const x of s.list) { const i = ix.pos.get(numOfKey(x.k)); if (i != null && S[i] > -1) S[i] -= 0.25; } // ya lo guardó: no insistir
+  const personal = t.strength >= MIN_TASTE;
+  const R = ranking(S); // el catálogo entero en el orden de hoy
+  const max = Math.max(0.01, S[R.order[0]] || 0);
 
-  const cand = new Map(); // "tipo:id" → { item, collab, theme, pop, fresh, f, via: Map(fuente → aporte), keys:Set, saga }
-  const add = (it, mark = {}) => {
-    if (!it?.id || !it.poster) return null;
-    const k = keyOf(it);
-    let e = cand.get(k);
-    if (!e) cand.set(k, (e = { item: pick(it), collab: 0, pop: 0, fresh: false, f: null, via: new Map(), keys: new Set(), saga: false }));
-    if (it._f && !e.f) e.f = it._f;
-    if (mark.collab) { e.collab += mark.collab; if (mark.src) e.via.set(mark.src, (e.via.get(mark.src) || 0) + mark.collab); }
-    if (mark.pop) e.pop = Math.max(e.pop, mark.pop);
-    if (mark.key) e.keys.add(mark.key);
-    if (mark.saga) e.saga = true;
-    if (mark.fresh) e.fresh = true;
-    return e;
-  };
-
-  // (a) Sugerencias de lo que le gustó: las 12 fuentes más recientes y fuertes (+ las 2 últimas de Mi lista)
-  const sources = t.scored.filter((x) => x.a > 0 && x.h.n).sort((a, b) => b.recent - a.recent).slice(0, 12);
-  const listSrc = s.list.filter((x) => !out.has(x.k) && s.hist[x.k]?.n).slice(0, 2);
-  const relKeys = [...new Set([...sources.map((x) => x.k), ...listSrc.map((x) => x.k)])].map((k) => `related3:${k}`);
-  const rel = relKeys.length ? await c.cache.getMany(relKeys).catch(() => new Map()) : new Map();
-  const relOf = (k) => { const v = rel.get(`related3:${k}`)?.value; return (Array.isArray(v) ? v : v?.list) || []; };
-  const maxRecent = sources[0]?.recent || 1;
-  for (const src of sources) {
-    const ws = src.recent / maxRecent;
-    relOf(src.k).forEach((it, j) => add(it, { collab: (ws * (it.saga ? 1.35 : 1)) / (1 + 0.12 * j), src: src.k, saga: it.saga }));
+  // Filas por tema
+  const cands = [];
+  for (const { t: th, key } of allThemes()) {
+    const list = themeList(ix, th.id);
+    if (!list || (t.kids && ADULT.has(key))) continue;
+    const top = bestOf(R, list, 44);
+    if (top.length < MIN_THEME) continue;
+    const aff = key ? t.aff(key) : 0;
+    // De nicho y no le gusta; o, en un perfil infantil, un tema con poco para niños: no va en el inicio
+    const offTaste = (NICHE.has(key) && aff <= 0.05) || (t.kids && top.filter((i) => audience(ix, i) < 0).length < Math.min(9, top.length * 0.55));
+    cands.push({ id: th.id, th, key, top, aff, offTaste, days: imp.get(`fila:${th.id}`) || 0, r: rnd() });
   }
-  for (const l of listSrc) relOf(l.k).forEach((it, j) => add(it, { collab: 0.45 / (1 + 0.12 * j), src: `lista|${l.k}` }));
+  const themes = [];
+  const usedKeys = new Map(), used = new Set();
+  let types = 0;
+  const value = (x) => {
+    let v = 0, w = 0, k = 0;
+    for (const i of x.top) { if (used.has(i)) continue; const q = 1 / Math.log2(k + 2); v += q * Math.max(0, S[i]); w += q; if (++k === 12) break; }
+    if (k < 8) return -9;
+    const kind = x.th.type === 'movie' ? 1 : x.th.type === 'series' ? -1 : 0;
+    return v / w / max + 0.24 * x.aff + 0.12 * x.r - 0.1 * Math.min(4, x.days) - 0.2 * (usedKeys.get(x.key) || 0) - (x.offTaste ? 1.5 : 0)
+      + 0.1 * kind * (2 * t.movieShare - 1) - 0.05 * kind * types;
+  };
+  // Una a una: la mejor que queda, contando lo que ya se mostró en las anteriores
+  while (personal && cands.length) {
+    let bi = 0, bv = -Infinity;
+    const last = themes[themes.length - 1];
+    for (let n = 0; n < cands.length; n++) { let v = value(cands[n]); if (last && cands[n].key === last.key) v -= 0.3; if (v > bv) { bv = v; bi = n; } }
+    const x = cands.splice(bi, 1)[0];
+    themes.push(x);
+    if (themes.length >= need) { themes.push(...cands.sort((a, b2) => (a.offTaste ? 1 : 0) - (b2.offTaste ? 1 : 0) || b2.aff - a.aff)); break; }
+    usedKeys.set(x.key, (usedKeys.get(x.key) || 0) + 1);
+    types += x.th.type === 'movie' ? 1 : x.th.type === 'series' ? -1 : 0;
+    let k = 0;
+    for (const i of x.top) if (!used.has(i)) { used.add(i); if (++k === 6) break; }
+  }
+  return { t, S, R, imp, out, seen, today, personal, rnd, themes };
+}
 
-  // (b) Lo más popular de sus temas favoritos: hasta 4 géneros, 1 país y sus 2 géneros favoritos juntos
-  const likedG = t.genres.filter(([k, w]) => w > 0 && Q[k] && t.aff(k) >= 0.25);
-  const topKeys = personal ? [
-    ...likedG.slice(0, 4),
-    ...t.countries.filter(([k, w]) => w > 0 && Q[k] && t.aff(k) >= 0.35).slice(0, 1),
-  ] : [];
-  const combo = personal && likedG.length >= 2 && t.aff(likedG[1][0]) >= 0.45 ? [likedG[0][0], likedG[1][0]] : null;
-  // (c) Su persona favorita (aparece en 2+ títulos que le gustaron)
-  const person = personal && t.people[0] && t.people[0].w > 0.8 ? t.people[0] : null;
-  // (d) Estrenos (este año y el anterior) de sus géneros
-  const year = Number(day.slice(0, 4)) - 1;
-  const freshQ = topKeys.slice(0, 3).map(([k]) => `(${Q[k]})`).join(' OR ');
-  const noAnim = (k) => (k === 'animadas' || k === 'anime' || k === 'infantiles' ? '' : ` NOT tags : (${ANIM})`);
-  // Micro-géneros de sus gustos (como Netflix, que elige qué filas mostrar a cada persona): hasta 2, de sus 3 gustos más
-  // fuertes, que no estén hoy en el inicio de todos
-  const baseIds = new Set(base.map((r) => r.id));
-  const micros = [];
+// Lista de una fila: en el orden del puntaje de hoy, sin lo que ya se vio al comienzo de otra fila (`shown`) y sin dos
+// partes de la misma saga pegadas al comienzo (como mucho 2 entre las primeras 12)
+function lineUp(ix, list, shown, n = 44) {
+  const o = [], late = [], sagas = new Map();
+  for (const i of list) {
+    if (shown?.has(i)) continue;
+    const g = ix.saga?.[i];
+    if (g && o.length < 12 && (sagas.get(g) || 0) >= 2) { late.push(i); continue; }
+    if (g) sagas.set(g, (sagas.get(g) || 0) + 1);
+    o.push(i);
+    if (o.length === 12 && late.length) o.push(...late.splice(0));
+    if (o.length >= n) break;
+  }
+  return [...o, ...late].slice(0, n);
+}
+
+// «Elegidos para ti»: los de mejor puntaje, con las proporciones de sus gustos (si ve 60 % comedia y 40 % crimen, la fila
+// también: «recomendaciones calibradas», lo que usa Netflix) y sin dos muy parecidos seguidos. Cada 5.º lugar, una joya:
+// algo muy bien evaluado que casi nadie conoce y que calza con lo suyo
+function chosenFor(ix, S, R, t, shown) {
+  const pool = Array.from(R.order.subarray(0, 260)).filter((i) => !shown.has(i));
+  const gems = Array.from(R.order.subarray(0, 1600)).filter((i) => ix.qual[i] >= 138 && ix.votes[i] > 105 && ix.votes[i] < 186 && !shown.has(i));
+  const want = new Map();
+  let sum = 0;
+  for (const x of t.scored) if (x.a > 0) for (const k of x.h.g || []) { const w = Math.max(0, x.w) / Math.sqrt(x.h.g.length); want.set(k, (want.get(k) || 0) + w); sum += w; }
+  const got = new Map();
+  let tot = 0;
+  const o = [], taken = new Set();
+  const take = (i) => { taken.add(i); o.push(i); for (const k of genresOf(ix, i)) { got.set(k, (got.get(k) || 0) + 1); tot++; } };
+  while (o.length < 40 && pool.length) {
+    if (o.length % 5 === 4) { const g = gems.find((i) => !taken.has(i)); if (g != null) { take(g); continue; } }
+    let bi = -1, bv = -Infinity;
+    for (let n = 0; n < Math.min(pool.length, 70); n++) {
+      const i = pool[n];
+      if (taken.has(i)) continue;
+      let v = S[i];
+      if (sum > 0 && tot > 4) for (const k of genresOf(ix, i)) v -= 0.5 * Math.max(0, (got.get(k) || 0) / tot - 1.15 * ((want.get(k) || 0) / sum) - 0.05);
+      for (const j of o.slice(-3)) if (likeness(ix, i, j) > 0.72 || (ix.saga?.[i] && ix.saga[i] === ix.saga[j])) v -= 0.16;
+      if (v > bv) { bv = v; bi = n; }
+    }
+    if (bi < 0) break;
+    take(pool.splice(bi, 1)[0]);
+  }
+  return o;
+}
+
+// El inicio armado para un perfil o equipo: las filas de siempre (`base`, ya armadas para todos) + las suyas, en su
+// orden. Devuelve { rows, imp } (imp: las impresiones para la próxima vez) o null si no hay inicio de todos o el índice
+// de gustos no se pudo leer
+export async function personalRows(c, pid, s, base, disabled, day = chileDay(), now = Date.now(), prevImp = {}, opts = {}) {
+  if (!base?.length) return null;
+  const ix = await recIndex(c);
+  if (!ix) return null;
+  const { t, S, R, imp, out, today, personal, rnd, themes } = planFor(ix, pid, s, day, now, prevImp);
+  const at = (it) => ix.pos.get(numOfKey(`${it.type}:${it.id}`));
+  const shown = new Set(); // lo que ya se ve al comienzo de una fila de arriba
+  const rows = []; // { id, type, title, list: posiciones } o { …, items } (las de siempre)
+  const add = (r, top = 8) => { if (!r) return false; (r.list || (r.items || []).map(at)).slice(0, top).forEach((i) => i != null && shown.add(i)); rows.push(r); return true; };
+  const mk = (id, title, list, min = MIN_PERSONAL, type = '') => (list.length >= min ? { id, type, title, list, min } : null);
+
+  // La portada: 2 de lo suyo (estrenos y conocidos bien evaluados que le calzan) por 1 de lo destacado del día
+  const head = base.find((r) => r.id === 'destacados~hoy');
+  const year = Number(day.slice(0, 4)) - 1880;
+  if (head) {
+    const day0 = head.items.filter((i) => !out.has(keyOf(i))).map((it, i) => ({ it, v: i * 0.25 - 3 * Math.max(0, S[at(it)] || 0) + 2.5 * (imp.get(keyOf(it)) || 0) + rnd() * 2.5 })).sort((a, b) => a.v - b.v).map((x) => x.it);
+    const mine = !personal ? [] : Array.from(R.order.subarray(0, 500)).filter((i) => ix.qual[i] >= 118 && (year - ix.yr[i] <= 2 || ix.votes[i] >= 190)).slice(0, 40);
+    // Que la portada no sea toda del mismo tipo: reparte entre los 40 mejores con un poco de azar del día
+    const pickd = mine.map((i, n) => ({ i, v: n * 0.12 + rnd() * 2.2 })).sort((a, b) => a.v - b.v).map((x) => x.i).slice(0, 16);
+    rows.push({ ...head, mix: pickd, day0 });
+    pickd.slice(0, 4).forEach((i) => shown.add(i));
+  }
+  const xmas = base.find((r) => r.id === 'tema~navidad');
+  const rest = base.filter((r) => r !== head && r !== xmas && !/^mifuente~/.test(r.id) && !(personal && /^(tema~|nuevos~hoy)/.test(r.id)));
+
+  // Filas propias
+  const own = [];
   if (personal) {
-    for (const [k] of topKeys.slice(0, 3)) for (const id of MICRO[k] || []) {
-      const th = themeById(id);
-      if (th && !baseIds.has(`tema~${id}`) && !micros.includes(th) && micros.length < 2) micros.push(th);
+    const elegidos = mk('parati~elegidos', 'Elegidos para ti', chosenFor(ix, S, R, t, shown));
+    if (elegidos) add(elegidos);
+    // «Porque viste X»: hasta 3, de lo último que le gustó, que no se parezcan entre sí (no 3 filas de lo mismo)
+    const srcs = [];
+    for (const x of t.scored.filter((q) => q.a > 0.3 && q.h.n && !c.cfg.hiddenTitles.some((id) => q.k.endsWith(`:${id}`))).sort((a, b) => b.recent - a.recent).slice(0, 14)) {
+      const i = ix.pos.get(numOfKey(x.k));
+      if (i == null || srcs.some((y) => likeness(ix, i, y.i) > 0.8 || (ix.saga?.[i] && ix.saga[i] === ix.saga[y.i]))) continue;
+      const list = similarTo(ix, i).filter(([j]) => S[j] > -1).map(([j, w], n) => ({ j, v: 1.1 * w + 0.35 * S[j] - 0.012 * n })).sort((a, b) => b.v - a.v).map((q) => q.j);
+      if (list.length >= MIN_PERSONAL) srcs.push({ i, x, list });
+      if (srcs.length >= 6) break;
+    }
+    // La más reciente siempre; las otras dos, otras cada día
+    const order = srcs.length > 3 ? [srcs[0], ...srcs.slice(1).map((q) => ({ q, r: rnd() })).sort((a, b) => a.r - b.r).map((x) => x.q)] : srcs;
+    const porque = () => { while (order.length) { const q = order.shift(); const r = mk(`porque~${q.x.k}`, `Porque viste ${q.x.h.n}`, lineUp(ix, q.list, shown)); if (r) return r; } return null; };
+    add(porque());
+
+    const T = (f, n = 120) => { const o = []; for (let j = 0; j < R.order.length && j < 9000 && o.length < n; j++) if (f(R.order[j])) o.push(R.order[j]); return o; };
+    own.push(() => mk('nuevos~parati', 'Estrenos que te van a gustar', lineUp(ix, T((i) => year - ix.yr[i] <= 1 && ix.yr[i]), shown)));
+    own.push(() => sagaRow(ix, t, S, R));
+    own.push(porque);
+    own.push(() => mk('parati~joyas', 'Joyas que quizás no conoces', lineUp(ix, T((i) => ix.qual[i] >= 140 && ix.votes[i] > 112 && ix.votes[i] < 184), shown), 12));
+    if (t.scored.filter((x) => x.a > 0).length >= 3) own.push(() => mk('parati~gente', 'Quienes ven lo mismo que tú también vieron', lineUp(ix, T((i) => ix.flags[i] & 8 && ix.votes[i] >= 180), shown), 12));
+    const person = t.people[0] && t.people[0].w > 0.8 ? t.people[0] : null;
+    if (person) {
+      const byP = await ftsItems(c, day, `people : "${person.name.replace(/"/g, '')}"`);
+      own.push(() => mk(`masde~${norm(person.name).replace(/ /g, '-')}`, `Más de ${person.name}`, lineUp(ix, byP.map(at).filter((i) => i != null && S[i] > -1).sort((a, b) => S[b] - S[a]), shown), 6));
+    }
+    own.push(porque);
+    if (t.movieShare > 0.25) own.push(() => mk('parati~cortas', 'Películas de menos de hora y media', lineUp(ix, T((i) => !(ix.ids[i] & 1) && ix.mins[i] >= 32 && ix.mins[i] <= 45), shown), 12, 'movie'));
+    if (t.scored.some((x) => x.a > 0 && x.h.y && x.h.y < 1995)) own.push(() => mk('parati~clasicos', 'Clásicos que te faltan por ver', lineUp(ix, T((i) => ix.yr[i] && ix.yr[i] < 115 && ix.qual[i] >= 150), shown), 12));
+    // «Volver a ver»: lo que le gustó mucho hace más de un mes
+    const volver = t.scored.filter((x) => (now - (x.h.l || 0)) > 30 * DAY && (x.k.startsWith('series:') ? (x.h.ef?.length || 0) >= 3 : (x.h.mc || 0) >= 0.85) && x.a >= 1.8)
+      .sort((a, b) => b.a - a.a).map((x) => ix.pos.get(numOfKey(x.k))).filter((i) => i != null);
+    if (volver.length >= 6) own.push(() => mk('volver~parati', 'Para volver a ver', volver.slice(0, 40), 6));
+    for (const l of s.list.filter((x) => !out.has(x.k) && s.hist[x.k]?.n).slice(0, 3)) {
+      const i = ix.pos.get(numOfKey(l.k));
+      if (i == null) continue;
+      own.push(() => mk(`porquelista~${l.k}`, `Porque agregaste ${s.hist[l.k].n} a Mi lista`, lineUp(ix, similarTo(ix, i).filter(([j]) => S[j] > -1).map(([j]) => j), shown)));
+      break;
     }
   }
-  const [byKey, byCombo, byPerson, fresh, byMicro] = await Promise.all([
-    Promise.all(topKeys.map(([k]) => ftsItems(c, day, `tags : (${Q[k]})` + noAnim(k) + onlyLand(k)))),
-    combo ? ftsItems(c, day, `tags : ((${Q[combo[0]]}) AND (${Q[combo[1]]}))` + (combo.some((k) => !noAnim(k)) ? '' : ` NOT tags : (${ANIM})`)) : Promise.resolve([]),
-    person ? ftsItems(c, day, `people : "${person.name.replace(/"/g, '')}"`) : Promise.resolve([]),
-    freshQ ? ftsItems(c, day, `tags : (${freshQ})`, ' AND CAST(f.year AS INTEGER) >= ?', [year]) : Promise.resolve([]),
-    Promise.all(micros.map((th) => { const q = themeQuery(th); return ftsItems(c, day, q.match, q.extra, q.bind); })),
-  ]);
-  micros.forEach((th, i) => byMicro[i].forEach((it, j) => add(it, { key: `micro-${th.id}`, pop: 0.9 / (1 + 0.03 * j) })));
-  topKeys.forEach(([k], i) => byKey[i].forEach((it, j) => add(it, { key: k, pop: 1 / (1 + 0.03 * j) })));
-  byCombo.forEach((it, j) => add(it, { key: 'combo', pop: 1 / (1 + 0.03 * j) }));
-  byPerson.forEach((it, j) => add(it, { collab: 0.45 / (1 + 0.05 * j), src: `persona|${person.name}`, pop: 0.5 }));
-  fresh.forEach((it, j) => add(it, { fresh: true, pop: 0.8 / (1 + 0.04 * j) }));
+  if (xmas) add(reorder(xmas));
 
-  // (e) Lo popular de hoy (para descubrir y desempatar)
-  const popular = [];
-  for (const r of base) if (r.id === 'top10~hoy' || /^cinemeta~(movie|series)\.top$/.test(r.id)) popular.push(...r.items);
-  popular.forEach((it, j) => add(it, { pop: 0.7 / (1 + 0.05 * j) }));
-
-  // ---------- 4) Puntaje ----------
-  const dislike = new Set([...t.genres, ...t.countries].filter(([, w]) => w < -0.3).map(([k]) => k));
-  const scoreE = (e) => {
-    const k = keyOf(e.item);
-    const cs = contentScore(t, e.f);
-    let v = e.collab + 0.15 * e.pop + (e.fresh ? 0.12 : 0);
-    if (cs != null) v += 0.55 * cs;
-    else if (e.keys.size) v += 0.35; // vino de la consulta de un tema que le gusta
-    v *= typeFactor(e.item.type);
-    const gs = e.f ? [...e.f.g, ...e.f.co] : [...e.keys];
-    if (gs.some((x) => dislike.has(x))) v *= 0.5;
-    if (t.kids && e.f) {
-      if (e.f.g.some((x) => KIDS.has(x))) v *= 1.3;
-      else if (e.f.g.some((x) => ADULT.has(x))) v *= 0.25;
-    }
-    if (listKeys.has(k)) v *= 0.6; // ya lo guardó: no hace falta insistir
-    return v * impF(k);
-  };
-
-  // Solo lo que se puede ver (REGLA 2) y no visto
-  const pool = [...cand.values()].filter((e) => !out.has(keyOf(e.item)));
-  const okItems = await playable(c, pool.map((e) => e.item), disabled);
-  const okMap = new Map(okItems.map((i) => [keyOf(i), i]));
-  const ranked = pool.filter((e) => okMap.has(keyOf(e.item))).map((e) => ({ ...e, item: okMap.get(keyOf(e.item)), score: scoreE(e) })).sort((a, b) => b.score - a.score);
-  const maxScore = Math.max(0.001, ranked[0]?.score || 0);
-  const scoreOf = new Map(ranked.map((e) => [keyOf(e.item), Math.max(0, e.score) / maxScore]));
-  const notOut = (it) => okMap.has(keyOf(it)) && !out.has(keyOf(it));
-  // Un título ya en la lista de candidatos: su puntaje (0 a 1); los demás, 0
-  const uniq = (list) => { const seen = new Set(); return list.filter((it) => it && !seen.has(keyOf(it)) && seen.add(keyOf(it))); };
-  const byScore = (list) => uniq(list.map((it, i) => ({ it, v: i * 0.12 - 6 * (scoreOf.get(keyOf(it)) || 0) + 1.6 * (imp.get(keyOf(it)) || 0) }))
-    .sort((a, b) => a.v - b.v).map((x) => okMap.get(keyOf(x.it)) || x.it));
-
-  // ---------- Elegidos para ti: el mejor puntaje con variedad; cada 5.º lugar, algo distinto para descubrir ----------
-  const shownNow = []; // lo que queda arriba hoy (impresiones de mañana)
-  const chosen = [];
-  if (personal && ranked.length >= MIN_PERSONAL) {
-    // Para descubrir: algo popular que no choca con sus gustos (en un perfil infantil, solo lo infantil) y que no se
-    // le mostró hace poco; cada día otro
-    const fits = (e) => {
-      const cs = contentScore(t, e.f);
-      if (t.kids) return !!e.f?.g.some((x) => KIDS.has(x));
-      return cs == null || cs >= 0;
-    };
-    const explore = dailyMix(ranked.filter((e) => e.pop > 0.2 && e.collab < 0.3 && fits(e) && !(imp.get(keyOf(e.item)) > 0.5)).map((e) => e.item), `${pid}|${day}|explora`);
-    const used = new Set();
-    const srcCount = new Map(), keyCount = new Map(), gCount = new Map();
-    const mainSrc = (e) => [...e.via].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-    const left = ranked.slice(0, 150);
-    while (chosen.length < ROW && (left.length || explore.length)) {
-      if (chosen.length % 5 === 4 && explore.length) {
-        const it = explore.shift();
-        if (!used.has(keyOf(it))) { used.add(keyOf(it)); chosen.push(okMap.get(keyOf(it)) || it); }
-        continue;
-      }
-      if (!left.length) break;
-      let best = 0, bestV = -Infinity;
-      for (let i = 0; i < Math.min(left.length, 40); i++) {
-        const e = left[i];
-        const gs = e.f?.g || [...e.keys];
-        // Variedad, sin tapar los gustos: repetir la misma fuente de sugerencias o el mismo tema resta un poco
-        const ms = mainSrc(e);
-        const pen = (ms ? 0.07 * (srcCount.get(ms) || 0) : 0) + 0.03 * Math.max(0, ...[...e.keys].map((k) => keyCount.get(k) || 0))
-          + 0.03 * Math.max(0, ...gs.map((k) => gCount.get(k) || 0));
-        const v = e.score / maxScore - pen + rnd() * 0.06;
-        if (v > bestV) { bestV = v; best = i; }
-      }
-      const e = left.splice(best, 1)[0];
-      if (used.has(keyOf(e.item))) continue;
-      used.add(keyOf(e.item));
-      chosen.push(e.item);
-      srcCount.set(mainSrc(e), (srcCount.get(mainSrc(e)) || 0) + 1);
-      for (const k of e.keys) keyCount.set(k, (keyCount.get(k) || 0) + 1);
-      for (const k of e.f?.g || []) gCount.set(k, (gCount.get(k) || 0) + 1);
-    }
-    shownNow.push(...chosen.slice(0, 8));
+  // Las filas de siempre: sus temas suben, los que no le gustan bajan; dentro de cada una lo suyo primero, lo ya mostrado
+  // más atrás y lo ya visto al final. El Top 10 va en su orden
+  function reorder(r) {
+    if (r.id === 'top10~hoy') return r;
+    // En un perfil infantil, sin lo de adultos (salvo que la fila quede muy corta: entonces va al final del inicio)
+    if (t.kids) { const kid = r.items.filter((it) => { const p = at(it); return p == null || audience(ix, p) <= 0; }); if (kid.length >= MIN_THEME) r = { ...r, items: kid }; }
+    const v = (it, i) => { const p = at(it); return out.has(keyOf(it)) ? 1000 + i : i * 0.25 - 7 * Math.max(0, S[p] || 0) + (p != null && shown.has(p) ? 12 : 0) + rnd() * 1.5; };
+    return { ...r, items: r.items.map((it, i) => ({ it, v: v(it, i) })).sort((a, b) => a.v - b.v).map((x) => x.it) };
   }
-
-  // ---------- 5) Filas ----------
-  const rows = [];
-  // «Porque viste X»: las 3 fuentes más recientes con suficientes sugerencias
-  const porque = [];
-  for (const src of sources) {
-    if (porque.length >= 3) break;
-    if (c.cfg.hiddenTitles.some((id) => src.k.endsWith(`:${id}`))) continue; // 14-12: sacado de la API por un rato
-    const items = byScore(relOf(src.k).filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL) porque.push({ id: `porque~${src.k}`, type: '', title: `Porque viste ${src.h.n}`, items });
-  }
-
-  // «Sigue la saga» (30-12, el usuario con foto: salía con UN solo título): las partes que le faltan de las sagas que ha
-  // visto (primero las que siguen a la que vio, después las anteriores) y, si no alcanzan a llenar la fila, sagas enteras
-  // de lo que le gusta, en orden de estreno. Con menos de 8 títulos la fila no sale
-  const saga = [];
-  const seenSaga = new Set();
-  const putSaga = (it) => { if (it && !seenSaga.has(keyOf(it))) { seenSaga.add(keyOf(it)); saga.push(it); } };
-  const isMovie = (k) => k.startsWith('movie:');
-  const follow = (k, h, list, get) => {
-    const n0 = norm(h.n || '');
-    const words = n0.split(' ');
-    const head = words.slice(0, /^(el|la|los|las|un|una|the)$/.test(words[0]) ? 3 : 2).join(' ');
-    const parts = list
-      .filter((it) => it.type === 'movie' && (it.saga || (n0.length >= 3 && (h.mc || 0) >= 0.85 && norm(it.title).startsWith(head))))
-      .map(get).filter(Boolean)
-      .sort((x, y) => (x.year || 9999) - (y.year || 9999));
-    const after = parts.filter((it) => !h.y || !it.year || it.year >= h.y);
-    for (const it of [...after, ...parts.filter((x) => !after.includes(x))].slice(0, SAGA_MAX)) putSaga(it);
-  };
-  const known = (it) => (notOut(it) ? okMap.get(keyOf(it)) : null);
-  for (const src of sources) if (isMovie(src.k)) follow(src.k, src.h, relOf(src.k), known);
-  let sagaTitle = 'Sigue la saga';
-  if (personal && saga.length < ROW) {
-    // 1 lectura: las sugerencias guardadas de otras películas que vio (hasta 30) y de las que mejor le calzan (hasta 60)
-    const older = t.scored.filter((x) => x.a > 0 && isMovie(x.k) && !sources.includes(x)).sort((x, y) => y.recent - x.recent).slice(0, 30);
-    const liked = ranked.filter((e) => e.item.type === 'movie').slice(0, 60);
-    // D1 entrega solo las partes de la saga de cada una (la lista entera serían ~600 KB de JSON que leer aquí)
-    const keys = [...new Set([...older.map((x) => x.k), ...liked.map((e) => keyOf(e.item))])];
-    const { results = [] } = keys.length ? await c.db
-      .prepare(`SELECT key, (SELECT json_group_array(json(j.value)) FROM json_each(kv.value, '$.cands') j WHERE json_extract(j.value, '$.saga') = 1) AS parts FROM kv WHERE key IN (${keys.map(() => '?').join(',')})`)
-      .bind(...keys.map((k) => `related3:${k}`)).all()
-      .catch((e) => { console.error('[recomienda] saga', e.message); return { results: [] }; }) : {};
-    const lists = new Map(results.map((r) => [r.key.slice(9), JSON.parse(r.parts || '[]').filter((it) => it.type === 'movie' && it.poster && !out.has(keyOf(it)))]));
-    const okMore = new Map((await playable(c, uniq([...lists.values()].flat()).map(pick), disabled)).map((i) => [keyOf(i), i]));
-    const get = (it) => okMore.get(keyOf(it)) || null;
-    for (const x of older) follow(x.k, x.h, lists.get(x.k) || [], get);
-    if (saga.length < MIN_PERSONAL) {
-      for (const e of liked) {
-        if (saga.length >= ROW) break;
-        const parts = (lists.get(keyOf(e.item)) || []).map(get).filter(Boolean);
-        if (!parts.length || seenSaga.has(keyOf(e.item))) continue;
-        for (const it of [e.item, ...parts].sort((x, y) => (x.year || 9999) - (y.year || 9999)).slice(0, SAGA_MAX)) putSaga(it);
-        sagaTitle = 'Sagas para maratonear';
-      }
-    }
-  }
-
-  // Filas por gusto: sus 2 temas favoritos (si el inicio de hoy no trae ya una fila de ese tema) y sus 2 géneros juntos
-  // (un micro-género del día no cuenta: un fan del suspenso igual recibe su fila de suspenso aunque hoy esté «Thrillers psicológicos»)
-  const baseThemes = new Set(base.filter((r) => r.id.startsWith('tema~') && !themeById(r.id.slice(5))?.micro).map((r) => THEME_KEY[r.id.slice(5)]).filter(Boolean));
-  const gustos = [];
-  const usedNames = new Set(base.map((r) => r.title));
-  const gustoName = (k) => { const th = themeForKey(k, t.movieShare); return th ? nameOf(th, day) : GUSTO_NAMES[k] || LABEL[k]; };
-  topKeys.forEach(([k], i) => {
-    if (gustos.length >= 2 || baseThemes.has(k) || t.aff(k) < 0.4 || !LABEL[k]) return;
-    const title = gustoName(k);
-    if (usedNames.has(title)) return;
-    const items = byScore(byKey[i].filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL) { usedNames.add(title); gustos.push({ id: `parati~gusto-${k}`, type: '', title, items }); }
-  });
-  if (combo) {
-    const pair = [...combo].sort().join('|');
-    const title = COMBO_NAMES[pair] || `${LABEL[combo[0]]} y ${LABEL[combo[1]].toLowerCase()}`;
-    const items = byScore(byCombo.filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL && !usedNames.has(title)) { usedNames.add(title); gustos.push({ id: `parati~combo-${combo[0]}-${combo[1]}`, type: '', title, items }); }
-  }
-  // Los micro-géneros elegidos para este perfil, con su nombre del día
-  micros.forEach((th, i) => {
-    const title = nameOf(th, day);
-    const items = byScore(byMicro[i].filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL && !usedNames.has(title)) { usedNames.add(title); gustos.push({ id: `parati~micro-${th.id}`, type: th.type || '', title, items }); }
-  });
-
-  const nuevos = uniq(ranked.filter((e) => e.fresh).map((e) => e.item)).slice(0, ROW);
-  const masDe = person ? byScore(byPerson.filter(notOut)).slice(0, ROW) : [];
-
-  // «Volver a ver»: lo que le gustó mucho hace más de un mes
-  const volverRaw = t.scored
-    .filter((x) => x.h.n && x.h.p && (now - (x.h.l || 0)) > 30 * DAY && (x.k.startsWith('series:') ? (x.h.ef?.length || 0) >= 3 : (x.h.mc || 0) >= 0.85) && x.a >= 1.8)
-    .sort((a, b) => b.a - a.a)
-    .slice(0, 40)
-    .map((x) => { const [type, id] = [x.k.slice(0, x.k.indexOf(':')), x.k.slice(x.k.indexOf(':') + 1)]; return { id, type, title: x.h.n, year: x.h.y || null, poster: x.h.p }; });
-  const volver = volverRaw.length ? (await playable(c, volverRaw, disabled)).slice(0, ROW) : [];
-
-  const porLista = [];
-  for (const l of listSrc) {
-    const items = byScore(relOf(l.k).filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL) { porLista.push({ id: `porquelista~${l.k}`, type: '', title: `Porque agregaste ${s.hist[l.k].n} a Mi lista`, items }); break; }
-  }
-
-  // Destacados (la portada): lo suyo intercalado con lo destacado del día (2 de lo suyo por 1 del día); sin gustos,
-  // lo del día con lo ya mostrado más atrás y un orden propio de este equipo para hoy
-  const head = [];
-  const general = [];
-  for (const r of base) (r.id === 'destacados~hoy' ? head : general).push(r);
-  if (head[0]) {
-    const day0 = head[0].items
-      .filter((i) => !out.has(keyOf(i)))
-      .map((it, i) => ({ it, v: i * 0.25 - 2 * (scoreOf.get(keyOf(it)) || 0) + 2.5 * (imp.get(keyOf(it)) || 0) + rnd() * 2.5 }))
-      .sort((a, b) => a.v - b.v).map((x) => x.it);
-    // De lo suyo, lo que luce en la portada: estrenos o populares que le calzan, distintos de los primeros de
-    // «Elegidos para ti» (así la portada y esa fila no empiezan igual); si faltan, el resto de «Elegidos»
-    const top = new Set(chosen.slice(0, 10).map(keyOf));
-    const mine = !personal ? [] : uniq([
-      ...ranked.filter((e) => (e.fresh || e.pop > 0.5) && e.score > 0 && !top.has(keyOf(e.item)) && (!t.kids || e.f?.g.some((x) => KIDS.has(x)))).map((e) => e.item),
-      ...chosen.slice(10),
-    ].filter((i) => i.poster)).slice(0, 14);
-    const mix = [], seen = new Set();
-    const put = (i) => { if (i && !seen.has(keyOf(i))) { seen.add(keyOf(i)); mix.push(i); } };
-    while ((mine.length || day0.length) && mix.length < ROW) { put(mine.shift()); put(mine.shift()); put(day0.shift()); }
-    rows.push({ ...head[0], items: mix });
-    shownNow.push(...mix.slice(0, 8));
-  }
-
-  // Las filas de siempre: sus temas suben, los que no le gustan bajan; dentro de cada fila lo suyo primero, lo ya
-  // mostrado más atrás (cada día otra cosa al comienzo) y lo visto al final
-  const rowKey = (r) => {
-    if (r.id.startsWith('tema~')) return THEME_KEY[r.id.slice(5)] || null;
-    if (ROW_KEY[r.id]) return ROW_KEY[r.id];
-    const n = norm(`${r.id} ${r.title || ''}`);
-    for (const [re, k] of ROW_KEY_RE) if (re.test(n)) return k;
-    return null;
-  };
-  // Cuánto de la fila calza con lo suyo: el promedio del puntaje personal de sus primeros títulos (0 a 1)
-  const itemsAff = (r) => {
-    const its = (r.items || []).slice(0, 15);
-    return its.length ? its.reduce((sm, it) => sm + (scoreOf.get(keyOf(it)) || 0), 0) / its.length : 0;
-  };
   const rowAff = (r) => {
-    if (r.id === 'top10~hoy') return 0.5;
-    if (r.id === 'nuevos~hoy') return 0.35;
     const k = rowKey(r);
     let a = k ? t.aff(k) : 0;
-    if (t.kids && k) a += KIDS.has(k) ? 0.6 : ADULT.has(k) || k === 'lucha' ? -1 : 0; // perfil infantil: lo de adultos, abajo
-    if (r.type === 'movie' || r.type === 'series') a += 0.25 * (typeFactor(r.type) - 1);
-    if (personal) a += 1.5 * itemsAff(r);
+    if (r.id === 'top10~hoy') return 9; // siempre entre las primeras
+    if (t.kids && k) a += KIDS.has(k) ? 0.6 : ADULT.has(k) || k === 'lucha' ? -1 : 0;
+    if (r.type === 'movie') a += 0.3 * (t.movieShare - 0.5); else if (r.type === 'series') a += 0.3 * (0.5 - t.movieShare);
+    const its = r.items.slice(0, 15).map((it) => Math.max(0, S[at(it)] || 0));
+    if (personal && its.length) a += its.reduce((x, y) => x + y, 0) / its.length;
     return a;
   };
   // Fila de un tema de nicho que no le gusta (o de adultos en un perfil infantil): al final
   const offTaste = (r) => {
     if (!personal) return false;
     const k = rowKey(r);
-    if (!k) return false;
-    if (t.kids && (ADULT.has(k) || k === 'lucha')) return true;
-    return NICHE.has(k) && t.aff(k) <= 0.05;
+    if (t.kids && r.id !== 'top10~hoy' && r.items.filter((it) => { const p = at(it); return p != null && audience(ix, p) <= 0; }).length < MIN_THEME) return true;
+    return !!k && ((t.kids && (ADULT.has(k) || k === 'lucha')) || (NICHE.has(k) && t.aff(k) <= 0.05));
   };
-  const reorderItems = (r) => {
-    if (r.id === 'top10~hoy' || /^mifuente~/.test(r.id)) return r; // el Top 10 va en su orden; Mi fuente, igual
-    const items = r.items
-      .map((it, i) => ({ it, v: out.has(keyOf(it)) ? 1000 + i : i * 0.3 - 8 * (scoreOf.get(keyOf(it)) || 0) + 3 * (imp.get(keyOf(it)) || 0) + rnd() * 3 }))
-      .sort((a, b) => a.v - b.v).map((x) => x.it);
-    return { ...r, items };
-  };
-  // Mi fuente (solo para que la app sepa qué títulos son suyos) queda al final, como llegó
-  const tail = general.filter((r) => /^mifuente~/.test(r.id));
-  const sorted = general.filter((r) => !/^mifuente~/.test(r.id))
-    .map((r, i) => ({ r: reorderItems(r), v: i - 9 * rowAff(r) + rnd() * 1.6 }))
-    .sort((a, b) => a.v - b.v).map((x) => x.r);
-  const rest = sorted.filter((r) => !offTaste(r));
-  const bottom = sorted.filter(offTaste); // van después de todo (sin quitarlas: para descubrir, como Netflix)
-  for (const r of rest.slice(0, 4)) shownNow.push(...r.items.slice(0, r.id === 'top10~hoy' ? 0 : 5));
-
-  // Orden final: Destacados, Elegidos, Porque viste #1, y luego las de siempre con las personales intercaladas
-  // «Elegidos para ti» (15-12: ya no con el nombre del perfil, el usuario lo encontró raro)
-  if (chosen.length >= MIN_PERSONAL) rows.push({ id: 'parati~elegidos', type: '', title: 'Elegidos para ti', items: chosen }); // 15-12 (el usuario: «Elegidos para David Monrroy suena raro»): siempre «para ti»
-  if (porque[0]) rows.push(porque[0]);
-  const inserts = [];
-  if (gustos[0]) inserts.push(gustos[0]);
-  if (saga.length >= MIN_PERSONAL) inserts.push({ id: 'saga~parati', type: '', title: sagaTitle, items: saga.slice(0, ROW) });
-  if (porque[1]) inserts.push(porque[1]);
-  if (nuevos.length >= MIN_PERSONAL) inserts.push({ id: 'nuevos~parati', type: '', title: 'Estrenos que te van a gustar', items: nuevos });
-  if (gustos[1]) inserts.push(gustos[1]);
-  if (masDe.length >= 5) inserts.push({ id: `masde~${norm(person.name).replace(/ /g, '-')}`, type: '', title: `Más de ${person.name}`, items: masDe });
-  if (gustos[2]) inserts.push(gustos[2]);
-  if (gustos[3]) inserts.push(gustos[3]);
-  if (gustos[4]) inserts.push(gustos[4]);
-  if (porque[2]) inserts.push(porque[2]);
-  if (volver.length >= 4) inserts.push({ id: 'volver~parati', type: '', title: 'Para volver a ver', items: volver });
-  if (porLista[0]) inserts.push(porLista[0]);
-  let k = 0;
-  for (const r of rest) {
-    rows.push(r);
-    // Una personal cada 2 de las de siempre (la 1.ª justo después de la primera)
-    if (inserts.length && (++k % 2 === 1)) rows.push(inserts.shift());
-  }
-  rows.push(...inserts, ...bottom, ...tail);
-
-  // 15-12 (el usuario con foto: Gotham y Sobrenatural al comienzo de «Elegidos para…» y de «Porque viste…»: «que no
-  // se repitan tanto los títulos»). Como Netflix: lo que ya se vio al comienzo de una fila de arriba no vuelve a salir
-  // al comienzo de otra. En las filas personales se quita (si la fila sigue con lo suficiente); en las de siempre se
-  // pasa al final. El Top 10 y Mi fuente quedan como están. 0 lecturas: solo reordena lo ya armado
-  const seenTop = new Set();
-  const own = /^(parati|porque|porquelista|nuevos~parati|masde|volver)/;
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r?.items?.length || /^mifuente~/.test(r.id)) continue;
-    // Las sagas tampoco se tocan: quitarles una parte ya vista arriba las dejaba cojas (30-12: quedaba UN título)
-    if (r.id !== 'top10~hoy' && r.id !== 'destacados~hoy' && r.id !== 'saga~parati' && seenTop.size) {
-      const fresh = r.items.filter((it) => !seenTop.has(keyOf(it)));
-      const dup = r.items.filter((it) => seenTop.has(keyOf(it)));
-      const min = /^volver/.test(r.id) ? 1 : MIN_PERSONAL;
-      if (own.test(r.id) && fresh.length >= min) rows[i] = { ...r, items: fresh };
-      else if (dup.length) rows[i] = { ...r, items: [...fresh, ...dup] };
+  const always = rest.map((r, i) => ({ r, v: (personal ? 0 : i * 0.12) - rowAff(r) + rnd() * (personal ? 0.25 : 0.4) })).sort((a, b) => a.v - b.v).map((x) => x.r);
+  const good = always.filter((r) => !offTaste(r)), bottom = always.filter(offTaste);
+  const nextTheme = () => {
+    while (personal && themes.length) {
+      const x = themes.shift();
+      if (x.offTaste) return null;
+      const r = mk(`tema~${x.id}`, nameOf(x.th, day), lineUp(ix, x.top, shown), MIN_THEME, x.th.type || '');
+      if (r) { r.theme = x.id; return r; }
     }
-    // Lo que se ve sin deslizar: la portada (carrusel del celular, 5) y las primeras tarjetas de cada fila
-    for (const it of rows[i].items.slice(0, r.id === 'destacados~hoy' ? 5 : 8)) seenTop.add(keyOf(it));
+    return null;
+  };
+  const nextOwn = () => { while (own.length) { const r = own.shift()(); if (r) return r; } return null; };
+  const nextBase = () => (good.length ? reorder(good.shift()) : null);
+  // Como se intercalan (O = suya, B = de siempre, T = por tema): nunca dos seguidas del mismo tipo mientras quede de otro
+  let nThemes = 0;
+  const turn = personal ? 'BTOTBOTOTBT' : 'B';
+  for (let k = 0; rows.length < 44 && (good.length || own.length || (personal && nThemes < THEMES_HOME && themes.length)); k++) {
+    const w = turn[k % turn.length];
+    if (w === 'O') add(nextOwn());
+    else if (w === 'T') { if (nThemes < THEMES_HOME) { const r = nextTheme(); if (r) { nThemes++; add(r); } else nThemes = THEMES_HOME; } } else add(nextBase());
+    if (k > 200) break;
+  }
+  for (const r of bottom) rows.push(reorder(r));
+
+  // Nombre y póster de todo lo elegido, solo lo que se puede ver ahora (REGLA 2): 1 consulta
+  const data = await hydrate(c, ix, rows.flatMap((r) => [...(r.list || []), ...(r.mix || [])]), { disabled, onlyTrusted, unreleased });
+  for (const [i, it] of data) data.set(i, toItems([it])[0]);
+  const full = [];
+  for (const r of rows) {
+    if (r.mix) {
+      const mine = r.mix.map((i) => data.get(i)).filter(Boolean), items = [], seen = new Set();
+      const put = (i) => { if (i && !seen.has(keyOf(i))) { seen.add(keyOf(i)); items.push(i); } };
+      while ((mine.length || r.day0.length) && items.length < ROW) { put(mine.shift()); put(mine.shift()); put(r.day0.shift()); }
+      full.push({ id: r.id, type: r.type, title: r.title, items });
+    } else if (r.list) {
+      const items = r.list.map((i) => data.get(i)).filter(Boolean).slice(0, ROW);
+      if (items.length >= r.min) full.push({ id: r.id, type: r.type, title: r.title, items, theme: r.theme });
+    } else full.push(r);
   }
 
-  // Impresiones para la próxima vez: lo que hoy quedó arriba suma un día (una vez por día)
+  // Impresiones para la próxima vez: lo que hoy queda arriba (títulos y filas por tema) suma un día (una vez por día)
   const next = {};
   for (const [kk, v] of Object.entries(prevImp || {})) if (Array.isArray(v) && today - v[1] <= 20) next[kk] = v;
-  for (const it of shownNow) {
-    if (!it?.id) continue;
-    const kk = keyOf(it);
-    const v = next[kk];
-    if (!v) next[kk] = [1, today];
-    else if (v[1] < today) next[kk] = [v[0] + 1, today];
-  }
+  const mark = (kk) => { const v = next[kk]; if (!v) next[kk] = [1, today]; else if (v[1] < today) next[kk] = [v[0] + 1, today]; };
+  full.slice(0, 12).forEach((r, n) => {
+    if (r.theme) mark(`fila:${r.theme}`);
+    if (r.id !== 'top10~hoy' && !/^(volver|saga|porque)/.test(r.id)) r.items.slice(0, n < 3 ? 8 : 5).forEach((it) => it?.id && mark(keyOf(it)));
+  });
+  full.slice(12).forEach((r) => r.theme && mark(`fila:${r.theme}`));
   const ks = Object.keys(next);
   if (ks.length > IMP_MAX) for (const kk of ks.sort((a, b) => next[a][1] - next[b][1]).slice(0, ks.length - IMP_MAX)) delete next[kk];
 
-  return { rows: rows.filter((r) => r.items?.length), imp: next, personal };
+  const tail = base.filter((r) => /^mifuente~/.test(r.id)); // Mi fuente (la app solo lee qué títulos son suyos)
+  return { rows: [...full.map(({ theme, ...r }) => r), ...tail].filter((r) => r.items?.length), imp: next, personal };
+}
+
+// El tema de una fila de siempre
+function rowKey(r) {
+  if (r.id.startsWith('tema~')) return THEME_KEY[r.id.slice(5)] || null;
+  if (ROW_KEY[r.id]) return ROW_KEY[r.id];
+  const n = norm(`${r.id} ${r.title || ''}`);
+  for (const [re, k] of ROW_KEY_RE) if (re.test(n)) return k;
+  return null;
+}
+
+// «Sigue la saga» (30-12, el usuario con foto: salía con UN solo título): las partes que le faltan de las sagas que ha
+// visto (primero las que siguen a la que vio, después las anteriores) y, si no llenan la fila, sagas enteras de su gusto,
+// en orden de estreno. Con menos de 8 títulos la fila no sale. El filtro de repetidos no la toca (la dejaba coja)
+function sagaRow(ix, t, S, R) {
+  if (!ix.saga) return null;
+  const parts = new Map(); // saga → posiciones que se pueden ver, por año
+  for (let i = 0; i < ix.n; i++) if (ix.saga[i] && ix.flags[i] & 1) { const l = parts.get(ix.saga[i]); if (l) l.push(i); else parts.set(ix.saga[i], [i]); }
+  for (const l of parts.values()) l.sort((a, b) => (ix.yr[a] || 255) - (ix.yr[b] || 255));
+  const list = [], done = new Set();
+  for (const x of t.scored.filter((q) => q.a > 0.5).sort((a, b) => b.recent - a.recent)) {
+    const i = ix.pos.get(numOfKey(x.k));
+    const g = i != null && ix.saga[i];
+    if (!g || done.has(g)) continue;
+    done.add(g);
+    const left = (parts.get(g) || []).filter((j) => j !== i && S[j] > -1);
+    list.push(...[...left.filter((j) => ix.yr[j] >= ix.yr[i]), ...left.filter((j) => ix.yr[j] < ix.yr[i])].slice(0, SAGA_MAX));
+    if (list.length >= ROW) break;
+  }
+  let title = 'Sigue la saga';
+  if (list.length < MIN_PERSONAL) {
+    for (const i of R.order.subarray(0, 500)) {
+      const g = ix.saga[i];
+      if (!g || done.has(g) || list.length >= ROW) continue;
+      done.add(g);
+      const all = (parts.get(g) || []).filter((j) => S[j] > -1);
+      if (all.length < 3) continue;
+      list.push(...all.slice(0, SAGA_MAX));
+      title = 'Sagas para maratonear';
+    }
+  }
+  return list.length >= MIN_PERSONAL ? { id: 'saga~parati', type: '', title, list: [...new Set(list)], min: MIN_PERSONAL } : null;
 }
 
 // Lo que el algoritmo sabe del perfil, en palabras (panel del administrador y pruebas)
@@ -818,18 +663,27 @@ export async function personalHome(c, pid, state, ver, base, baseEtag, disabled,
   const saved = await c.cache.get(sk).catch(() => null);
   if (saved?.value?.k === k) { memo.set(mk, saved.value); return saved.value.v; }
   const built = await personalRows(c, pid, state, base, disabled, day, Date.now(), saved?.value?.imp || {}, opts);
+  if (!built) return null; // sin inicio de todos o sin el índice de gustos en este momento: no se guarda, se reintenta
   let v = null;
-  if (built?.rows?.length) {
-    const own = /^(parati|porque|porquelista|saga|nuevos~parati|masde|volver)/;
+  if (built.rows?.length) {
+    const own = /^(parati|porque|porquelista|saga|nuevos~parati|masde|volver|tema~|destacados~)/;
     const withNames = await Promise.all(built.rows.map(async (r) => (own.test(r.id) ? { ...r, items: await withEdits(c, r.items) } : r)));
     const text = JSON.stringify({ rows: withNames, personal: built.personal });
     v = { text, etag: etagOf(text) };
   }
-  const entry = { k, v, imp: built?.imp || saved?.value?.imp || {} };
+  const entry = { k, v, imp: built.imp || {} };
   if (memo.size > 50) memo.clear();
   memo.set(mk, entry);
   await c.cache.set(sk, entry, DAY, 30 * DAY).catch(() => {});
   return v;
+}
+
+// Las impresiones guardadas de un perfil, sin leer el inicio entero (1 lectura)
+export async function savedImp(c, pid) {
+  const m = memo.get(`${pid}:3`);
+  if (m) return m.imp || {};
+  const v = await c.db.prepare("SELECT json_extract(value, '$.imp') AS imp FROM kv WHERE key = ?").bind(`${REC_KEY}${pid}:3`).first('imp').catch(() => null);
+  try { return JSON.parse(v || '{}') || {}; } catch { return {}; }
 }
 
 // Para el panel: los nombres de las filas del último inicio armado y sus primeros títulos (1 lectura)

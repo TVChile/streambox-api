@@ -1,0 +1,330 @@
+// Índice de gustos y de significado de TODO el catálogo (30-12, pedido del usuario: «dedícate a full a mejorar el
+// algoritmo de recomendaciones, que sea como Netflix o hasta mejor, tanto en feed como en búsqueda»). Lo leen gustos.js
+// (inicio de cada perfil, «Porque viste…», sugerencias) y semantico.js (buscar por de qué trata). Explicado en PERFILES.md.
+//
+// Sale en Pages (0 Worker, 0 D1 al leerlo), todo en binario para que el Worker lo use sin convertir nada:
+//   rec/core.bin  por título: id, año, géneros, países, nota, votos, duración, su VECTOR DE GUSTO (96 números) y sus 24
+//                 títulos más parecidos; y qué títulos calzan con cada fila por tema (daily.js y mas.js)
+//   rec/sem.bin   por título: su VECTOR DE SIGNIFICADO (128 números: de qué trata)
+//   rec/w/NN.bin  el significado de cada palabra, repartido en 64 archivos (la búsqueda baja solo los de lo escrito)
+//   rec/info.json cuántos hay y cuándo se armó
+//
+// De dónde sale (scripts/rec-datos, hechos una vez desde una sesión con scripts/rec-modelo):
+//   - gusto: 32 millones de notas de 200.000 personas (MovieLens 32M) → qué películas les gustan a las mismas personas.
+//     Lo que no está ahí (series, estrenos, lo latino) se ubica por de qué trata + lo que TMDB recomienda junto a eso.
+//   - significado: bge-m3 (multilingüe) sobre título, géneros, etiquetas, sinopsis y personas de cada título.
+// Aquí, cada día: se baja el catálogo de la API (/v1/rec/dump), se ubican los títulos nuevos (con la tabla de palabras: no
+// hace falta ningún modelo), se suman las notas y votos de IMDb (archivo público) y se arma todo de nuevo.
+// Consumo: 1 vez cada ~20 h: ~80 peticiones a la API (~95.000 filas leídas de D1), 1 archivo de IMDb (8 MB); GitHub ~1 min.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { availableParallelism } from 'node:os';
+import { isMainThread, Worker, workerData } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
+import { THEMES, themeQuery } from '../worker/src/daily.js';
+import { MORE } from '../worker/src/mas.js';
+import { featuresOf, featuresOfTags } from '../worker/src/recomienda.js';
+import { GENRE_BITS, COUNTRY_BITS } from '../worker/src/gustos.js';
+import { textVector, WORD_SHARDS, wordShard } from '../worker/src/semantico.js';
+import { normalize } from '../worker/src/text.js';
+
+const DATOS = new URL('./rec-datos/', import.meta.url).pathname;
+const D = 96, S = 128, K = 24;
+const EVERY = 20 * 3600 * 1000;
+
+// ---------- Lectura ----------
+export async function dumpCatalog(base, key, log = console.log) {
+  const cuts = [0, 5e9, 1.5e10, 5e10, 1.2e11, 9e15]; // por popularidad (va en el rowid): 5 recorridos a la vez
+  const rows = new Map();
+  await Promise.all(cuts.slice(1).map(async (end, i) => {
+    let after = cuts[i];
+    for (;;) {
+      let j = null;
+      for (let k = 0; k < 5 && !j?.rows; k++) {
+        if (k) await new Promise((r) => setTimeout(r, 1500 * k));
+        j = await fetch(`${base}/v1/rec/dump?after=${after}&limit=400`, { headers: { 'x-api-key': key }, signal: AbortSignal.timeout(40000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      }
+      if (!j?.rows) throw new Error(`catálogo: no respondió desde ${after}`);
+      for (const r of j.rows) rows.set(`${r.t}:${r.id}`, r);
+      after = j.last;
+      if (!j.n || j.n < 400 || after >= end) break;
+    }
+  }));
+  log(`[rec] catálogo: ${rows.size} títulos`);
+  return [...rows.values()];
+}
+async function imdbRatings(want, saved) {
+  try {
+    const r = await fetch('https://datasets.imdbws.com/title.ratings.tsv.gz', { signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const out = new Map();
+    for (const line of gunzipSync(Buffer.from(await r.arrayBuffer())).toString('latin1').split('\n')) {
+      const [id, avg, votes] = line.split('\t');
+      if (want.has(id)) out.set(id, [Number(avg), Number(votes)]);
+    }
+    writeFileSync(saved, JSON.stringify([...out]));
+    return out;
+  } catch (e) {
+    console.warn('[rec] notas de IMDb: se usan las guardadas:', e.message);
+    return new Map(existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : []);
+  }
+}
+// Vectores guardados: ids (uint32: número de IMDb × 2 + 1 si es serie) y números de 8 bits
+function readVecs(file, dim) {
+  if (!existsSync(file)) return { map: new Map(), v: new Int8Array(0) };
+  const b = readFileSync(file);
+  const n = b.readUInt32LE(0);
+  const map = new Map();
+  for (let i = 0; i < n; i++) map.set(b.readUInt32LE(8 + i * 4), i);
+  return { map, v: new Int8Array(b.buffer, b.byteOffset + 8 + n * 4, n * dim) };
+}
+export const numOf = (t, id) => (/^tt\d{1,9}$/.test(id) ? Number(id.slice(2)) * 2 + (t === 'series' ? 1 : 0) : 0);
+
+// ---------- Texto de un título (el mismo que leyó el modelo) ----------
+export function docOf(r, extra = {}) {
+  const names = [...new Set([r.dt || r.n, ...String(r.names || '').split(' | ')].filter(Boolean))].slice(0, 4).join(' / ');
+  const tags = [...new Set([...(r.g?.length ? r.g : extra.g || []), ...String(r.tags || '').split(' | ')].filter(Boolean))].slice(0, 14).join(', ');
+  const people = [...new Set([...(r.dir || []), ...(r.cr || []), ...(r.cast || []), ...(extra.dir || []), ...(extra.cast || [])])].slice(0, 6).join(', ');
+  return `${r.t === 'series' ? 'Serie' : 'Película'}: ${names}${r.y ? ` (${r.y})` : ''}. ${tags}. ${String(r.ov || extra.ov || '').slice(0, 600)} ${people ? `Con ${people}.` : ''}`.slice(0, 1100);
+}
+
+const norm1 = (a) => { let s = 0; for (const x of a) s += x * x; s = Math.sqrt(s) || 1; for (let i = 0; i < a.length; i++) a[i] /= s; return a; };
+
+// ---------- Armado ----------
+export async function build(rows, ratings, { datos = DATOS, log = console.log } = {}) {
+  const t0 = Date.now();
+  rows = rows.filter((r) => numOf(r.t, r.id) && (r.n || r.dt)).sort((a, b) => (b.pop || 0) - (a.pop || 0));
+  const N = rows.length;
+  if (N > 65000) throw new Error('demasiados títulos para el índice'); // los parecidos van en 16 bits
+  const idx = new Map(rows.map((r, i) => [numOf(r.t, r.id), i]));
+  const year = new Date().getFullYear();
+
+  // Significado: el del modelo si está; si es un título nuevo, el promedio de sus palabras
+  const sem = readVecs(`${datos}sem.bin`, S), words = loadWords(`${datos}words.bin`);
+  const taste = readVecs(`${datos}taste.bin`, D), guess = readVecs(`${datos}guess.bin`, D);
+  const W = new Float32Array(readFileSync(`${datos}map.bin`).buffer.slice(0)); // significado (128) + 1 → gusto (96)
+  const V = new Float32Array(N * S), T = new Float32Array(N * D);
+  const src = new Uint8Array(N); // 2 = gusto de personas de verdad, 1 = ubicado por significado, 0 = sin texto
+  let fresh = 0, cf = 0;
+  for (let i = 0; i < N; i++) {
+    const r = rows[i], num = numOf(r.t, r.id);
+    const s = sem.map.get(num);
+    let v = new Float32Array(S);
+    if (s != null) for (let d = 0; d < S; d++) v[d] = sem.v[s * S + d];
+    else { v = textVector(docOf(r), (w) => words.get(w)) || v; fresh++; }
+    V.set(norm1(v), i * S);
+    const t = taste.map.get(num);
+    const tv = T.subarray(i * D, i * D + D);
+    if (t != null) { for (let d = 0; d < D; d++) tv[d] = taste.v[t * D + d]; src[i] = 2; cf++; }
+    else if (guess.map.has(num)) { const p = guess.map.get(num) * D; for (let d = 0; d < D; d++) tv[d] = guess.v[p + d]; src[i] = 1; } else {
+      for (let d = 0; d < D; d++) { let x = W[S * D + d]; for (let q = 0; q < S; q++) x += V[i * S + q] * W[q * D + d]; tv[d] = x; }
+      src[i] = 1;
+    }
+  }
+  log(`[rec] ${N} títulos: ${cf} con vector de gusto guardado, ${fresh} nuevos por sus palabras`);
+
+  // Géneros y países (los de la ficha; si no hay, las etiquetas de Wikidata), nota, votos, duración
+  const g = new Uint32Array(N), co = new Uint16Array(N), yr = new Uint8Array(N), rate = new Uint8Array(N), votes = new Uint8Array(N), mins = new Uint8Array(N), qual = new Uint8Array(N), flags = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const r = rows[i];
+    const a = featuresOf({ genres: r.g, countries: r.co }), b = featuresOfTags(r.tags, '');
+    const gs = new Set(a.g.length ? a.g : b.g);
+    for (const k of ['anime', 'telenovela', 'reality', 'western', 'documentales']) if (b.g.includes(k)) gs.add(k);
+    if (gs.has('anime')) gs.add('animadas');
+    for (const k of gs) if (GENRE_BITS[k] != null) g[i] |= 1 << GENRE_BITS[k];
+    for (const k of new Set([...a.co.filter((x) => r.la !== 'Inglés' || x === 'india'), ...b.co])) if (COUNTRY_BITS[k] != null) co[i] |= 1 << COUNTRY_BITS[k];
+    yr[i] = r.y ? Math.max(1, Math.min(255, r.y - 1880)) : 0;
+    const [avg, n] = ratings.get(r.id) || [r.r || 0, r.r ? 500 : 0];
+    rate[i] = Math.round(avg * 10);
+    votes[i] = Math.min(255, Math.round(Math.log2(1 + n) * 12));
+    // Nota «justa» (como IMDb: con pocos votos se acerca al promedio 6,3)
+    const m = r.t === 'series' ? 1500 : 4000;
+    const wr = n ? (n * avg + m * 6.3) / (n + m) : 5.6;
+    qual[i] = Math.max(0, Math.min(255, Math.round(((wr - 4) / 5.2) * 255)));
+    const rt = /(\d+)\s*h/.exec(r.rt || ''), mi = /(\d+)\s*m/.exec(r.rt || '') || (!rt && /(\d+)/.exec(r.rt || ''));
+    mins[i] = Math.min(255, Math.round(((rt ? rt[1] * 60 : 0) + (mi ? Number(mi[1]) : 0)) / 2));
+    const age = Number(/\+(\d+)/.exec(r.age || '')?.[1] || 0);
+    flags[i] = (r.ok === 1 && !(r.y > year) ? 1 : 0) | (r.age === 'TE' || (age && age <= 7) ? 2 : 0) | (age >= 16 ? 4 : 0) | (age >= 9 && age < 16 ? 16 : 0) | (src[i] === 2 ? 8 : 0);
+  }
+
+  // Los vecinos que da TMDB («la gente que vio esto también vio») y las sagas
+  const nb = rows.map((r) => String(r.c || '').split(' ').filter(Boolean).map((x, j) => ({ j: idx.get(numOf(r.t, x.replace('*', ''))), saga: x.endsWith('*'), p: j })).filter((x) => x.j != null));
+  // Lo ubicado por significado se acerca un poco a sus vecinos de TMDB (los que tienen gusto de personas de verdad pesan
+  // más), y su largo es el de los títulos con votos parecidos (medido en frío, sin sus notas: acierta 0,37; con sus notas
+  // 0,53; solo por conocidos 0,21; al azar 0,02)
+  const target = medianNorm(T, src, votes, D);
+  for (let i = 0; i < N; i++) if (src[i] !== 2) fit(T, i, D, target(votes[i], qual[i]));
+  for (let turn = 0; turn < 1; turn++) {
+    const next = T.slice();
+    for (let i = 0; i < N; i++) {
+      if (src[i] === 2 || nb[i].length < 3) continue;
+      const m = new Float32Array(D);
+      let w = 0;
+      for (const x of nb[i]) { const q = (src[x.j] === 2 ? 1 : 0.45) / (1 + 0.08 * x.p); const nn = len(T, x.j, D); for (let d = 0; d < D; d++) m[d] += (q * T[x.j * D + d]) / nn; w += q; }
+      const me = len(T, i, D);
+      for (let d = 0; d < D; d++) next[i * D + d] = 0.7 * (T[i * D + d] / me) + 0.3 * (m[d] / w);
+      fit(next, i, D, target(votes[i], qual[i]));
+    }
+    T.set(next);
+  }
+
+  // Sagas: las películas unidas por las colecciones de TMDB (de cualquiera de sus partes), con el mismo número
+  const up = Int32Array.from({ length: N }, (_, i) => i);
+  const root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  nb.forEach((l, i) => l.forEach((x) => { if (x.saga) up[root(i)] = root(x.j); }));
+  const size = new Map(); for (let i = 0; i < N; i++) size.set(root(i), (size.get(root(i)) || 0) + 1);
+  const num = new Map(), saga = new Uint16Array(N);
+  for (let i = 0; i < N; i++) { const a = root(i); if (size.get(a) < 2) continue; if (!num.has(a)) num.set(a, num.size + 1); saga[i] = num.get(a); }
+
+  // Los 24 más parecidos de cada título (solo los que se pueden ver): gusto + significado + TMDB + misma saga, con más
+  // peso para los conocidos y buenos. De a bloques, solo multiplicaciones
+  // Se reparte entre los procesadores (en GitHub, 4): son ~150.000 millones de multiplicaciones (~1 min)
+  const Tn = share(T); for (let i = 0; i < N; i++) fit(Tn, i, D, 1);
+  const vis = []; for (let i = 0; i < N; i++) if (flags[i] & 1) vis.push(i);
+  const M = vis.length;
+  const nbFlat = nb.map((l) => l.map((x) => [x.j, x.saga ? 0.7 : 0.26 / (1 + 0.05 * x.p)]));
+  const data = { N, M, vis: share(Int32Array.from(vis)), Tn, V: share(V), Tv: share(pack(Tn, vis, D)), Vv: share(pack(V, vis, S)), g: share(g), yr: share(yr), qual: share(qual), votes: share(votes), flags: share(flags), src: share(src), series: share(Uint8Array.from(rows, (r) => (r.t === 'series' ? 1 : 0))), nb: nbFlat, sims: share(new Uint16Array(N * K).fill(65535)), simw: share(new Uint8Array(N * K)) };
+  const threads = Math.max(1, Math.min(4, availableParallelism()));
+  await Promise.all(Array.from({ length: threads }, (_, k) => new Promise((ok, bad) => {
+    const w = new Worker(new URL(import.meta.url), { workerData: { rec: data, k, of: threads } });
+    w.on('error', bad); w.on('exit', (code) => (code ? bad(new Error(`parecidos: ${code}`)) : ok()));
+  })));
+  const { sims, simw } = data;
+  log(`[rec] parecidos listos (${((Date.now() - t0) / 1000) | 0} s)`);
+
+  // Qué títulos calzan con cada fila por tema: las mismas consultas del buscador, en una base local
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE VIRTUAL TABLE search_fts USING fts5(names, people, tags, type UNINDEXED, id UNINDEXED, year UNINDEXED, tokenize = 'unicode61 remove_diacritics 2'); BEGIN");
+  const ins = db.prepare('INSERT INTO search_fts (rowid, names, people, tags, type, id, year) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  rows.forEach((r, i) => { if (flags[i] & 1) ins.run(i + 1, r.names || '', [r.people, ...(r.cast || []), ...(r.dir || [])].filter(Boolean).join(' | '), r.tags || (r.g || []).map(normalize).join(' | '), r.t, r.id, r.y || 0); });
+  db.exec('COMMIT');
+  const themes = [], lists = [];
+  const seenT = new Set();
+  for (const t of [...THEMES, ...MORE]) {
+    if (seenT.has(t.id)) continue;
+    seenT.add(t.id);
+    const q = themeQuery(t);
+    let got = [];
+    try { got = db.prepare(`SELECT f.rowid AS i FROM search_fts f WHERE search_fts MATCH ?${q.extra} ORDER BY f.rowid LIMIT 1200`).all(q.match, ...q.bind).map((x) => Number(x.i) - 1); } catch (e) { log(`[rec] tema ${t.id}: ${e.message}`); }
+    themes.push(t.id); lists.push(got);
+  }
+  db.close();
+
+  // ---------- Escritura ----------
+  let max = 0; for (const x of T) max = Math.max(max, Math.abs(x));
+  const scale = max / 127;
+  const T8 = new Int8Array(N * D); for (let i = 0; i < T.length; i++) T8[i] = Math.round(T[i] / scale);
+  const V8 = new Int8Array(N * S); for (let i = 0; i < V.length; i++) V8[i] = Math.max(-127, Math.min(127, Math.round(V[i] * 400)));
+  const ids = new Uint32Array(rows.map((r) => numOf(r.t, r.id)));
+  const off = new Uint32Array(themes.length + 1); lists.forEach((l, k) => { off[k + 1] = off[k] + l.length; });
+  const flat = new Uint16Array(off[themes.length]); lists.forEach((l, k) => flat.set(l, off[k]));
+  const head = { v: 1, at: new Date().toISOString(), n: N, d: D, k: K, themes };
+  const core = bundle(head, { ids, g, off, co, saga, sims, flat, yr, rate, votes, mins, qual, flags, simw, t: T8 });
+  const semb = bundle({ v: 1, at: head.at, n: N, s: S }, { ids, v: V8, flags, qual });
+  return { core, sem: semb, shards: wordShards(words), info: { at: head.at, titulos: N, visibles: M, conGusto: cf, nuevos: fresh, temas: themes.length, kb: [core.length >> 10, semb.length >> 10], s: (Date.now() - t0) / 1000 | 0 }, rows, sims, simw, idx };
+}
+
+const len = (A, i, d) => { let s = 0; for (let q = i * d; q < i * d + d; q++) s += A[q] * A[q]; return Math.sqrt(s) || 1; };
+const fit = (A, i, d, to) => { const k = to / len(A, i, d); for (let q = i * d; q < i * d + d; q++) A[q] *= k; };
+// Largo que le toca a un título ubicado por significado: el de los que tienen gusto de verdad con votos parecidos
+function medianNorm(T, src, votes, d) {
+  const b = Array.from({ length: 16 }, () => []);
+  for (let i = 0; i < src.length; i++) if (src[i] === 2) b[votes[i] >> 4].push(len(T, i, d));
+  let last = 1;
+  const m = b.map((l) => (l.length >= 8 ? (last = l.sort((x, y) => x - y)[l.length >> 1]) : null));
+  for (let i = m.length - 1, nx = last; i >= 0; i--) { if (m[i] == null) m[i] = nx; else nx = m[i]; }
+  return (v) => 0.92 * m[v >> 4];
+}
+const pack = (A, list, d) => { const o = new Float32Array(list.length * d); list.forEach((i, a) => o.set(A.subarray(i * d, i * d + d), a * d)); return o; };
+function dots(P, A, i, d, M, w, out, first) {
+  const q = A.subarray(i * d, i * d + d);
+  for (let a = 0, p = 0; a < M; a++, p += d) {
+    let s = 0;
+    for (let k = 0; k < d; k += 4) s += P[p + k] * q[k] + P[p + k + 1] * q[k + 1] + P[p + k + 2] * q[k + 2] + P[p + k + 3] * q[k + 3];
+    out[a] = first ? w * s : out[a] + w * s;
+  }
+}
+const share = (a) => { const o = new a.constructor(new SharedArrayBuffer(a.byteLength)); o.set(a); return o; };
+// La parte de un procesador: los parecidos de los títulos k, k + of, k + 2·of…
+function simsPart({ N, M, vis, Tn, V, Tv, Vv, g, yr, qual, votes, flags, src, series, nb, sims, simw }, k0, of) {
+  const posv = new Int32Array(N).fill(-1); vis.forEach((i, a) => { posv[i] = a; });
+  const prior = new Float32Array(M); for (let a = 0; a < M; a++) prior[a] = 0.05 * (qual[vis[a]] / 255) + 0.05 * (votes[vis[a]] / 255);
+  const sc = new Float32Array(M);
+  for (let i = k0; i < N; i += of) {
+    if (!(flags[i] & 1) && votes[i] < 108) continue; // oculto y casi sin votos: nadie parte de ahí
+    const wt = src[i] === 2 ? 0.5 : 0.34, ws = src[i] === 2 ? 0.34 : 0.5;
+    dots(Tv, Tn, i, D, M, wt, sc, true); dots(Vv, V, i, S, M, ws, sc, false);
+    for (let a = 0; a < M; a++) {
+      const j = vis[a];
+      let x = sc[a] + prior[a];
+      if (series[j] !== series[i]) x -= 0.09; // después de una película, sobre todo películas
+      if (((g[i] ^ g[j]) >>> GENRE_BITS.animadas) & 1) x -= 0.1; // animado con animado
+      const dy = Math.abs((yr[i] || 120) - (yr[j] || 120)); if (dy > 25) x -= 0.03;
+      sc[a] = x;
+    }
+    for (const [j, w] of nb[i]) if (posv[j] >= 0) sc[posv[j]] += w;
+    if (posv[i] >= 0) sc[posv[i]] = -9;
+    topK(sc, M, K, (a, k, s0) => { sims[i * K + k] = vis[a]; simw[i * K + k] = Math.max(1, Math.min(255, Math.round(s0 * 170))); });
+  }
+}
+function topK(sc, M, k, put) {
+  const h = []; // [puntaje, posición], ordenado de menor a mayor
+  for (let a = 0; a < M; a++) {
+    const s = sc[a];
+    if (h.length === k && s <= h[0][0]) continue;
+    let p = 0; while (p < h.length && h[p][0] < s) p++;
+    h.splice(p, 0, [s, a]); if (h.length > k) h.shift();
+  }
+  h.reverse().forEach(([s, a], n) => put(a, n, s));
+}
+// Un archivo: [largo del encabezado][JSON: qué trae y dónde][listas de números alineadas a 4 bytes]
+export function bundle(head, arrays) {
+  let at = 0;
+  const parts = Object.entries(arrays).map(([k, a]) => { const p = [k, a.constructor.name, at, a.length]; at += Math.ceil(a.byteLength / 4) * 4; return p; });
+  let json = Buffer.from(JSON.stringify({ ...head, parts }));
+  json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 32)]);
+  const out = Buffer.alloc(4 + json.length + at);
+  out.writeUInt32LE(json.length, 0); json.copy(out, 4);
+  Object.values(arrays).forEach((a, i) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).copy(out, 4 + json.length + parts[i][2]));
+  return out;
+}
+// words.bin: [n][palabras separadas por \n, con su largo][n × 128]
+export function loadWords(file) {
+  const b = readFileSync(file);
+  const n = b.readUInt32LE(0), l = b.readUInt32LE(4);
+  const list = b.subarray(8, 8 + l).toString('utf8').split('\n');
+  const v = new Int8Array(b.buffer, b.byteOffset + 8 + l, n * S);
+  const pos = new Map(list.map((w, i) => [w, i]));
+  return { list, v, get: (w) => { const i = pos.get(w); return i == null ? null : v.subarray(i * S, i * S + S); } };
+}
+function wordShards(words) {
+  const by = Array.from({ length: WORD_SHARDS }, () => []);
+  words.list.forEach((w, i) => by[wordShard(w)].push(i));
+  return by.map((l) => {
+    const txt = Buffer.from(l.map((i) => words.list[i]).join('\n'));
+    const out = Buffer.alloc(8 + txt.length + l.length * S);
+    out.writeUInt32LE(l.length, 0); out.writeUInt32LE(txt.length, 4); txt.copy(out, 8);
+    l.forEach((i, k) => Buffer.from(words.v.buffer, words.v.byteOffset + i * S, S).copy(out, 8 + txt.length + k * S));
+    return out;
+  });
+}
+
+export async function buildRecIndex(out, saved, base, key) {
+  mkdirSync(saved, { recursive: true });
+  const infoF = `${out}/rec/info.json`;
+  const old = existsSync(infoF) ? JSON.parse(readFileSync(infoF, 'utf8')) : null;
+  if (old && Date.now() - Date.parse(old.at) < EVERY && !process.env.REC_FORCE) return console.log(`[rec] al día (${old.at})`);
+  const rows = await dumpCatalog(base, key);
+  if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
+  const ratings = await imdbRatings(new Set(rows.map((r) => r.id)), `${saved}/ratings.json`);
+  const r = await build(rows, ratings);
+  const dir = `${out}/rec`;
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
+  writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem);
+  r.shards.forEach((b, i) => writeFileSync(`${dir}/w/${String(i).padStart(2, '0')}.bin`, b));
+  writeFileSync(infoF, JSON.stringify(r.info));
+  console.log('[rec]', JSON.stringify(r.info));
+}
+
+if (!isMainThread && workerData?.rec) simsPart(workerData.rec, workerData.k, workerData.of);
+else if (isMainThread && process.argv[1]?.endsWith('rec-index.mjs')) await buildRecIndex(process.argv[2] || 'public/app', process.argv[3] || '.home-copias/rec', process.env.WEB_API_BASE, process.env.WEB_API_KEY);

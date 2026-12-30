@@ -11,6 +11,9 @@
 // subpeticiones nuevas). Aparte, una vez por título (se guarda para siempre y se rearma de fondo cada 30 días) (no demora la ficha): la colección (1, solo
 // películas que la tienen) + external_ids de hasta 30 candidatas (las ya conocidas, de memoria) + 1 lectura de D1
 // (por clave primaria) + 1 escritura (kv `related:<tipo>:<id>`). Al armar cada ficha: 1 lectura de esa kv.
+import { hydrate, numOfKey, recIndex, similarTo } from './gustos.js';
+import { toItems } from './daily.js';
+import { onlyTrusted, unreleased } from './verify.js';
 import { applyRelated, tmdbGet } from './catalog.js';
 import { toTmdb } from './nasriplay.js';
 import { search } from './search.js';
@@ -256,4 +259,31 @@ export async function playableOnly(c, type, list) {
   if (!results) return list;
   const ok = new Set(results.map((r) => r.id));
   return list.filter((x) => ok.has(x.id));
+}
+
+// 30-12: las sugerencias salen del índice de gustos (gustos.js): los 24 más parecidos de cada título por lo que les gusta a
+// las mismas personas, de qué trata, lo que recomienda TMDB y su saga, ya solo con lo que se puede ver. Antes dos tercios
+// del catálogo no tenía sugerencias de TMDB guardadas y se rellenaban con lo popular de su género (o la ficha esperaba a
+// armarlas). Varias a la vez con UNA consulta por clave primaria (≤ 24 filas por título); 20 min en memoria. Devuelve
+// Map «tipo:id» → lista (la saga primero, por año). Sin el índice (o un título que aún no está), lo de siempre
+const ixMemo = new Map();
+export async function indexRelated(c, keys, waitMs = 500) {
+  const out = new Map(), need = [];
+  for (const k of keys) { const m = ixMemo.get(k); if (m && Date.now() - m.at < 20 * 60000) out.set(k, m.v); else need.push(k); }
+  if (!need.length) return out;
+  const ix = await recIndex(c, waitMs);
+  if (!ix) return out;
+  const lists = need.map((k) => [k, ix.pos.get(numOfKey(k))]).filter(([, i]) => i != null).map(([k, i]) => {
+    const l = similarTo(ix, i).map(([j]) => j);
+    const g = ix.saga?.[i];
+    const saga = g ? l.filter((j) => ix.saga[j] === g).sort((a, b) => (ix.yr[a] || 255) - (ix.yr[b] || 255)) : [];
+    return [k, [...saga, ...l.filter((j) => !saga.includes(j))], saga.length];
+  });
+  const data = await hydrate(c, ix, lists.flatMap(([, l]) => l), { onlyTrusted, unreleased });
+  if (ixMemo.size > 600) ixMemo.clear();
+  for (const [k, l, n] of lists) {
+    const v = l.map((j, p) => { const d = data.get(j) && toItems([data.get(j)])[0]; return d && (p < n ? { ...d, saga: 1 } : d); }).filter(Boolean).slice(0, MAX_OUT);
+    if (v.length >= 8) { ixMemo.set(k, { at: Date.now(), v }); out.set(k, v); }
+  }
+  return out;
 }

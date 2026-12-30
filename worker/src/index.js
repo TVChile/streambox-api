@@ -49,7 +49,7 @@ import { gnulaReport, gnulaStatus } from './gnula.js';
 import { cinecalidadReport, cinecalidadStatus } from './cinecalidad.js';
 import { parseEmb, reportEmbeds } from './hosters.js';
 import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edits.js';
-import { relatedFor, savedRelated } from './related.js';
+import { indexRelated, relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
@@ -59,12 +59,13 @@ import { subtrPost, subtrStatus } from './subtr.js';
 import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
-import { famFeatures, personalHome } from './recomienda.js';
+import { famFeatures, personalHome, tasteOf } from './recomienda.js';
+import { evalProfile } from './gustos.js';
 import { top10Candidates } from './top10.js';
 import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './cinecalidadam.js';
 import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
 import { embed69Status, embed69Probe } from './embed69.js';
-import { relatedTail, tasteOrder } from './searchplus.js';
+import { answer, meaning, personalOrder, relatedTail, understand, wantsMeaning, withMeaning } from './searchplus.js';
 import { recDump, recEmbed } from './recdata.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -591,6 +592,7 @@ async function route(req, c) {
 
   // Datos para armar el índice de recomendaciones (30-12, recdata.js; los pide scripts/rec-index.mjs)
   if (path === '/v1/rec/dump') return new Response(await recDump(c, Number(q.get('after')) || 0, Math.min(400, Number(q.get('limit')) || 400)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (path === '/v1/rec/eval') return json(await evalProfile(c, Number(q.get('p')) || 0, Number(q.get('k')) || 0, tasteOf));
   if (path === '/v1/rec/embed') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     return json(await recEmbed(c, await req.json().catch(() => null)));
@@ -690,22 +692,54 @@ async function route(req, c) {
     const memoKey = `${type || ''}|${limit}|${normalizeQ(query)}|${disabled ? [...disabled].sort().join(',') : ''}`;
     // 14-12 (como Netflix, searchplus.js): tras un título que calza, sus títulos relacionados; un tema («terror»), en el
     // orden de los gustos del perfil o equipo que busca (p + X-Dev)
-    const plus = async (results, topical, corrected) => (topical
-      ? tasteOrder(c, req, q.get('p'), q.get('t'), results, [query, corrected])
-      : relatedTail(c, [query, corrected], results, disabled)).catch(() => results);
+    // 30-12 (searchplus.js): si nada se llama así, lo que TRATA de eso («la del barco que se hunde»); entre lo encontrado,
+    // primero lo que más le gustaría a quien busca; y tras un título que calza (o que hoy no se puede ver), los parecidos
+    let sem = null;
+    const semantic = () => (sem ||= meaning(c, query, type).catch((e) => { console.error('[significado]', e.message); return []; }));
+    if (wantsMeaning(query)) c.ctx.waitUntil(semantic()); // a la vez que lo demás: no suma espera
+    const plus = async (results, topical, corrected, hidden) => {
+      try {
+        const names = [query, corrected];
+        let r = results;
+        if (!topical && (wantsMeaning(query) || r.length < 4) && query.trim().length >= 4) {
+          const before = r;
+          r = await withMeaning(c, names, r, () => Promise.race([semantic(), new Promise((ok) => setTimeout(() => ok([]), 1200))]), disabled);
+          if (r !== before) plus.enough = true;
+        }
+        r = await personalOrder(c, req, q.get('p'), q.get('t'), r, names, topical);
+        return topical ? r : await relatedTail(c, names, r, disabled, hidden);
+      } catch (e) { console.error('[búsqueda+]', e.message); return results; }
+    };
+    // «series como Dark», «terror de los 90», «mejores comedias», «estrenos»… (searchplus.js, understand): se entiende y se
+    // responde con el índice de gustos. Si algún título se llama exactamente así («Los 80»), va primero
+    const asked = understand(query);
+    if (asked) {
+      if (type && asked.facets) asked.facets.type ||= type;
+      const [ans, exact] = await Promise.all([
+        answer(c, req, asked, { pid: q.get('p'), ticket: q.get('t'), disabled, limit, search: (x) => search(c, x, { type: asked.type || type, limit: 20 }).then((v) => (v.results.length || !asked.type ? v : search(c, x, { limit: 20 }))) }).catch((e) => { console.error('[búsqueda entendida]', e.message); return null; }),
+        search(c, query, { type, limit: 12 }).then((v) => playable(c, v.results.filter((r) => [r.title, ...String(r._names || '').split(' | ')].some((n) => normalizeQ(n) === normalizeQ(query))), disabled)).catch(() => []),
+      ]);
+      if (ans) {
+        const seen = new Set(exact.map((r) => `${r.type}:${r.id}`));
+        const results = await editedResults(c, [...exact, ...ans.results.filter((r) => !seen.has(`${r.type}:${r.id}`))]);
+        const body = { query, corrected: null, enough: true, results }; // enough: la app no espera a las fuentes (1.9.583)
+        if (q.get('stream') === '1') return new Response(`${JSON.stringify({ ...body, more: false })}\n`, { headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+        return json(body, 200, 0);
+      }
+    }
     const memoHit = searchDone.get(memoKey);
     if (memoHit && Date.now() - memoHit.at < SEARCH_DONE_MS) {
       // REGLA 2: lo que un play dio por caído desde entonces no sale (misma lectura de estados que una búsqueda normal;
       // lo de videoapi.la no está en titles y va como vino)
       const st = c.cfg.onlyPlayable ? await statuses(c, memoHit.results.filter((r) => !String(r.id).startsWith('va'))) : null;
       const alive = st ? memoHit.results.filter((r) => String(r.id).startsWith('va') || st.get(`${r.type}:${r.id}`)?.ok === 1 && !unreleased(r)) : memoHit.results;
-      const results = await editedResults(c, await plus(alive, memoHit.topical, memoHit.corrected));
+      const results = await editedResults(c, await plus(alive, memoHit.topical, memoHit.corrected, memoHit.hidden));
       if (q.get('stream') === '1') {
-        return new Response(`${JSON.stringify({ query, corrected: memoHit.corrected, results, more: false })}\n`, {
+        return new Response(`${JSON.stringify({ query, corrected: plus.enough ? null : memoHit.corrected, ...(plus.enough ? { enough: true } : {}), results, more: false })}\n`, {
           headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
         });
       }
-      return json({ query, corrected: memoHit.corrected, results }, 200, 300);
+      return json({ query, corrected: plus.enough ? null : memoHit.corrected, results }, 200, 300);
     }
     // 22-11 (optimización extrema): parte ANTES del índice, a la vez (antes recién después del índice y de leer los
     // estados: su espera se sumaba a la del índice). Mismo pedido, mismos resultados
@@ -723,6 +757,7 @@ async function route(req, c) {
     // Pósters en latino (posters.js), de la misma lectura
     found.results = withPosters(found.results, st);
     const only = c.cfg.onlyPlayable;
+    const hidden = found.results.filter((r) => st.get(k(r))?.ok !== 1).slice(0, 8); // existe pero hoy no se puede ver
     const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
     const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !unreleased(r) && !(trustedDisabled && onlyTrusted(s.checked)); };
     const local = { ...found, results: only ? found.results.filter(okAndVisible) : found.results };
@@ -765,7 +800,7 @@ async function route(req, c) {
       function remember(results) {
         // Incompleta (algo no alcanzó a llegar): se recuerda solo 1 min (lo que faltaba sigue de fondo y queda en sus memorias)
         if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);
-        searchDone.set(memoKey, { at: Date.now() - (late ? SEARCH_DONE_MS - 60000 : 0), results, corrected: local.corrected, topical: !!found.topical });
+        searchDone.set(memoKey, { at: Date.now() - (late ? SEARCH_DONE_MS - 60000 : 0), results, corrected: local.corrected, topical: !!found.topical, hidden });
         return results;
       }
     };
@@ -777,10 +812,15 @@ async function route(req, c) {
       const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`));
       c.ctx.waitUntil(
         (async () => {
-          await line({ query, corrected: local.corrected, results: await editedResults(c, local.results), more });
+          // 30-12: si nada se llama así, la 1.ª línea va vacía: lo flojo del índice no debe quedar delante de lo que trata de eso
+          const weak = more && wantsMeaning(query) && !hasStrongMatch([query, local.corrected], local.results);
+          await line({ query, corrected: weak ? null : local.corrected, results: weak ? [] : await editedResults(c, local.results), more });
           // Segunda parte: TODOS los resultados (lo recién verificado y lo de la búsqueda en vivo, que puede
           // parecerse más que lo del índice); la web reemplaza la lista
-          if (more) await line({ more: false, replace: true, results: await editedResults(c, await plus(await complete().catch(() => local.results), found.topical, local.corrected)) });
+          if (more) {
+            const list = await editedResults(c, await plus(await complete().catch(() => local.results), found.topical, local.corrected, hidden));
+            await line({ more: false, replace: true, ...(plus.enough ? { enough: true } : {}), results: list });
+          }
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -788,8 +828,8 @@ async function route(req, c) {
         headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
     }
-    const results = await plus(more ? await complete().catch(() => local.results) : local.results, found.topical, local.corrected);
-    return json({ query, corrected: local.corrected, results: await editedResults(c, results) }, 200, 300);
+    const results = await plus(more ? await complete().catch(() => local.results) : local.results, found.topical, local.corrected, hidden);
+    return json({ query, corrected: plus.enough ? null : local.corrected, results: await editedResults(c, results) }, 200, 300);
   }
 
   // «Omitir intro» (skip.js, 02-12): tiempos de intro, resumen y créditos de un capítulo (bases públicas + lo que la app
@@ -872,8 +912,10 @@ async function route(req, c) {
     const got = ids.length ? await c.cache.getMany(keys) : new Map();
     const items = {};
     const missing = [];
+    const relIx = await indexRelated(c, ids.filter((_, i) => got.get(keys[i])?.value), 400).catch(() => new Map());
     for (let i = 0; i < ids.length; i++) {
-      const d = got.get(keys[i])?.value;
+      const saved = got.get(keys[i])?.value;
+      const d = saved && relIx.has(ids[i]) ? { ...saved, related: relIx.get(ids[i]) } : saved; // 30-12: las del índice de gustos
       if (d && d.related?.length) {
         items[ids[i]] = d;
         // 15-12: armada antes de la carátula sin texto (keyArt, portada del celular): se entrega igual y se rearma de fondo
@@ -907,13 +949,17 @@ async function route(req, c) {
     // 22-11 (el usuario: «la ficha tarda mucho en abrir»): la ficha y sus sugerencias guardadas se leen A LA VEZ (antes una
     // detrás de otra: desde Chile cada lectura de D1 es un viaje a EE. UU., ~150–300 ms). Mismas lecturas, menos espera
     const relP = savedRelated(c, dtype, m[2]).catch(() => null);
+    // 30-12: las sugerencias del índice de gustos (related.js); si no alcanza, las de antes
+    const ixP = indexRelated(c, [`${dtype}:${m[2]}`]).catch(() => null);
     const details = await withEdit(c, await getDetails(c, dtype, m[2]));
     // Sugerencias SIEMPRE listas en la ficha (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app
     // debe ser nulo»). Casi siempre ya vienen (el cron las arma de antemano, related.js); si no, se arman aquí antes de
     // responder (una vez por título: ≤ 23 subpeticiones) y quedan guardadas
     // 22-11: las guardadas sin las candidatas de TMDB (antes de hoy) se rearman de fondo la primera vez que se pide la ficha
-    const relSaved = details ? (details.id === m[2] && details.type === dtype ? await relP : await savedRelated(c, details.type, details.id).catch(() => null)) : null;
-    if (details && ((details.related?.length || 0) < 12 || !relSaved?.cands)) {
+    const better = (await ixP)?.get(`${dtype}:${m[2]}`);
+    if (details && better) details.related = better;
+    const relSaved = details && !better ? (details.id === m[2] && details.type === dtype ? await relP : await savedRelated(c, details.type, details.id).catch(() => null)) : null;
+    if (details && !better && ((details.related?.length || 0) < 12 || !relSaved?.cands)) {
       const fresh = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
       if (fresh.length >= (details.related?.length || 0)) details.related = fresh;
     }
@@ -923,7 +969,8 @@ async function route(req, c) {
 
   // Sugerencias de una ficha (1.9.269, related.js): saga, recomendadas y parecidas de TMDB que se pueden ver
   if ((m = /^\/v1\/(movies|series)\/([^/]+)\/related$/.exec(path))) {
-    const list = await relatedFor(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
+    const rk = `${m[1] === 'movies' ? 'movie' : 'series'}:${m[2]}`;
+    const list = (await indexRelated(c, [rk]).catch(() => null))?.get(rk) || await relatedFor(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
     return json({ related: await withEdits(c, list) }, 200, 3600);
   }
 

@@ -180,6 +180,7 @@ export function getConfig(env) {
     // Se apaga con «latanime» en FUENTES_APAGADAS.
     latanimeEnabled: on('latanime', 'LATANIME_ENABLED'),
     // Índice IMDb → LatAnime en Pages (scripts/latanime-index.mjs)
+    recUrl: String(env.REC_URL || 'https://tvchile.pages.dev/rec').replace(/\/$/, ''), // índice de gustos y significado (30-12, gustos.js / semantico.js)
     latanimeIndexUrl: String(env.LATANIME_INDEX_URL || 'https://tvchile.pages.dev/latanime').replace(/\/$/, ''),
     // AnimeNeon (animeneon.js, 06-12): anime latino y japonés subtitulado, Filemoon por código (índice en Pages,
     // scripts/animeneon-index.mjs). Se apaga con «animeneon» en FUENTES_APAGADAS

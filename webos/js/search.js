@@ -241,6 +241,7 @@ var Search = (function () {
   // La API por partes (stream=1) y, a la vez, las fuentes desde la TV (LiveSearch, como LiveSearch.kt). Se muestra todo
   // junto UNA vez: tope 2,5 s; si la API ya trajo buenos resultados (6+ y alguno que se parece), a las fuentes se les
   // espera 0,35 s más; si trajo poco, hasta 5 s más. Lo que llegue después queda guardado para la próxima vez
+  var enough = {};
   var TOTAL_MS = 2500, GRACE_MS = 350, EXTRA_MS = 5000, WEAK_MIN = 6;
   function run(t) {
     var key0 = Cat.norm(t), c0 = cache[key0];
@@ -255,7 +256,7 @@ var Search = (function () {
     var all = Promise.all([apiP, srcP]);
     return wait(apiP, TOTAL_MS).then(function () {
       var m = merged();
-      var good = state.apiDone && m.length >= WEAK_MIN && m.some(function (i) { return LiveSearch.score(i.title, t) <= 1; });
+      var good = state.apiDone && m.length >= WEAK_MIN && (enough[Cat.norm(t)] || m.some(function (i) { return LiveSearch.score(i.title, t) <= 1; }));
       if (good) return wait(all, GRACE_MS);
       return wait(all, TOTAL_MS - (Date.now() - t0)).then(function () {
         if (state.srcDone || !state.apiDone) return;
@@ -287,7 +288,10 @@ var Search = (function () {
             try {
               var o = JSON.parse(line);
               if (o.corrected && o.corrected !== 'null' && Cat.norm(o.corrected) !== key0) corrections[key0] = o.corrected;
-              if (o.results) items = items.concat(Cat.items(o.results));
+              // 1.11.102: la línea completa (`replace`) trae TODO en su orden (gustos del perfil, de qué trata): reemplaza a la 1.ª
+              // (antes se sumaba detrás y mandaba el orden de la 1.ª). `enough`: la API entendió lo pedido, no hay que esperar a las fuentes
+              if (o.enough) enough[key0] = true;
+              if (o.results) items = o.replace && o.results.length ? Cat.items(o.results) : items.concat(Cat.items(o.results));
             } catch (e) {}
           });
           var seen = {};

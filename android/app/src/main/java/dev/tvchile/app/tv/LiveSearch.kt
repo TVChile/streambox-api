@@ -166,7 +166,7 @@ object LiveSearch {
         // NetMirror): si la API ya respondió con buenos resultados (WEAK_MIN o más y alguno que se parece de verdad), a
         // las fuentes se les espera como mucho SOURCES_GRACE_MS más; lo que traigan después queda guardado igual
         withTimeoutOrNull(TOTAL_MS) { api.join() }
-        val good = !api.isActive && m.withLock { merged() }.let { l -> l.size >= WEAK_MIN && l.any { score(it.title, q) <= 1 } }
+        val good = !api.isActive && m.withLock { merged() }.let { l -> l.size >= WEAK_MIN && (key in enough || l.any { score(it.title, q) <= 1 }) }
         if (good) withTimeoutOrNull(SOURCES_GRACE_MS) { all.join() }
         else {
             withTimeoutOrNull((TOTAL_MS - (android.os.SystemClock.elapsedRealtime() - t0)).coerceAtLeast(0)) { all.join() }
@@ -371,6 +371,8 @@ object LiveSearch {
         return Api.items(JSONArray().apply { for (i in 0 until res.length()) res.optJSONObject(i)?.let { put(it) } })
     }
 
+    private val enough: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     // /v1/search?stream=1: una línea JSON por parte (la 1.ª, lo del índice, al instante)
     // 1.9.449: con el perfil (o el equipo) que busca, como el inicio: una búsqueda de un tema («terror») sale en el orden
     // de sus gustos (API, searchplus.js)
@@ -388,6 +390,9 @@ object LiveSearch {
                 val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 // 1.9.242: «Mostrando resultados para «harry potter»» (la API corrigió lo escrito)
                 o.optString("corrected").takeIf { it.isNotBlank() && it != "null" }?.let { corrections[norm(q)] = it }
+                // 1.9.583: la API entendió lo pedido («series como Dark», «terror de los 90», «la del barco que se hunde»): no hace
+                // falta esperar a las fuentes, que solo buscan por nombre
+                if (o.optBoolean("enough")) enough.add(norm(q))
                 o.optJSONArray("results")?.let { onPart(Api.items(it)) }
             }
         }

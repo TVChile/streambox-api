@@ -213,6 +213,59 @@ terror»; ir en el 3×5 de una serie vale 3,5 (recién empezada, 0,35); ver 4 de
 con la API local (wrangler dev): un equipo sin familia recibe su inicio propio (304 si no cambió), manda lo que ve y su
 inicio pasa a ser personal; un equipo desconocido recibe el de todos.
 
+### 5.ª versión (30-12, `ALGO_V` 8): gustos de 200.000 personas, todo el catálogo con puntaje y búsqueda que entiende
+
+El usuario: «dedícate a full a mejorar el algoritmo de recomendaciones, que sea como Netflix o hasta mejor, tanto en feed
+como en búsqueda». Reemplaza los pasos 3, 4 y 5 de arriba (candidatos, puntaje y resultado). Lo que se encontró antes de
+empezar: (a) la vuelta diaria del índice **ocultaba cada 24 h ~7.400 títulos** (los de Nuve+, Netflix y Prime: El Padrino, Los
+Simpson, Breaking Bad, Friends…; arreglado en `catalog.js`, `crawlStep`), (b) **dos tercios del catálogo visible no tenía
+sugerencias de TMDB** guardadas, así que el algoritmo no los veía, y (c) solo se miraban ~300 candidatos por perfil.
+
+**El índice** (`scripts/rec-index.mjs`, una vez al día al publicar la web → Pages `rec/`; datos en `scripts/rec-datos`,
+hechos con `scripts/rec-modelo`, ver su LEEME). Por cada título:
+- un **vector de gusto** (96 números): dos títulos con vectores parecidos les gustan a las mismas personas. Sale de 32
+  millones de notas de 200.000 personas (MovieLens). Series, estrenos y lo latino, que no están ahí, se ubican por de qué
+  tratan, por lo que TMDB recomienda junto a ellos y por sus votos en IMDb;
+- un **vector de significado** (128 números): de qué trata (modelo bge-m3 sobre título, géneros, etiquetas, sinopsis y
+  personas), y lo mismo para 76.000 palabras;
+- sus **24 más parecidos** que se pueden ver (gusto + significado + TMDB + saga), géneros, países, año, duración, nota de
+  IMDb «justa» (con pocos votos se acerca al promedio), votos, saga y las filas por tema en que calza.
+El Worker lo baja una vez cada 12 h por instancia (`gustos.js` ~5,5 MB para el inicio; `semantico.js` ~4 MB para buscar) y
+lo usa sin convertir nada: **0 lecturas de D1 para ponerle puntaje a todo el catálogo**.
+
+**El puntaje** (`scoreAll`): personas con sus mismos gustos (1) + votos de los parecidos a lo que vio (0,3) + géneros (0,16) y
+países (0,2) + calidad + conocido + un empujón a los estrenos, por su preferencia de película o serie; lo que dejó a medias
+resta. Con poco visto pesa más lo bueno y conocido. Los pesos se eligieron probando con personas que el modelo no vio.
+Perfil infantil (`kids`, y `kidsOnly` si casi todo lo que ve es infantil): lo de adultos se aparta por la edad de la ficha
+o, si no hay, por los géneros (`audience`).
+
+**El inicio** (`planFor` + `personalRows`): el puntaje de hoy = puntaje − lo ya mostrado sin tocarlo + un poco de azar propio
+del perfil y el día. Con eso:
+- **Filas por tema elegidas para cada perfil**: de ~180 temas (daily.js + mas.js) salen 14, de la que más le conviene a la que
+  menos: cuánto le gustarían sus 12 primeros títulos, sin contar los que ya se ven en otra fila; baja si el tema se repite o
+  si esa fila se le mostró días seguidos. «30 filas más» sigue con las que vienen en ese mismo orden.
+- **«Elegidos para ti»** con las proporciones de sus gustos (si ve 60 % comedia y 40 % crimen, la fila también), sin dos muy
+  parecidos seguidos y, cada 5.º lugar, una joya: muy bien evaluada y poco conocida.
+- **«Porque viste…»** de hasta 3 títulos que no se parezcan entre sí; nuevas: **«Joyas que quizás no conoces»**, **«Quienes ven
+  lo mismo que tú también vieron»**, **«Películas de menos de hora y media»**, **«Clásicos que te faltan por ver»**.
+- Un título que ya se ve al comienzo de una fila no vuelve a salir al comienzo de otra.
+Si el índice no se puede leer, sale el inicio de todos (y no se guarda: se reintenta).
+
+**Las sugerencias de cada ficha** (`indexRelated` en `related.js`) salen del mismo índice, al instante y para todo título.
+
+**La búsqueda** (`searchplus.js`):
+- **entiende lo que se pide** (`understand`): «series como Dark», «parecidas a Titanic», «terror de los 90», «mejores comedias»,
+  «series coreanas nuevas», «películas cortas para niños», «estrenos»;
+- **busca por de qué trata** (`semantico.js`) cuando nada se llama así: «la del barco que se hunde»;
+- un tema o una persona, y los nombres que empiezan igual («ma»), en el orden de lo que más le gustaría a ese perfil;
+- tras un título que calza, los más parecidos; también si ese título existe pero hoy no se puede ver.
+
+**Medido** (con películas, personas que el modelo no vio; de los 30 primeros recomendados, cuántos eran de verdad de los que a
+esa persona le gustaron): MEDIDO
+
+**Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
+le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad).
+
 ### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
 
 El usuario vio «Lucha libre» arriba con un perfil que solo vio «31 Minutos: Calurosa Navidad» y «Mi pobre angelito». Las filas que no eran tema del día valían 0 y quedaban fijas. Ahora: cada fila tiene tema (las de videoapi.la `wwe`/`anime`/`novel` y las demás por su nombre, `ROW_KEY`/`ROW_KEY_RE`), sube por cuánto de sus primeros 15 títulos calza con el perfil (`itemsAff`) y, si es de nicho y no le gusta (o de adultos en un perfil infantil), va al final del inicio (`offTaste`), sin quitarla. Ver un evento de WWE (`va-wwe-…`) o buscar «lucha»/«wwe» suma al gusto `lucha`.
