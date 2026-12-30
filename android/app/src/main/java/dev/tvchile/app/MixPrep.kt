@@ -126,10 +126,14 @@ object MixPrep {
     fun find(a: Activity, item: String, req: JSONObject, lat: Latin, had: Pair<Int, Int>?, steps: MutableList<String>, ok: () -> Boolean, stop: () -> Boolean, window: () -> Boolean = { true }): Got {
         // Con la ficha a la vista no hay nada sonando: también en un equipo débil todo a la vez (de a uno tardaba más de 1 min)
         val weak = LiveLight.weakDevice(a) && a is PlayerActivity; val uhd = uhd(a); val top = if (uhd) 2160 else 1080
+        // 30-12 (TV box de Entel, la app «anda pegada»): en un equipo lento, sin la página escondida de VidNest (encender el navegador
+        // congelaba la pantalla 1,9 s) y, con la ficha a la vista, sin bajar nada mientras se está moviendo con el control
+        val slow = LiveLight.weakDevice(a) || FrameWatch.slowUi(a)
+        fun free() = a is PlayerActivity || !slow || waiting || FrameWatch.sinceKey() > 1_200
         NetMirror.init(a.applicationContext)
         val t0 = SystemClock.elapsedRealtime()
         fun http(ua: String, h: Map<String, String>) = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(h).setGate(1)
-        fun gate(up: DataSource.Factory) = VoiceScout.gate(up) { if (stop()) throw java.io.InterruptedIOException("ya no hace falta"); ok() }
+        fun gate(up: DataSource.Factory) = VoiceScout.gate(up) { if (stop()) throw java.io.InterruptedIOException("ya no hace falta"); ok() && free() }
         val latin = LatinMix.Copy(lat.url, gate(VideoStart.wrap(a, http(lat.ua, lat.headers))), SpaPick.known(lat.url) ?: lat.audio)
         fun <T> go(f: () -> T): FutureTask<T> = FutureTask(Callable { f() }).also { t -> if (!weak) Bg.thread("mejor-imagen") { t.run() } } // en un equipo débil, de a uno y recién al necesitarlo
         fun <T> FutureTask<T>.out(): T = try { if (weak) run(); get() } catch (e: ExecutionException) { throw e.cause ?: e }
@@ -182,14 +186,14 @@ object MixPrep {
         // fresh=1: sin él la API se salta las fuentes que «no tienen latino», justo las que aquí sirven (1.9.556: «nadie la tiene»)
         if (VidNest.id(all) == null || (lat.sourceId != "netmirror" && all.none { it.has("netmirror") })) call(req, "/v1${req.optString("path")}/play${own?.let { "/${it.first}/${it.second}" } ?: ""}?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1$key", null)?.let { all = list(it) }
 
-        val nest = VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
+        val nest = if (slow) null else VidNest.id(all)?.let { id -> { val v = VidNest.video(a, id, stop = { stop() || !window() }); if (v == null) null else Cand("VidNest", v.url, v.headers, CineCalidad.UA, v.master) } }
         // Si la latina ya es de NetMirror, su copia en inglés es el mismo video
         val mirror = if (lat.sourceId == "netmirror") null else all.firstNotNullOfOrNull { it.optJSONObject("netmirror") }?.let { nm -> { val v = NetMirror.video(nm, any = true); v.master?.let { Cand("NetMirror", v.url, v.headers, NetMirror.UA, it) } } }
         val asked = (if (uhd) listOf("VidNest" to nest, "NetMirror" to mirror) else listOf("NetMirror" to mirror, "VidNest" to nest)).filter { it.second != null }.map { (n, f) -> n to go(f!!) }
         // La serie se numera distinto en TMDB (Futurama): lo de antes era otro capítulo (el sonido no calzó); ahora el que es
         VidNest.episode(all)?.takeIf { own != null && it != own }?.let { ep -> attempt("VidRock", go { VidRock.master(tt, ep)?.let { Cand("VidRock", VidRock.url(tt, ep), emptyMap(), VidRock.UA, it) } })?.let { return it } }
         for ((n, t) in if (uhd) asked.take(1) + ("VidRock" to rock) + asked.drop(1) else asked) attempt(n, t)?.let { return it }
-        if (!window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
+        if (!slow && !window()) throw java.io.IOException("se dejó la ficha antes de abrir la página")
         throw LatinMix.No(if (reasons.isEmpty()) "nadie la tiene con mejor imagen" else reasons.joinToString("; "))
     }
 

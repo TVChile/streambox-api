@@ -105,6 +105,39 @@ class ReadAheadTest {
         } finally { ra.stop(); ReadAhead.testFree = null }
     }
 
+    // 30-12 (TV box de Entel congelada): en un equipo débil, con 2 min listos, de a un trozo y descansando; igual baja todo
+    @Test fun equipoDebilVaTranquiloPeroBajaTodo() {
+        VideoStart.testUnmetered = true
+        val base = "http://127.0.0.1:${server()}/d/"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua").apply { testWeak = true; testMem = 10 }
+        ra.onPlaylist(base + "v.m3u8", list(base)); ra.progress(0, 20_000, segs * 4_000L); ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("listo ${ra.readyMs}", waitFor(40_000) { ra.readyMs >= 140_000L })
+            var top = 0
+            assertTrue("bajó ${asked.size}", waitFor(60_000) { if (ra.readyMs >= 180_000L) top = maxOf(top, ra.inflightCount); ra.readyMs >= segs * 4_000L })
+            assertTrue("a la vez $top", top <= 1)
+        } finally { ra.stop() }
+    }
+
+    // Con la memoria casi llena va de a poco, salvo que al video le falte
+    @Test fun memoriaLlenaVaDeAPoco() {
+        VideoStart.testUnmetered = true
+        val base = "http://127.0.0.1:${server()}/l/"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua").apply { testMem = 90 }
+        ra.onPlaylist(base + "v.m3u8", list(base)); ra.progress(0, 20_000, segs * 4_000L); ra.onFirstFrame(); ra.start()
+        try {
+            Thread.sleep(5_000); assertTrue("${asked.size}", asked.size in 1..3)
+            ra.progress(15_000, 20_000, segs * 4_000L)
+            assertTrue("sigue", waitFor(15_000) { asked.size > 20 })
+        } finally { ra.stop() }
+    }
+
+    @Test fun leeEnSuLugar() {
+        val b = ByteArray(300_000) { (it * 7).toByte() }
+        val r = { n: Long -> ParallelHttpDataSource.readCounted(b.inputStream(), n) }
+        for (n in listOf(-1L, 300_000L, 200_000L, 400_000L)) assertTrue("$n", b.contentEquals(r(n)))
+    }
+
     @Test fun conDatosMovilesSolo5Minutos() {
         VideoStart.testUnmetered = false
         val base = "http://127.0.0.1:${server()}/m/"

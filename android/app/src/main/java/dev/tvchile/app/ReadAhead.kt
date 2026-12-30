@@ -63,6 +63,8 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         const val LOW_BUFFER_MS = 25_000L
         private const val SHY_AHEAD = ParallelHttpDataSource.SHY_CONNS - 2
         private const val WIDE_AHEAD = 4
+        private const val CALM_READY_MS = 120_000L
+        private const val FULL_PCT = 80 // % de la memoria de la app
         // 1.9.345 (04-12, pedido del usuario: «todas las fuentes al 100% en equipos flojos e internet lento»; reportes:
         // GnulaHD/Vidara con un video de 5 Mb/s se quedaba bajando de a 1 trozo —bajando=1— y nunca medía la velocidad de
         // una conexión para subir a varias: círculo vicioso). Con un video PESADO (≥ 3 Mb/s), aunque no se haya medido
@@ -254,10 +256,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 // Nuve+ (12-12): además, solo con la imagen a la vista y 30 s guardados en el reproductor
                 val gentleWait = gentle && (playerLoading || !firstFrame || bufferedMs - positionMs < GENTLE_CUSHION_MS ||
                     (lastLoadingNs != 0L && System.nanoTime() - lastLoadingNs < 1_500_000_000L))
-                val did = if (gentleWait || !makeRoom()) false
+                val did = if (gentleWait || hold() || !makeRoom()) false
                     else if (hls) stepHls() else if (firstFrame || gentle) stepDirect() else false // archivo: el mismo archivo que baja el reproductor, recién con la imagen
                 runCatching { updateReady(); cleanBehind() }
-                if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }
+                if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else (restUntil - System.nanoTime() / 1_000_000).let { if (it in 1..2000) it else 2000 }) }
             }
         } catch (_: InterruptedException) {
         } catch (e: Throwable) { Log.w(TAG, "adelanto detenido: ${e.message}") }
@@ -318,7 +320,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // servidor que pidió calma (403/429/503), 1 por 3 min
         val segHost = lists.values.firstOrNull()?.firstOrNull()?.uri?.let { android.net.Uri.parse(it).host }
         val room = if (gentle) 1 else HostGate.room(segHost, playerLoading) // 29-12: lo que acepta el servidor, dejándole una al reproductor
-        val max = minOf(room, if (gentle || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
+        val max = minOf(room, if (gentle || calm() || full() || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
             else if (ParallelHttpDataSource.isWide(segHost, headers)) WIDE_AHEAD else if (low) lowParallel() else parallel())
         // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
         // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
@@ -354,6 +356,19 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         segs.firstOrNull { it.startMs + it.durMs > positionMs && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && !gaveUp(it.uri) }
     }.minByOrNull { it.startMs }
 
+    // 30-12 (TV box de Entel congelada, con la memoria llena): en un equipo débil, con 2 min listos en el disco y el reproductor con
+    // margen, el adelanto va de a UN trozo y descansa lo mismo que tardó en bajarlo: igual baja la película entera, sin quitarle el
+    // procesador a la pantalla. Y en cualquier equipo, con la memoria casi llena baja de a poco (salvo que al video le falte)
+    private val weak by lazy { dev.tvchile.app.tv.LiveLight.weakDevice(ctx) || FrameWatch.slowUi(ctx) }
+    @androidx.annotation.VisibleForTesting internal var testWeak: Boolean? = null
+    @androidx.annotation.VisibleForTesting internal var testMem: Int? = null
+    @Volatile private var restUntil = 0L
+    private fun calm() = (testWeak ?: weak) && firstFrame && bufferedMs - positionMs >= 15_000L && readyMs - positionMs >= CALM_READY_MS
+    private fun full() = firstFrame && bufferedMs - positionMs >= 10_000L && (testMem ?: MemWatch.usedPct()) >= FULL_PCT
+    // Llena: uno cada 3 s (nunca detenido del todo: lo ocupado puede ser basura que Android todavía no limpia)
+    private fun hold(): Boolean = (System.nanoTime() / 1_000_000).let { now -> if (full()) inflight.isNotEmpty() || now < endedAt + 3_000 else calm() && now < restUntil }
+    @Volatile private var endedAt = 0L
+
     // Baja un trozo HLS entero al disco, por su propia conexión
     private fun launch(next: Seg, key: String? = null) {
         val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
@@ -365,6 +380,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(next.uri) }.isSuccess
                 val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
                 val took = System.nanoTime() / 1_000_000 - t0
+                restUntil = t0 + took * 2; endedAt = t0 + took
                 if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
                 if (key != null && got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
             } finally {
@@ -407,7 +423,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             inflight.values.forEach { it.first.cancel() }
             return false
         }
-        val max = minOf(HostGate.room(host, playerLoading), if (shy) 1 else if (low) lowParallel(bps) else parallel(bps))
+        val max = minOf(HostGate.room(host, playerLoading), if (shy || calm() || full()) 1 else if (low) lowParallel(bps) else parallel(bps))
         if (low && inflight.size > max) inflight.entries.sortedBy { it.value.second }.drop(max).forEach { it.value.first.cancel() }
         var launched = false
         var pos = from - from % chunk
@@ -441,6 +457,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 val t0 = System.nanoTime() / 1_000_000
                 val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) noteFail(key) }.isSuccess
                 val took = System.nanoTime() / 1_000_000 - t0
+                restUntil = t0 + took * 2; endedAt = t0 + took
                 if (ok && took > 50) noteRate(len.toDouble() / took)
             } finally {
                 inflight.remove(key)

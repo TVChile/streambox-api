@@ -54,7 +54,22 @@ class ParallelHttpDataSource(
         @JvmField val received = java.util.concurrent.atomic.AtomicLong()
 
         /** Lee todo contando lo que llega (como readBytes, pero se ve el avance aunque el trozo tarde en completarse). */
-        internal fun readCounted(ins: java.io.InputStream): ByteArray {
+        // 30-12 (el usuario: «ve los reportes de TV Entel, la app anda pegada»; reporte: la TV box se congeló con 238 de 238 MB): el
+        // búfer crecía copiándose y al final se copiaba entero otra vez, 3–4 veces el peso de cada parte en memoria para botar.
+        // Con el adelanto a toda velocidad la limpieza de memoria no daba abasto (131 s limpiando en esa sesión). Ahora, si se
+        // sabe cuánto pesa [size], se lee directo en su lugar: ni una copia
+        internal fun readCounted(ins: java.io.InputStream, size: Long = -1): ByteArray {
+            if (size in 1..(32L shl 20)) {
+                val b = ByteArray(size.toInt()); var at = 0
+                while (at < b.size) {
+                    val r = ins.read(b, at, b.size - at)
+                    if (r < 0) return b.copyOf(at)
+                    at += r; received.addAndGet(r.toLong())
+                }
+                val more = ins.read()
+                if (more < 0) return b
+                return b + byteArrayOf(more.toByte()) + readCounted(ins) // mandó más de lo que dijo
+            }
             val out = java.io.ByteArrayOutputStream(256 * 1024)
             val buf = ByteArray(16 * 1024)
             while (true) {
@@ -292,7 +307,7 @@ class ParallelHttpDataSource(
                         throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                     }
                     val gz = conn.getHeaderField("Content-Encoding")?.contains("gzip", true) == true
-                    val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { readCounted(it) }
+                    val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { readCounted(it, if (gz) -1 else conn.contentLengthLong) }
                     if (isWhole(code, conn.getHeaderField("Content-Range"))) return Part(bytes, true) to bytes.size.toLong()
                     val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
                     val total = cr?.get(3)?.toLongOrNull()
@@ -362,6 +377,9 @@ class ParallelHttpDataSource(
                 launched++
                 val run = if (alt != null && launched % 2 == 0) alt else job
                 hedgePool.execute {
+                    // 30-12: iban con la misma prioridad que la pantalla (hasta 16 a la vez en 4 núcleos). 9 y no 10: desde 10 Android
+                    // los manda al grupo de los hilos de fondo
+                    runCatching { android.os.Process.setThreadPriority(if (prio > 0) 9 else 2) }
                     val r = runCatching { run { c -> if (over.get()) throw InterruptedIOException(); conns.add(c); slot.onCut { c.disconnect() } } }
                     if (r.isSuccess) HostGate.ok(slot)
                     if ((r.exceptionOrNull() as? HttpDataSource.InvalidResponseCodeException)?.responseCode.let { it in REFUSED && !HostGate.firm(slot.host, it ?: 0) }) HostGate.refused(slot)
@@ -463,7 +481,7 @@ class ParallelHttpDataSource(
                 val whole = isWhole(code, conn.getHeaderField("Content-Range"))
                 if (whole && rangeOnly) throw RangeIgnored("el servidor no entrega por partes")
                 val t0 = nowMs()
-                val bytes = conn.inputStream.use { readCounted(it) }
+                val bytes = conn.inputStream.use { readCounted(it, conn.contentLengthLong) }
                 noteConn(s.uri.host, bytes.size, nowMs() - t0)
                 if (whole) {
                     // Sin pedidos por partes: vino el archivo entero
@@ -574,9 +592,9 @@ class ParallelHttpDataSource(
         // Un trozo entero (para bajarlo por adelantado)
         fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
             val (parts, size) = plan(DataSpec(Uri.parse(url)), ua, headers, pool, 1)
-            val out = ByteArrayOutputStream(size.toInt().coerceAtLeast(0))
+            val out = ByteArray(size.toInt().coerceAtLeast(0)); var at = 0
             try {
-                for (p in parts) out.write(p.get())
+                for (p in parts) { val b = p.get(); val n = minOf(b.size, out.size - at); System.arraycopy(b, 0, out, at, n); at += n }
             } catch (e: ExecutionException) {
                 throw e.cause as? IOException ?: IOException(e.cause)
             } catch (e: InterruptedException) {
@@ -584,14 +602,14 @@ class ParallelHttpDataSource(
             } finally {
                 parts.forEach { if (!it.isDone) it.cancel(true) }
             }
-            return out.toByteArray()
+            return if (at == out.size) out else out.copyOf(at)
         }
     }
 
     private var spec: DataSpec? = null
     private var delegate: DataSource? = null
     private var playlist: ByteArrayOutputStream? = null // la lista que se está leyendo (para el prefetch)
-    private var parts: List<Future<ByteArray>> = emptyList()
+    private var parts: MutableList<Future<ByteArray>?> = ArrayList()
     private var cur: ByteArray? = null
     private var curIdx = 0
     private var curPos = 0
@@ -619,7 +637,7 @@ class ParallelHttpDataSource(
         // dejaba fuera y la velocidad salía inflada)
         metered = ready == null
         if (ready != null) {
-            parts = listOf(ready)
+            parts = arrayListOf(ready)
             remaining = Long.MAX_VALUE // se sabe al leerlo
         } else {
             transferInitializing(dataSpec)
@@ -629,7 +647,7 @@ class ParallelHttpDataSource(
             val early = if (whole && isWide(dataSpec.uri.host, headers)) prefetcher.soon(EARLY_NEXT_MS, url) { u -> downloadWhole(u, ua, headers, prefetcher.pool) } else null
             try {
                 val (list, size) = try { plan(dataSpec, ua, headers, pool, prio) } finally { early?.cancel(true) }
-                parts = list
+                parts = ArrayList(list)
                 remaining = size
             } catch (e: Exception) {
                 started = false; transferEnded(); throw e
@@ -652,7 +670,7 @@ class ParallelHttpDataSource(
         while (c == null || curPos >= c.size) {
             if (curIdx >= parts.size) return C.RESULT_END_OF_INPUT
             c = try {
-                parts[curIdx].get()
+                parts[curIdx]!!.get()
             } catch (e: ExecutionException) {
                 val cause = e.cause
                 throw if (cause is HttpDataSource.HttpDataSourceException) cause
@@ -662,6 +680,7 @@ class ParallelHttpDataSource(
                 throw InterruptedIOException()
             }
             cur = c
+            parts[curIdx] = null // ya leída: no se queda en memoria hasta cerrar el trozo
             curIdx++
             curPos = 0
         }
@@ -685,8 +704,8 @@ class ParallelHttpDataSource(
             it.close()
             return
         }
-        parts.forEach { it.cancel(true) }
-        parts = emptyList()
+        parts.forEach { it?.cancel(true) }
+        parts = ArrayList()
         cur = null
         curIdx = 0
         curPos = 0
