@@ -21,6 +21,9 @@ Pasos: `ml1.py` y `ease.py` (matriz de MovieLens) → `gustos.py` (parecidos de 
 sinopsis al español) → `modelo.py <salida>`. Para sumar solo los títulos nuevos: `docs2.mjs` → `encdocs2.py` → `modelo.py`. `evaluar.mjs` mide el
 puntaje completo (`worker/src/gustos.js`) con personas que el modelo no vio.
 
+`nucleo.c` es aparte: el cálculo rápido que usan la API (`worker/src/kernel.js`) y `rec-index.mjs`. Se compila a
+`worker/src/nucleo.wasm` con el comando de su cabecera (`pip install ziglang`).
+
 ## Datos
 
 - **MovieLens 32M** (GroupLens, Universidad de Minnesota): 32 millones de notas de 200.948 personas. F. Maxwell Harper y

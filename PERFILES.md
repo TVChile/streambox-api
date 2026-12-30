@@ -252,6 +252,11 @@ del perfil y el día. Con eso:
   lo mismo que tú también vieron»**, **«Películas de menos de hora y media»**, **«Clásicos que te faltan por ver»**.
 - Un título que ya se ve al comienzo de una fila no vuelve a salir al comienzo de otra.
 Si el índice no se puede leer, sale el inicio de todos (y no se guarda: se reintenta).
+**El cálculo va en un núcleo compilado** (`worker/src/nucleo.wasm`, hecho desde `scripts/rec-modelo/nucleo.c`; lo maneja
+`kernel.js`). El plan gratis de Cloudflare corta con 503 la respuesta que gasta mucho procesador (8 de 48 en una prueba con
+varias a la vez); en JavaScript ponerle puntaje a los 31.000 títulos tomaba 17–25 ms y así toma 1–5, con los mismos resultados. El
+plan entero del día de un perfil bajó de 12–24 ms a 4–10. Para cambiar la fórmula se edita el `.c` y se compila con el
+comando que trae arriba.
 
 **Las sugerencias de cada ficha** (`indexRelated` en `related.js`) salen del mismo índice, al instante y para todo título.
 

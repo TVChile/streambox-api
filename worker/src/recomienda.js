@@ -37,7 +37,7 @@
 // Pages cada 12 h por instancia. Antes: hasta 9 consultas al buscador. Si nada cambió: 1–2 lecturas y 304.
 import { JOIN_OK, toItems, chileDay, THEMES, nameOf } from './daily.js';
 import { MORE } from './mas.js';
-import { audience, bestOf, genresOf, hydrate, likeness, numOfKey, ranking, recIndex, scoreAll, similarTo, themeList, withFeatures } from './gustos.js';
+import { audience, genresOf, hydrate, likeness, numOfKey, ranking, recIndex, scoreAll, similarTo, withFeatures } from './gustos.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { normalize } from './text.js';
 import { etagOf } from './cache.js';
@@ -319,6 +319,7 @@ function impressionsOf(prev, today) {
 
 // Todos los temas (daily.js + mas.js) con el gusto que representan
 let themePool = null;
+const GAIN = Array.from({ length: 12 }, (_, k) => 1 / Math.log2(k + 2)); // cuánto pesa cada lugar de una fila (el 1.º más)
 const allThemes = () => (themePool ||= [...THEMES.map((t) => ({ t, key: THEME_KEY[t.id] || null })), ...MORE.map((t) => ({ t, key: t.key }))]);
 
 // Lo usan el inicio y «30 filas más» (mas.js): con el mismo estado, día e impresiones sale lo mismo
@@ -338,35 +339,42 @@ export function planFor(ix, pid, s, day, now, prevImp, need = THEMES_HOME + 6) {
   const seen = new Set();
   for (const k of out) { const i = ix.pos.get(numOfKey(k)); if (i != null) seen.add(i); }
   const { p: P } = scoreAll(ix, t, seen, { now, year: Number(day.slice(0, 4)) });
-  const S = new Float32Array(P);
-  for (let i = 0; i < S.length; i++) if (P[i] > -1) S[i] += 0.1 * rnd();
+  const S = ix.core.noise(P, Math.floor(rnd() * 4294967296), 0.1);
   for (const [k, n] of imp) { const i = ix.pos.get(numOfKey(k)); if (i != null && S[i] > -1) S[i] = Math.max(-0.9, S[i] - 0.13 * Math.min(4, n)); }
   for (const x of s.list) { const i = ix.pos.get(numOfKey(x.k)); if (i != null && S[i] > -1) S[i] -= 0.25; } // ya lo guardó: no insistir
   const personal = t.strength >= MIN_TASTE;
-  const R = ranking(S); // el catálogo entero en el orden de hoy
+  const R = ranking(ix, S); // el catálogo entero en el orden de hoy
+  const tops = ix.core.themeTops();
   const max = Math.max(0.01, S[R.order[0]] || 0);
 
   // Filas por tema
   const cands = [];
   for (const { t: th, key } of allThemes()) {
-    const list = themeList(ix, th.id);
-    if (!list || (t.kids && ADULT.has(key))) continue;
-    const top = bestOf(R, list, 44);
+    const at = ix.themeAt.get(th.id);
+    if (at == null || (t.kids && ADULT.has(key))) continue;
+    const top = tops(at);
     if (top.length < MIN_THEME) continue;
     const aff = key ? t.aff(key) : 0;
     // De nicho y no le gusta; o, en un perfil infantil, un tema con poco para niños: no va en el inicio
-    const offTaste = (NICHE.has(key) && aff <= 0.05) || (t.kids && top.filter((i) => audience(ix, i) < 0).length < Math.min(9, top.length * 0.55));
+    const offTaste = (NICHE.has(key) && aff <= 0.05) || (t.kids && top.reduce((n, i) => n + (audience(ix, i) < 0 ? 1 : 0), 0) < Math.min(9, top.length * 0.55));
     cands.push({ id: th.id, th, key, top, aff, offTaste, days: imp.get(`fila:${th.id}`) || 0, r: rnd() });
   }
   const themes = [];
   const usedKeys = new Map(), used = new Set();
   let types = 0;
+  // Lo que valen sus primeros 12 títulos (los que no salen ya arriba): solo se vuelve a sacar si se usó alguno de ellos
+  const worth = (x) => {
+    if (x.first && !x.first.some((i) => used.has(i))) return x.worth;
+    let v = 0, w = 0;
+    x.first = [];
+    for (const i of x.top) { if (used.has(i)) continue; const q = GAIN[x.first.push(i) - 1]; v += q * Math.max(0, S[i]); w += q; if (x.first.length === 12) break; }
+    return (x.worth = x.first.length < 8 ? -9 : v / w);
+  };
   const value = (x) => {
-    let v = 0, w = 0, k = 0;
-    for (const i of x.top) { if (used.has(i)) continue; const q = 1 / Math.log2(k + 2); v += q * Math.max(0, S[i]); w += q; if (++k === 12) break; }
-    if (k < 8) return -9;
+    const v = worth(x);
+    if (v < 0) return -9;
     const kind = x.th.type === 'movie' ? 1 : x.th.type === 'series' ? -1 : 0;
-    return v / w / max + 0.24 * x.aff + 0.12 * x.r - 0.1 * Math.min(4, x.days) - 0.2 * (usedKeys.get(x.key) || 0) - (x.offTaste ? 1.5 : 0)
+    return v / max + 0.24 * x.aff + 0.12 * x.r - 0.1 * Math.min(4, x.days) - 0.2 * (usedKeys.get(x.key) || 0) - (x.offTaste ? 1.5 : 0)
       + 0.1 * kind * (2 * t.movieShare - 1) - 0.05 * kind * types;
   };
   // Una a una: la mejor que queda, contando lo que ya se mostró en las anteriores
@@ -421,6 +429,7 @@ function chosenFor(ix, S, R, t, shown) {
       const i = pool[n];
       if (taken.has(i)) continue;
       let v = S[i];
+      if (v <= bv) break; // van de mayor a menor y de aquí solo se resta: ninguno de los que siguen gana
       if (sum > 0 && tot > 4) for (const k of genresOf(ix, i)) v -= 0.5 * Math.max(0, (got.get(k) || 0) / tot - 1.15 * ((want.get(k) || 0) / sum) - 0.05);
       for (const j of o.slice(-3)) if (likeness(ix, i, j) > 0.72 || (ix.saga?.[i] && ix.saga[i] === ix.saga[j])) v -= 0.16;
       if (v > bv) { bv = v; bi = n; }

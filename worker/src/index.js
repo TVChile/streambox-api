@@ -67,10 +67,14 @@ import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
 import { embed69Status, embed69Probe } from './embed69.js';
 import { answer, byTopic, meaning, personalOrder, readyMeaning, relatedTail, understand, wantsMeaning, withMeaning } from './searchplus.js';
 import { topicSize } from './semantico.js';
+import nucleo from './nucleo.wasm';
+import { setKernel } from './kernel.js';
 import { recDump, recEmbed } from './recdata.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, unreleased, playable, probeTitle, recheckFailed, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
+
+setKernel(nucleo); // el cálculo de las recomendaciones y la búsqueda (kernel.js)
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {

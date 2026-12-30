@@ -12,6 +12,7 @@
 // palabras de ~200 KB); 0 D1 salvo comprobar qué se puede ver (REGLA 2). ~2–4 ms de cálculo.
 import { normalize, STOP } from './text.js';
 import { embed } from './recdata.js';
+import { finder, matcher } from './kernel.js';
 
 export const SDIM = 128;
 export const WORD_SHARDS = 64;
@@ -132,7 +133,6 @@ export async function queryOf(c, q0) {
 const TF = 2.2;
 function wordMatch(sem, roots) {
   const out = new Float32Array(sem.n);
-  sem.pos ||= new Map(Array.from(sem.ids, (x, i) => [x, i]));
   let all = 0;
   for (const r of roots) {
     const df = r ? r[0].length : 0;
@@ -154,39 +154,24 @@ export async function topicSize(c, q) {
   return n;
 }
 
-export const prepare = (c, q) => Promise.all([recFile(c, 'sem.bin', unbundle), queryOf(c, q)]);
+const parseSem = (buf) => { const h = unbundle(buf); h.pos = finder(h); h.core = matcher(h, SDIM); return h; };
+export const prepare = (c, q) => Promise.all([recFile(c, 'sem.bin', parseSem), queryOf(c, q)]);
 // Cuánto calza con lo escrito cada título, por su número (sin contar lo conocido): para ordenar una lista ya hecha
 export async function meaningOf(c, q) {
   const [sem, x] = await prepare(c, q);
   if (!sem || !x?.v) return null;
   const v = centered(sem, x), bm = wordMatch(sem, x.roots);
-  return (num) => { const i = sem.pos.get(num); return i == null ? 0 : cosAt(sem, v, i) + 0.3 * bm[i]; };
+  const cos = sem.core.dot(v).slice();
+  return (num) => { const i = sem.pos.get(num); return i == null ? 0 : cos[i] / 400 + 0.3 * bm[i]; };
 }
 // Lo leído con la tabla de palabras: menos su centro (lo del modelo ya viene así)
 const centered = (sem, x) => (x.ai ? x.v : x.v.map((y, d) => y - sem.cw[d]));
-// Los números guardados van en 8 bits: ÷ 400 los devuelve a largo 1
-function cosAt(sem, v, i) {
-  const V = sem.v;
-  let s = 0;
-  for (let d = 0, p = i * SDIM; d < SDIM; d += 4) s += v[d] * V[p + d] + v[d + 1] * V[p + d + 1] + v[d + 2] * V[p + d + 2] + v[d + 3] * V[p + d + 3];
-  return s / 400;
-}
-
 // Los títulos que mejor calzan con lo escrito: [{ num, s, m }] (num = número de IMDb × 2 + 1 si es serie; m = cuánto calza
 // sin contar lo conocido que es). type: solo ese tipo; known: cuánto pesa lo conocido; cap: tope a cuánto suma calzar
 export async function semanticTop(c, q, { type, limit = 40, known = 0.45, cap = 9 } = {}) {
   const [sem, x] = await prepare(c, q);
   if (!sem || !x?.v) return [];
   const v = centered(sem, x);
-  const top = [], bm = wordMatch(sem, x.roots);
-  const { ids, flags, votes } = sem;
-  for (let i = 0; i < sem.n; i++) {
-    if (!(flags[i] & 1) || (type && (ids[i] & 1) !== (type === 'series' ? 1 : 0))) continue;
-    const m = cosAt(sem, v, i) + 0.3 * bm[i], s = Math.min(m, cap) + known * (votes[i] / 255);
-    if (top.length === limit && s <= top[0].s) continue;
-    let k = 0; while (k < top.length && top[k].s < s) k++;
-    top.splice(k, 0, { num: ids[i], s, m }); if (top.length > limit) top.shift();
-  }
-  return top.reverse();
+  return sem.core.top(v, wordMatch(sem, x.roots), { kind: type ? (type === 'series' ? 1 : 0) : 2, cap, known, limit });
 }
 export const keyOfNum = (n) => `${n & 1 ? 'series' : 'movie'}:tt${String(n >>> 1).padStart(7, '0')}`;
