@@ -121,6 +121,8 @@ export async function aiOff(c) {
   if (until > Date.now()) st.pauseUntil = until;
   return Date.now() < st.pauseUntil;
 }
+// Un error de otra llamada a Workers AI (recdata.js): si fue por el cupo del día, la pausa vale para todos
+export async function aiPauseIf(c, e) { pauseIf(String(e?.message || e)); await sharePause(c); }
 // La misma IA y la misma pausa, para los subtítulos (subtr.js)
 export const aiPaused = () => Date.now() < st.pauseUntil;
 export async function aiRun(c, messages, max) {
