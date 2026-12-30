@@ -44,6 +44,7 @@ class TvActivity : FragmentActivity() {
     )
     private lateinit var hold: HoldFrame // 30-12: el marco fijo mientras se corre con la flecha mantenida
     private val glide get() = rows.layoutManager as AnchorLayoutManager
+    private val motionInstant by lazy { CatalogMotion.instant(this) }
     private lateinit var info: RowInfo // 30-12: los datos del título enfocado, debajo de su fila
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
@@ -289,7 +290,7 @@ class TvActivity : FragmentActivity() {
             if (to !in 0 until (list.adapter?.itemCount ?: 0)) { hold.end(); return false }
             // Marco fijo solo si la fila corre por debajo (al final de la fila ya no hay más que correr: se mueve el foco)
             val runs = if (to > at) list.canScrollHorizontally(1) else (lm.offsetOf(to) ?: 0) < 0
-            if (rapid && runs) {
+            if (rapid && runs && !motionInstant) {
                 hold.start(vh.bindingAdapterPosition, to)
                 lm.onIdle = { list.post { if (!lm.gliding && pendingRow < 0) hold.end() } }
                 list.post { if (!lm.gliding && pendingRow < 0) hold.end() }
@@ -318,7 +319,8 @@ class TvActivity : FragmentActivity() {
     private fun stopRun() { pendingRow = -1; parked(false); hold.end(); info.clear(); glide.glideTo(rows, 0, true) }
 
     private fun moveToRow(to: Int) {
-        val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
+        // 30-12: en una TV que dibuja lento (CatalogMotion) cada paso es directo: la fila queda arriba y el foco entra al tiro
+        val now = SystemClock.uptimeMillis(); val rapid = !motionInstant && now - lastRowAt < 150; lastRowAt = now
         // 13-12 (el usuario: «Continuar viendo queda cortado abajo… lo enfocado debería estar enfocado bien»): con el banner
         // alto, la 1.ª fila no cabe entera debajo; al enfocarla el banner se va como en las demás filas (vuelve al subir)
         if (TvRowsAdapter.look != "A") setHeroAway(true)
@@ -328,7 +330,7 @@ class TvActivity : FragmentActivity() {
         }
         pendingRow = to
         ui.removeCallbacksAndMessages(TOKEN); ui.removeCallbacks(prefetchRun) // de paso no se prepara nada
-        hold.start(to, adapter.spotOf(to) ?: 0)
+        if (!motionInstant) hold.start(to, adapter.spotOf(to) ?: 0)
         parked(true)
         info.clear()
         moreRows(to)
@@ -444,6 +446,11 @@ class TvActivity : FragmentActivity() {
         heroAway = away
         banner.active = !away && !paused
         hero.animate().cancel(); rows.animate().cancel()
+        if (motionInstant) { // 30-12: TV que dibuja lento: de una vez
+            if (away) { hero.alpha = 0f; hero.translationY = -dp(48).toFloat(); hero.visibility = View.INVISIBLE; rows.translationY = 0f }
+            else { info.clear(); hero.visibility = View.VISIBLE; hero.alpha = 1f; hero.translationY = 0f; rows.translationY = heroOffset }
+            return
+        }
         val ease = android.view.animation.DecelerateInterpolator(1.6f)
         if (away) {
             hero.animate().alpha(0f).translationY(-dp(48).toFloat()).setDuration(220).setInterpolator(ease).withLayer()

@@ -118,6 +118,38 @@ class CatalogoTest {
         assertTrue(bannerMeta(a).contains("IMDb"))
     }
 
+    // 30-12 (el usuario: el Catálogo «sigue lento» en la TV box): en una TV que dibuja lento cada paso es directo: sin
+    // deslizar (un cuadro por tecla), el foco entra al tiro a la fila siguiente y la tarjeta crece de una vez
+    @Test fun tvAlInstanteEnTvLenta() {
+        ctx.getSharedPreferences("player", 0).edit().putString("catMotion", CatalogMotion.INSTANT).commit(); CatalogMotion.forget()
+        try {
+            abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+                val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+                val hero = a.findViewById<View>(R.id.tvHero)
+                for (row in 0..2) {
+                    a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+                    a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+                    loop.idle() // sin dejar pasar el tiempo: lo que se anima no alcanzaría a moverse
+                    assertEquals("la lista se desliza en vez de moverse de una vez", RecyclerView.SCROLL_STATE_IDLE, rows.scrollState)
+                    val f = a.window.decorView.findFocus()!!
+                    assertEquals("el foco no entró a la fila $row al tiro", row, rows.findContainingViewHolder(f)?.bindingAdapterPosition)
+                    assertEquals("la portada no se fue de una vez", View.INVISIBLE, hero.visibility)
+                    val card = (f.parent as? View)?.takeIf { it.scaleX > 1f } ?: f
+                    assertTrue("la tarjeta no creció de una vez (${card.scaleX})", f.scaleX > 1.01f || card.scaleX > 1.01f || (f as? android.view.ViewGroup)?.getChildAt(0)?.scaleX ?: 1f > 1.01f)
+                    loop.idleFor(java.time.Duration.ofMillis(300))
+                }
+                // A la derecha, igual: la fila no se desliza, la tarjeta queda al tiro en el lugar fijo
+                val vh = rows.findContainingViewHolder(a.window.decorView.findFocus()!!) as TvRowsAdapter.VH
+                assertTrue("la fila de prueba tiene una sola tarjeta", vh.list.childCount > 1)
+                vh.list.getChildAt(1).requestFocus()
+                loop.idle()
+                assertEquals("la fila se desliza en vez de moverse de una vez", RecyclerView.SCROLL_STATE_IDLE, vh.list.scrollState)
+                val off = (vh.list.layoutManager as AnchorLayoutManager).offsetOf(1)
+                assertTrue("la tarjeta no quedó en el lugar fijo ($off)", off == 0 || !vh.list.canScrollHorizontally(1))
+            }
+        } finally { ctx.getSharedPreferences("player", 0).edit().remove("catMotion").commit(); CatalogMotion.forget() }
+    }
+
     // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): si el catálogo se
     // redibuja al volver (p. ej. cambió «Continuar viendo») o se perdió el foco, sigue en la misma tarjeta
     @Test fun tvAlVolverDeUnaFichaSigueDondeEstaba() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->

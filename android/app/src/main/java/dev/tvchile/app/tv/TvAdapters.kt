@@ -30,6 +30,8 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
     private val omega = if (orientation == VERTICAL) 17f else 19f
     /** 07-12: la fila del Catálogo con tarjetas que se abren se mueve sola (TvCardsAdapter.open): aquí no se desliza. */
     var manual = false
+    /** 30-12: TV que dibuja lento (CatalogMotion): se mueve al instante, sin deslizar */
+    var instant = CatalogMotion.instant(ctx)
     var gliding = false
         private set
     /** Terminó de deslizarse. */
@@ -39,7 +41,7 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
         if (manual) return true
         val now = SystemClock.uptimeMillis(); val fast = now - last < 150; last = now
         val pos = getPosition(child)
-        if (immediate) { val d = offsetOf(pos) ?: return false; parent.stopScroll(); move(d) { x, y -> parent.scrollBy(x, y) }; return d != 0 }
+        if (immediate || instant) { val d = offsetOf(pos) ?: return false; parent.stopScroll(); move(d) { x, y -> parent.scrollBy(x, y) }; return d != 0 }
         return glideTo(parent, pos, fast)
     }
 
@@ -61,6 +63,7 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
         val d = offsetOf(pos) ?: return false
         val dir = if (d > 0) 1 else -1
         if (d == 0 || !(if (orientation == VERTICAL) rv.canScrollVertically(dir) else rv.canScrollHorizontally(dir))) { if (gliding) rv.stopScroll(); return false }
+        if (instant) { rv.stopScroll(); move(d) { x, y -> rv.scrollBy(x, y) }; return false }
         val now = SystemClock.uptimeMillis()
         var u = spring?.takeIf { gliding }?.let { it.speed((now - startedAt) / 1000f) * dist / d } ?: 0f
         if (!flow || !gliding) u = maxOf(u, Spring.KICK * omega)
@@ -152,13 +155,17 @@ class TvCardsAdapter(
         // 1.9.287 (optimización extrema): las escuchas de foco y de clic se arman UNA vez por tarjeta (antes, dos objetos
         // nuevos cada vez que una tarjeta aparecía al deslizar); leen la tarjeta que se le pintó (guardada en la vista, como antes la capturaba cada escucha)
         val lift = ctx.dp(lift).toFloat()
+        val still = CatalogMotion.instant(ctx)
         // El realce de la tarjeta: crece y toma el anillo blanco
         val paint: (Boolean) -> Unit = { has ->
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (viewType == 1 && focusScale > FOCUS_SCALE) 1.06f else focusScale
             // 10-12: sin capa aparte (withLayer): para un póster (una imagen y el anillo) armar y soltar una capa de la
             // tarjeta gráfica en cada flecha (dos tarjetas por paso) cuesta más que dibujarlo directo agrandado
-            box.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
+            val to = if (has) sc else 1f
+            // 30-12: en una TV que dibuja lento, crece de una vez (la animación eran ~4 cuadros a tirones por tecla)
+            if (still) { box.animate().cancel(); box.scaleX = to; box.scaleY = to }
+            else box.animate().scaleX(to).scaleY(to).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
             box.foreground = if (has) (if (radius > 0) ringOf(ctx, radius) else focusRing(ctx)) else null
             box.elevation = if (has) lift else 0f
         }
