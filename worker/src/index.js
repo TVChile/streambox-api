@@ -60,7 +60,7 @@ import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
 import { famFeatures, personalHome, tasteOf } from './recomienda.js';
-import { evalProfile } from './gustos.js';
+import { evalProfile, recIndex } from './gustos.js';
 import { top10Candidates } from './top10.js';
 import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './cinecalidadam.js';
 import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
@@ -593,7 +593,7 @@ async function route(req, c) {
 
   // Datos para armar el índice de recomendaciones (30-12, recdata.js; los pide scripts/rec-index.mjs)
   if (path === '/v1/rec/dump') return new Response(await recDump(c, Number(q.get('after')) || 0, Math.min(400, Number(q.get('limit')) || 400)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
-  if (path === '/v1/rec/eval') return json(await evalProfile(c, Number(q.get('p')) || 0, Number(q.get('k')) || 0, tasteOf));
+  if (path === '/v1/rec/eval') return json(await evalProfile(c, Number(q.get('p')) || 0, Number(q.get('k')) || 0, tasteOf, (() => { try { return Object.fromEntries(Object.entries(JSON.parse(q.get('w') || 'null') || {}).filter(([, v]) => Number.isFinite(v) || (Array.isArray(v) && v.every(Number.isFinite)))); } catch { return null; } })()));
   if (path === '/v1/rec/embed') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     return json(await recEmbed(c, await req.json().catch(() => null)));
@@ -697,7 +697,8 @@ async function route(req, c) {
     // primero lo que más le gustaría a quien busca; y tras un título que calza (o que hoy no se puede ver), los parecidos
     let sem = null;
     const semantic = () => (sem ||= meaning(c, query, type).catch((e) => { console.error('[significado]', e.message); return []; }));
-    if (query.trim().length >= 4) c.ctx.waitUntil(topicSize(c, query).catch(() => 0)); // ídem: ¿es un tema?
+    const topicP = query.trim().length >= 4 ? topicSize(c, query).catch(() => 0) : Promise.resolve(0); // ídem: ¿es un tema?
+    c.ctx.waitUntil(Promise.all([topicP, Promise.resolve(recIndex(c)).catch(() => {})])); // el índice de gustos, si esta instancia aún no lo tiene
     if (wantsMeaning(query)) c.ctx.waitUntil(readyMeaning(c, query).catch(() => {})); // a la vez que lo demás: no suma espera
     const plus = async (results, topical, corrected, hidden) => {
       try {
@@ -707,7 +708,7 @@ async function route(req, c) {
         if (theme) { plus.enough = true; return theme.length < 15 ? await relatedTail(c, names, theme, disabled, hidden) : theme; }
         if (!topical && (wantsMeaning(query) || r.length < 4) && query.trim().length >= 4) {
           const before = r;
-          r = await withMeaning(c, names, r, () => Promise.race([semantic(), new Promise((ok) => setTimeout(() => ok([]), 1200))]), disabled);
+          r = await withMeaning(c, names, r, () => Promise.race([semantic(), new Promise((ok) => setTimeout(() => ok([]), before.length < 4 ? 3500 : 1200))]), disabled);
           if (r !== before) plus.enough = true;
         }
         r = await personalOrder(c, req, q.get('p'), q.get('t'), r, names, topical);
@@ -768,7 +769,9 @@ async function route(req, c) {
     const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
-    const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial || !hasStrongMatch([query, local.corrected], local.results);
+    // Un tema («viajes en el tiempo», «zombies») lo responde el índice: buscarlo por nombre en Cinemeta y TMDB no aporta
+    const needsLive = (local.results.length < LIVE_MIN_RESULTS || local.partial || !hasStrongMatch([query, local.corrected], local.results)) &&
+      !(await Promise.race([topicP, new Promise((ok) => setTimeout(() => ok(0), 400))]));
     const more = needsLive || pending.length > 0 || withVa;
     // wait=<ms> (app 1.9.193): la app muestra todo junto y no quiere esperar los 3 s; lo que tarde más sigue de fondo y
     // queda guardado (índice, memoria) para la próxima vez, igual que antes

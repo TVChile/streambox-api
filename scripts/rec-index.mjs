@@ -192,7 +192,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
 
   // Los 24 más parecidos de cada título (solo los que se pueden ver): gusto + significado + TMDB + misma saga, con más
   // peso para los conocidos y buenos. De a bloques, solo multiplicaciones
-  // Se reparte entre los procesadores (en GitHub, 4): son ~150.000 millones de multiplicaciones (~1 min)
+  // Se reparte entre los procesadores: son ~150.000 millones de multiplicaciones (~10 s)
   const Tn = share(T); for (let i = 0; i < N; i++) fit(Tn, i, D, 1);
   const vis = []; for (let i = 0; i < N; i++) if (flags[i] & 1) vis.push(i);
   const M = vis.length;
@@ -254,24 +254,27 @@ function medianNorm(T, src, votes, d) {
   return (v) => 0.92 * m[v >> 4];
 }
 const pack = (A, list, d) => { const o = new Float32Array(list.length * d); list.forEach((i, a) => o.set(A.subarray(i * d, i * d + d), a * d)); return o; };
-function dots(P, A, i, d, M, w, out, first) {
-  const q = A.subarray(i * d, i * d + d);
-  for (let a = 0, p = 0; a < M; a++, p += d) {
-    let s = 0;
-    for (let k = 0; k < d; k += 4) s += P[p + k] * q[k] + P[p + k + 1] * q[k + 1] + P[p + k + 2] * q[k + 2] + P[p + k + 3] * q[k + 3];
-    out[a] = first ? w * s : out[a] + w * s;
-  }
-}
+// Las multiplicaciones van en WebAssembly con 16 números a la vez (scripts/rec-modelo/dot.wat) y en enteros de 8 bits: en
+// GitHub (2 procesadores) son segundos en vez de ~8 min. out[a] = (sumar ? out[a] : 0) + w · (q × fila a)
+const DOT = 'AGFzbQEAAAABCwFgB39/f39/fX8AAwIBAAUDAQABBwwCAW0CAARkb3RzAAAKwgEBvwEDAn8DewF9AkADQCAHIAJPDQH9DAAAAAAAAAAAAAAAAAAAAAAhCUEAIQgDQCAAIAhq/QAEACEKIAH9AAQAIQsgCSAK/YcBIAv9hwH9ugEgCv2IASAL/YgB/boB/a4B/a4BIQkgAUEQaiEBIAhBEGohCCAIIANJDQALIAUgCf0bACAJ/RsBaiAJ/RsCIAn9GwNqarKUIQwgBgRAIAwgBCoCAJIhDAsgBCAMOAIAIARBBGohBCAHQQFqIQcMAAsLCw==';
+const Q8 = 200; // los vectores de largo 1 pasan a enteros × 200
+const toQ8 = (A, out, at) => { for (let i = 0; i < A.length; i++) out[at + i] = Math.max(-127, Math.min(127, Math.round(A[i] * Q8))); };
 const share = (a) => { const o = new a.constructor(new SharedArrayBuffer(a.byteLength)); o.set(a); return o; };
 // La parte de un procesador: los parecidos de los títulos k, k + of, k + 2·of…
 function simsPart({ N, M, vis, Tn, V, Tv, Vv, g, yr, qual, votes, flags, src, series, nb, sims, simw }, k0, of) {
   const posv = new Int32Array(N).fill(-1); vis.forEach((i, a) => { posv[i] = a; });
   const prior = new Float32Array(M); for (let a = 0; a < M; a++) prior[a] = 0.05 * (qual[vis[a]] / 255) + 0.05 * (votes[vis[a]] / 255);
-  const sc = new Float32Array(M);
+  const { m, dots } = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(DOT, 'base64'))).exports;
+  const atT = 1024, atV = atT + M * D, atOut = Math.ceil((atV + M * S) / 16) * 16;
+  m.grow(Math.ceil((atOut + M * 4) / 65536));
+  const mem = new Int8Array(m.buffer);
+  toQ8(Tv, mem, atT); toQ8(Vv, mem, atV);
+  const sc = new Float32Array(m.buffer, atOut, M);
   for (let i = k0; i < N; i += of) {
     if (!(flags[i] & 1) && votes[i] < 108) continue; // oculto y casi sin votos: nadie parte de ahí
     const wt = src[i] === 2 ? 0.5 : 0.34, ws = src[i] === 2 ? 0.34 : 0.5;
-    dots(Tv, Tn, i, D, M, wt, sc, true); dots(Vv, V, i, S, M, ws, sc, false);
+    toQ8(Tn.subarray(i * D, i * D + D), mem, 0); dots(0, atT, M, D, atOut, wt / (Q8 * Q8), 0);
+    toQ8(V.subarray(i * S, i * S + S), mem, 512); dots(512, atV, M, S, atOut, ws / (Q8 * Q8), 1);
     for (let a = 0; a < M; a++) {
       const j = vis[a];
       let x = sc[a] + prior[a];
