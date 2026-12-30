@@ -72,7 +72,9 @@ export function withFeatures(ix, s) {
     if (i == null) continue;
     if (!h.g?.length) h.g = genresOf(ix, i);
     if (!h.co) h.co = countriesOf(ix, i);
-    h.kid = audience(ix, i) < 0;
+    const who = audience(ix, i);
+    h.kid = who < 0;
+    h.adult = who > 0;
   }
   return s;
 }
@@ -84,8 +86,8 @@ export function withFeatures(ix, s) {
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0 };
-export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS, probe = -1 } = {}) {
+export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0, kid: [0.7, 0.14, 0.1], casa: 0, vec: 4 };
+export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS, probe = -1, crowd = null } = {}) {
   const { n, d, t: T, ids, qual, votes, flags, k: K, sims, simw } = ix;
   const N = ix.core, U = new Float32Array(d), sv = N.sv.v.fill(0);
   let has = 0, used = 0;
@@ -113,10 +115,47 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
   // La fórmula, título por título, está en scripts/rec-modelo/nucleo.c (score): cf y sv recortados, géneros y países, tipo,
   // calidad, conocido, +0,07 a los estrenos y, en un perfil infantil, lo de adultos abajo (la misma regla de `audience`)
   const P = N.score(ga, ca, [K0.cf, K0.guess, cms[0], cms[1], K0.sv, vm, strong, K0.genre, K0.country, tf[0], tf[1], kq, kv, K0.vs, year - 1880,
-    taste.kids ? 1 : 0, taste.kidsOnly ? 1 : 0, 1 << GENRE_BITS.infantiles, ADULT_G, 1 << GENRE_BITS.animadas, 1 << GENRE_BITS.anime]);
+    taste.kids ? 1 : 0, taste.kidsOnly ? 1 : 0, 1 << GENRE_BITS.infantiles, ADULT_G, 1 << GENRE_BITS.animadas, 1 << GENRE_BITS.anime,
+    taste.adultN ? K0.kid[0] / 2 : K0.kid[0], K0.kid[1], K0.kid[2]]);
+  if (crowd) for (const [i, v] of crowd) if (P[i] > -1) P[i] += K0.casa * v; // 5) lo que les gustó a otros hogares de la app
   for (const i of seen) P[i] = -1;
   const parts = probe < 0 ? null : { cf: cf[probe] / cms[ids[probe] & 1], sv: sv[probe] / vm, q: kq * (qual[probe] / 255 - 0.45), v: kv * (votes[probe] / 255), tipo: tf[ids[probe] & 1], publico: taste.kids ? audience(ix, probe) : null, solo: !!taste.kidsOnly, gusto: flags[probe] & 8, fuerza: strong, total: P[probe] };
   return { p: P, has, used, U, parts };
+}
+// LO QUE LES GUSTÓ A LOS DEMÁS HOGARES DE LA APP (30-12): es la señal más cercana que hay (las notas de MovieLens y Amazon
+// son de otro país y otros años). Un hogar = una familia (todos sus perfiles y sus equipos) o un equipo sin familia. Cuenta
+// una película vista en un 60 %, una serie con 2 capítulos o más, o algo en Mi lista. Una vez al día para todos (kv), la
+// cuenta la hace SQLite sobre los estados de los perfiles (una fila por perfil)
+export async function homesTaste(c) {
+  return c.cache.swr('casas:1', 24 * 3600 * 1000, async () => {
+    const { results = [] } = await c.db.prepare(`SELECT COALESCE(f.family_id, d.family_id, p.profile_id) AS hh, p.profile_id AS pid, j.key AS k
+      FROM fam_pstate p LEFT JOIN fam_profiles f ON f.id = p.profile_id LEFT JOIN fam_devices d ON p.profile_id = 'dev:' || d.id
+      JOIN json_each(p.data, '$.hist') j
+      WHERE json_extract(j.value, '$.neg') IS NULL AND (COALESCE(json_extract(j.value, '$.mc'), 0) >= 0.6 OR json_extract(j.value, '$.li') IS NOT NULL
+        OR json_array_length(j.value, '$.es') >= 2 OR json_array_length(j.value, '$.ef') >= 1)`).all();
+    const of = {}, homes = {};
+    for (const r of results) { const n = numOfKey(r.k); of[r.pid] = r.hh; if (n) (homes[r.hh] ||= {})[n] = 1; }
+    return { of, homes: Object.fromEntries(Object.entries(homes).map(([k, v]) => [k, Object.keys(v).map(Number)])) };
+  }).catch((e) => { console.error('[rec] hogares', e.message); return null; });
+}
+// Para un perfil: posición → de 0 a 1, cuánto les gustó a los otros hogares; pesan más los que han visto lo mismo que él.
+// Solo cuenta lo que vieron 2 hogares o más (uno solo no es tendencia y diría qué ve esa familia)
+export function neighbours(ix, H, pid, taste, K0 = WEIGHTS) {
+  if (!H || !K0.casa) return null;
+  const mine = new Set(taste.scored.filter((x) => x.a > 0.5).map((x) => numOfKey(x.k)).filter(Boolean));
+  const own = H.of[pid], got = new Map();
+  let all = 0;
+  for (const [hh, list] of Object.entries(H.homes)) {
+    if (hh === own || hh === pid) continue;
+    let both = 0;
+    for (const n of list) if (mine.has(n)) both++;
+    const w = 1 + (K0.vec * both) / Math.sqrt((mine.size + 2) * (list.length + 2));
+    all += w;
+    for (const n of list) { const i = ix.pos.get(n); if (i == null) continue; const e = got.get(i) || [0, 0]; e[0] += w; e[1]++; got.set(i, e); }
+  }
+  const out = new Map(), top = Math.log2(1 + all);
+  for (const [i, [w, k]] of got) if (k >= 2) out.set(i, Math.log2(1 + w) / top);
+  return out;
 }
 // El catálogo entero de mayor a menor puntaje
 export const ranking = (ix, P) => ix.core.rank(P);
@@ -146,7 +185,7 @@ export async function hydrate(c, ix, list, { disabled, onlyTrusted, unreleased }
 export async function evalProfile(c, n, k, tasteOf, weights = null) {
   const ix = await recIndex(c);
   if (!ix) return { error: 'sin índice' };
-  const row = await c.db.prepare('SELECT data FROM fam_pstate ORDER BY profile_id LIMIT 1 OFFSET ?').bind(n).first();
+  const row = await c.db.prepare('SELECT profile_id, data FROM fam_pstate ORDER BY profile_id LIMIT 1 OFFSET ?').bind(n).first();
   if (!row) return { fin: true };
   const s = JSON.parse(row.data);
   s.hist ||= {}; s.cw ||= []; s.list ||= []; s.q ||= [];
@@ -161,7 +200,10 @@ export async function evalProfile(c, n, k, tasteOf, weights = null) {
   const seen = new Set(Object.keys(hist).map((q) => ix.pos.get(numOfKey(q))).filter((q) => q != null));
   const was = ix.flags[i];
   ix.flags[i] |= VISIBLE; ix.core.flag(i, ix.flags[i]); // aunque hoy no se pueda ver, se mide igual
-  const { p, parts } = scoreAll(ix, t2, seen, { w: { ...WEIGHTS, ...weights }, probe: i });
+  const w = { ...WEIGHTS, ...weights }, H = await homesTaste(c), num = numOfKey(x.k), own = H?.of[row.profile_id];
+  const crowd = neighbours(ix, H, row.profile_id, t2, w);
+  const { p, parts } = scoreAll(ix, t2, seen, { w, probe: i, crowd });
+  if (parts && H) Object.assign(parts, { casa: crowd?.get(i) || 0, casas: Object.entries(H.homes).filter(([hh, l]) => hh !== own && l.includes(num)).length, hogares: Object.keys(H.homes).length });
   const best = Float32Array.from(p).sort().at(-100); // el puntaje del que queda en el lugar 100
   ix.flags[i] = was; ix.core.flag(i, was);
   let place = 1, pop = 1, of = 0, tp = 1, tpop = 1; // tp, tpop: entre los de su tipo (así se ven en las filas)

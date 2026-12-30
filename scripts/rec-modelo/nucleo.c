@@ -73,7 +73,7 @@ void score(int n, const float *cf, const float *sv, const u32 *g, const u16 *co,
     if (kids) {
       u32 m = g[i];
       int who = f & 4 ? 1 : f & 2 ? -1 : f & 16 ? 0 : m & infantil ? -1 : m & adultG ? 1 : (m & animada) && !(m & anime) && !s ? -1 : 0;
-      v += who > 0 ? (only ? -9.0f : -0.7f) : who < 0 ? 0.14f : only ? -0.4f : -0.1f;
+      v += who > 0 ? (only ? -9.0f : -K[21]) : who < 0 ? K[22] : only ? -0.4f : -K[23];
     }
     P[i] = v;
   }

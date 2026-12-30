@@ -37,7 +37,7 @@
 // Pages cada 12 h por instancia. Antes: hasta 9 consultas al buscador. Si nada cambió: 1–2 lecturas y 304.
 import { JOIN_OK, toItems, chileDay, THEMES, nameOf } from './daily.js';
 import { MORE } from './mas.js';
-import { audience, genresOf, hydrate, likeness, numOfKey, ranking, recIndex, scoreAll, similarTo, withFeatures } from './gustos.js';
+import { audience, genresOf, homesTaste, hydrate, likeness, neighbours, numOfKey, ranking, recIndex, scoreAll, similarTo, withFeatures } from './gustos.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { normalize } from './text.js';
 import { etagOf } from './cache.js';
@@ -217,7 +217,7 @@ export function tasteOf(s, now = Date.now()) {
   const add = (m, k, w) => m.set(k, (m.get(k) || 0) + w);
   const inCw = new Set((s.cw || []).map((x) => x.k));
   const scored = [];
-  let mv = 0, sr = 0, strength = 0, kidW = 0, posW = 0;
+  let mv = 0, sr = 0, strength = 0, kidW = 0, posW = 0, kidN = 0, adultN = 0;
   for (const [k, h] of Object.entries(s.hist || {})) {
     const a = affinity(k, h, now, inCw.has(k));
     if (!a) continue;
@@ -232,7 +232,8 @@ export function tasteOf(s, now = Date.now()) {
       strength += w;
       posW += w;
       // De niños: lo dice el índice (edad y géneros, gustos.js); sin él, por los géneros (el anime no cuenta)
-      if (h.kid ?? (gs.some((x) => KIDS.has(x)) && !gs.includes('anime'))) kidW += w;
+      if (h.kid ?? (gs.some((x) => KIDS.has(x)) && !gs.includes('anime'))) { kidW += w; kidN++; }
+      if (h.adult && a >= 0.8) adultN++;
       for (const name of h.pp || []) {
         const key = norm(name);
         const e = pp.get(key) || { w: 0, n: 0, name };
@@ -260,8 +261,11 @@ export function tasteOf(s, now = Date.now()) {
     people: [...pp.values()].filter((e) => e.n >= 2).sort((a, b) => b.w - a.w),
     peopleAll: [...pp.entries()].sort((a, b) => b[1].w - a[1].w).slice(0, 12),
     movieShare: mv + sr ? mv / (mv + sr) : 0.5,
-    kids: posW > 0.5 && kidW / posW >= 0.6, // casi todo lo que le gusta es infantil o animado
-    kidsOnly: posW > 1.5 && kidW / posW >= 0.88, // un perfil de niños de verdad: nada de adultos
+    // Casi todo lo que le gusta es infantil o animado. Pero con 2 o más de adultos vistos con ganas no es un niño: es la
+    // casa entera (30-12: a esos perfiles se les hundían las series de adultos que sí veían)
+    kids: posW > 0.5 && kidW / posW >= 0.6 && adultN < 2,
+    kidsOnly: posW > 1.5 && kidN >= 4 && kidW / posW >= 0.88 && !adultN, // un perfil de niños de verdad: nada de adultos
+    adultN,
     scored,
     strength,
     // De −1 a 1: cuánto le gusta un tema (género o país) comparado con su favorito
@@ -328,7 +332,7 @@ const allThemes = () => (themePool ||= [...THEMES.map((t) => ({ t, key: THEME_KE
 //   themes: las filas por tema, de la que más le conviene a la que menos (no un orden al azar): el valor de una fila es
 //      cuánto le gustarían sus primeros 12 títulos, y baja si ya se le mostró días seguidos o si se repite el tema
 //   need: cuántas filas por tema hay que ordenar de verdad (las demás van detrás, por afinidad)
-export function planFor(ix, pid, s, day, now, prevImp, need = THEMES_HOME + 6) {
+export function planFor(ix, pid, s, day, now, prevImp, need = THEMES_HOME + 6, H = null) {
   const t = tasteOf(withFeatures(ix, s), now);
   const today = dayNum(day);
   const imp = impressionsOf(prevImp, today);
@@ -338,7 +342,7 @@ export function planFor(ix, pid, s, day, now, prevImp, need = THEMES_HOME + 6) {
   for (const [k, h] of Object.entries(s.hist)) if (consumed(k, h) || affinity(k, h, now, inCw.has(k)) < 0) out.add(k);
   const seen = new Set();
   for (const k of out) { const i = ix.pos.get(numOfKey(k)); if (i != null) seen.add(i); }
-  const { p: P } = scoreAll(ix, t, seen, { now, year: Number(day.slice(0, 4)) });
+  const { p: P } = scoreAll(ix, t, seen, { now, year: Number(day.slice(0, 4)), crowd: neighbours(ix, H, pid, t) });
   const S = ix.core.noise(P, Math.floor(rnd() * 4294967296), 0.1);
   for (const [k, n] of imp) { const i = ix.pos.get(numOfKey(k)); if (i != null && S[i] > -1) S[i] = Math.max(-0.9, S[i] - 0.13 * Math.min(4, n)); }
   for (const x of s.list) { const i = ix.pos.get(numOfKey(x.k)); if (i != null && S[i] > -1) S[i] -= 0.25; } // ya lo guardó: no insistir
@@ -447,7 +451,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   if (!base?.length) return null;
   const ix = await recIndex(c);
   if (!ix) return null;
-  const { t, S, R, imp, out, today, personal, rnd, themes } = planFor(ix, pid, s, day, now, prevImp);
+  const { t, S, R, imp, out, today, personal, rnd, themes } = planFor(ix, pid, s, day, now, prevImp, undefined, await homesTaste(c));
   const at = (it) => ix.pos.get(numOfKey(`${it.type}:${it.id}`));
   const shown = new Set(); // lo que ya se ve al comienzo de una fila de arriba
   const rows = []; // { id, type, title, list: posiciones } o { …, items } (las de siempre)

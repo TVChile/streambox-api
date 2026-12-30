@@ -12,7 +12,7 @@
 import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf, themeQuery, themesOf, toItems, withPlus } from './daily.js';
 import { LAND } from './paises.js';
 import { planFor, savedImp, THEME_KEY, THEMES_HOME } from './recomienda.js';
-import { hydrate, recIndex } from './gustos.js';
+import { homesTaste, hydrate, recIndex } from './gustos.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { withEdits } from './edits.js';
 
@@ -191,7 +191,7 @@ export async function morePage(c, page, { state = null, ver = '', pid = '', disa
   // Con perfil (30-12): las filas que siguen en su plan del día (recomienda.js, planFor), cada una ya en el orden de sus
   // gustos y sin nada visto. Sin el índice de gustos o sin nada visto, las de todos
   const ix = state ? await recIndex(c) : null;
-  const plan = ix ? planFor(ix, pid, state, day, Date.now(), await savedImp(c, pid), THEMES_HOME + page * PER_PAGE) : null;
+  const plan = ix ? planFor(ix, pid, state, day, Date.now(), await savedImp(c, pid), THEMES_HOME + page * PER_PAGE, await homesTaste(c)) : null;
   let got = null;
   if (plan?.personal) {
     all = plan.themes.slice(THEMES_HOME).map((x) => ({ t: x.th, top: x.top }));
