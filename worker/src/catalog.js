@@ -185,6 +185,11 @@ export async function crawlStep(c, state) {
     (await db.prepare('SELECT catalog, skip, done FROM crawl').all()).results.map((r) => [r.catalog, r]),
   );
   // Si el índice anterior terminó y venció, se empieza una pasada nueva (las búsquedas, cada 7 días)
+  // 30-12 (CAUSA de miles de títulos populares ocultos: El Padrino, Los Simpson, Breaking Bad, Friends…): la
+  // re-confirmación de los títulos «de confianza» (TRUSTED - 1 → ocultos al terminar) solo tiene sentido si la fuente de
+  // confianza se recorre AQUÍ. Nuve+ sale por nuvecat.js y Netflix/Prime por netmirrorcat.js (que no se repasan enteros
+  // cada día), así que cada 24 h se ocultaban TODOS (~7.400) y volvían de a poco, o nunca
+  const trustedHere = targets.some((t) => isTrusted(c, t.pool.id));
   if (finished && !fresh) {
     const old = Date.now() - SEARCH_REFRESH_MS;
     await db.batch([
@@ -193,7 +198,7 @@ export async function crawlStep(c, state) {
       // Inicio de ciclo: marcar todos los de confianza como "pendientes de re-confirmar" (TRUSTED - 1).
       // trust() los restaura a TRUSTED si siguen en el catálogo (TRUSTED-1 < TRUSTED cumple su condición).
       // Al final del ciclo se degradan los que no fueron re-confirmados.
-      db.prepare('UPDATE titles SET checked = ? WHERE checked >= ? AND checked <= ?').bind(TRUSTED - 1, TRUSTED, TRUSTED + 3),
+      ...(trustedHere ? [db.prepare('UPDATE titles SET checked = ? WHERE checked >= ? AND checked <= ?').bind(TRUSTED - 1, TRUSTED, TRUSTED + 3)] : []),
     ]);
     for (const [k, r] of progress) if (!k.includes('~search~') || (r.done > 0 && r.done < old)) progress.delete(k);
   }
@@ -248,7 +253,7 @@ export async function crawlStep(c, state) {
     // Títulos de confianza no re-confirmados: al inicio del ciclo se marcaron como TRUSTED-1;
     // trust() restauró TRUSTED a los que siguen en el catálogo. Los que quedaron en TRUSTED-1
     // ya no están en ninguna fuente de confianza: se ocultan y entran en la cola normal de verificación.
-    if (!fresh) {
+    if (!fresh && trustedHere) {
       await db.exec(`UPDATE titles SET ok = 0, checked = 0 WHERE ok = 1 AND checked = ${TRUSTED - 1}`);
     }
   }
