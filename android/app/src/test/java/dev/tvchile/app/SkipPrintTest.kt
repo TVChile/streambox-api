@@ -51,6 +51,24 @@ class SkipPrintTest {
         assertTrue("comienzo ${run.start}", run.start in 190..215 || run.start in 340..365)
     }
 
+    // 30-12 (Heidi: la intro dura 80 s y aprendió 26): un hueco sin datos (pausa, carga) o 2,5 s que suenan distinto
+    // en medio de la intro no la cortan; 5 s distintos sí (no se junta la intro con lo que viene después)
+    @Test fun unHuecoNoCortaLaIntro() {
+        val intro = music(7, 80.0)
+        val a = prints(music(1, 20.0), intro, music(2, 60.0))
+        val sinDatos = prints(music(3, 35.0), intro, music(4, 60.0)).also { it.fill(0, 350 + 260, 350 + 300) }
+        val r1 = SkipPrint.commonRun(a, sinDatos, maxShift = 1000)!!
+        assertTrue("con hueco: largo ${r1.length}", r1.length >= 760)
+        val ruido = prints(music(3, 35.0), intro, music(4, 60.0)).also { p ->
+            val n = prints(music(33, 6.0)); for (k in 0 until 25) p[350 + 260 + k] = n[k + 2]
+        }
+        val r2 = SkipPrint.commonRun(a, ruido, maxShift = 1000)!!
+        assertTrue("con ruido: largo ${r2.length}", r2.length >= 760)
+        val otra = prints(music(3, 35.0), music(7, 30.0), music(34, 5.0), music(4, 60.0))
+        val r3 = SkipPrint.commonRun(a, otra, maxShift = 1000)!!
+        assertTrue("dos tramos separados por 5 s: largo ${r3.length}", r3.length in 280..320)
+    }
+
     @Test fun reconoceLaIntroEnElMomento() {
         val introPrint = prints(music(7, 40.0))
         // 4 s del medio de la intro, en otra copia (otro volumen)

@@ -228,6 +228,18 @@ function wants(st, e) {
   return !st.intro.length || !st.credits.length || (st.miss >= 2 && st.intro.length < MAX_PRINTS);
 }
 
+// 30-12 (el usuario: «en Heidi solo avanza un poco siendo que hasta el 1:20 es pura intro»): una intro aprendida de
+// menos de 40 s puede ser solo un pedazo (un hueco en el sonido la cortaba). Mientras sea corta, cada equipo vuelve a
+// comparar con otro capítulo y, si sale una más larga (1,3 veces o más), reemplaza a la corta. Tras 3 comparaciones
+// que no la alargan, se da por buena (hay intros cortas de verdad).
+const SHORT_INTRO = 400; // huellas de 100 ms = 40 s
+const printLen = (h) => Math.floor((String(h || '').length * 3) / 4 / 4);
+const longest = (list) => list.reduce((m, p) => Math.max(m, printLen(p.h)), 0);
+const shortIntro = (st, ser) => {
+  const n = Math.max(longest(st.intro), longest(ser.intro));
+  return n > 0 && n < SHORT_INTRO && (st.grow || 0) < 3;
+};
+
 export async function skipGet(c, q) {
   const id = String(q.get('id') || '');
   const s = Math.max(0, Math.min(200, Number(q.get('s')) || 0));
@@ -269,6 +281,7 @@ export async function skipGet(c, q) {
   // Lo aprendido en cualquier otra temporada de la serie
   for (const p of ser.intro) if (prints.intro.length < MAX_PRINTS + 3 && !prints.intro.includes(p.h)) prints.intro.push(p.h);
   for (const p of ser.credits) if (prints.credits.length < MAX_PRINTS + 3 && !prints.credits.includes(p.h)) prints.credits.push(p.h);
+  prints.intro.sort((x, y) => printLen(y) - printLen(x)); // la más larga primero: si calza, el botón llega más lejos
   if (prints.intro.length || prints.credits.length) out.prints = prints;
   // Sin huella de intro: las semillas para comparar, y si faltan, pedirle una al equipo (si tiene la intro de una base)
   if (!prints.intro.length) {
@@ -278,7 +291,7 @@ export async function skipGet(c, q) {
 
   out.want = wants(st, e);
   // Otro capítulo de la temporada ya escuchado: el equipo compara y manda lo que se repite
-  const needLearn = !st.intro.length || !st.credits.length || st.miss >= 2;
+  const needLearn = !st.intro.length || !st.credits.length || st.miss >= 2 || shortIntro(st, ser);
   const peerE = needLearn ? [...st.eps].reverse().find((x) => x !== e) : undefined;
   if (peerE != null) {
     const fp = await c.cache.get(fpKey(id, s, peerE)).catch(() => null);
@@ -314,6 +327,19 @@ export async function skipPost(c, body) {
     const len = (x.a[1] ?? x.a[0] + minLen) - x.a[0];
     if (len < minLen || len > maxLen) continue;
     if (k === 'intro' && x.a[0] > 20 * 60000) continue;
+    if (k === 'intro' && shortIntro(st, ser)) {
+      const old = Math.max(longest(st.intro), longest(ser.intro));
+      if (printLen(x.h) * 10 >= old * 13) {
+        // Más larga: las cortas eran un pedazo de esta misma intro y se van (también lo aprendido con ellas)
+        st.intro = st.intro.filter((p) => printLen(p.h) >= SHORT_INTRO);
+        ser.intro = ser.intro.filter((p) => printLen(p.h) >= SHORT_INTRO);
+        for (const v of Object.values(st.learned)) if (v?.i && v.i[1] - v.i[0] < SHORT_INTRO * 100) delete v.i;
+        st.grow = 0;
+      } else {
+        st.grow = (st.grow || 0) + 1;
+        continue;
+      }
+    }
     (st.learned[e] ||= {})[short] = x.a;
     if (peer && pair(x.b, maxMs)) (st.learned[peer] ||= {})[short] = x.b;
     const list = st[k];

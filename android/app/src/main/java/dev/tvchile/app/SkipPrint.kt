@@ -229,7 +229,13 @@ object SkipPrint {
         return best
     }
 
-    /** El tramo seguido más largo en que a[i] y b[i+d] suenan igual (con ventana de 2 s para no cortarse por ruido). */
+    /**
+     * El tramo seguido más largo en que a[i] y b[i+d] suenan igual (con ventana de 2 s para no cortarse por ruido).
+     * 30-12 (el usuario: «en Heidi solo avanza un poco siendo que hasta el 1:20 es pura intro»): un rato SIN datos
+     * (pausa, carga, salto: huellas en 0) no corta el tramo, y un rato que suena distinto tampoco si dura 3 s o menos
+     * ([GAP_SLOTS]) y después sigue igual con el mismo corrimiento. Antes un hueco partía la intro en pedazos y quedaba
+     * el más largo (en Heidi, los primeros 26 s de 80).
+     */
     fun runAt(a: IntArray, b: IntArray, d: Int): Run? {
         val i0 = maxOf(0, -d); val i1 = minOf(a.size, b.size - d)
         if (i1 - i0 < 20) return null
@@ -237,22 +243,23 @@ object SkipPrint {
         val hit = BooleanArray(n) { same(a[i0 + it], b[i0 + it + d]) }
         val known = BooleanArray(n) { a[i0 + it] != 0 && b[i0 + it + d] != 0 }
         val w = 20
-        var bestS = -1; var bestE = -1; var s = -1
         var hits = 0; var knowns = 0
-        val inRun = BooleanArray(n)
+        val state = ByteArray(n) // 1 = suena igual, -1 = suena distinto, 0 = sin datos
         for (i in 0 until n) {
             if (hit[i]) hits++; if (known[i]) knowns++
             if (i >= w) { if (hit[i - w]) hits--; if (known[i - w]) knowns-- }
-            inRun[i] = knowns >= 6 && hits * 10 >= knowns * 3 // ≥ 30 % iguales (al azar: 0,25 %)
+            state[i] = if (knowns < 6) 0 else if (hits * 10 >= knowns * 3) 1 else -1 // ≥ 30 % iguales (al azar: 0,25 %)
         }
-        for (i in 0..n) {
-            val on = i < n && inRun[i]
-            if (on && s < 0) s = i
-            if (!on && s >= 0) {
-                if (i - s > bestE - bestS) { bestS = s; bestE = i }
-                s = -1
+        var bestS = -1; var bestE = -1
+        var s = -1; var last = -1; var off = 0
+        fun close() { if (s >= 0 && last + 1 - s > bestE - bestS) { bestS = s; bestE = last + 1 }; s = -1; off = 0 }
+        for (i in 0 until n) {
+            when (state[i].toInt()) {
+                1 -> { if (s < 0) s = i; last = i; off = 0 }
+                -1 -> if (s >= 0 && ++off > GAP_SLOTS) close()
             }
         }
+        close()
         if (bestS < 0) return null
         // La ventana corre el comienzo hacia adelante: se ajustan los bordes a la primera y última huella igual
         var st = maxOf(0, bestS - w)
@@ -262,6 +269,8 @@ object SkipPrint {
         if (en <= st) return null
         return Run(i0 + st, i0 + en + 1, d)
     }
+
+    private const val GAP_SLOTS = 30
 
     /**
      * En el momento: ¿las últimas huellas [live] están dentro de la huella [print]? Devuelve en qué huella de la
