@@ -1377,11 +1377,22 @@ var Vod = (function () {
       offline: ['Sin conexión a internet', 'Revisa tu conexión y vuelve a intentarlo.', 'R-02'] }[kind] || null;
     var logo = $('vCtlLogo');
     var e = $('vErr');
+    // 30-12 (demo «B» elegida por el usuario): todo centrado sobre la imagen desenfocada y oscura, logo por superficie
     e.innerHTML = '<img class="veBg" alt="" src="' + esc($('vArt').src || '') + '"><div class="veShade"></div><div class="veCol">' +
-      (!logo.classList.contains('hidden') && logo.src ? '<img class="veLogo" alt="" src="' + esc(logo.src) + '">' : '') +
+      (!logo.classList.contains('hidden') && logo.src ? '<img class="veLogo" id="veLogo" alt="" src="' + esc(logo.src) + '">' : '') +
       '<div class="veT">' + K[0] + '</div><div class="veX">' + K[1] + '</div>' +
       '<div class="veBtns"><div class="veBtn" id="veRetry">' + svg('retry', 'veIc') + 'Reintentar</div><div class="veBtn" id="veBack">' + svg('back', 'veIc') + 'Volver</div></div>' +
       '<div class="veCode">Código de error: ' + K[2] + '</div></div>';
+    var lg = $('veLogo');
+    if (lg) {
+      var fit = function () {
+        var w0 = lg.naturalWidth, h0 = lg.naturalHeight; if (!w0 || !h0) return;
+        var ratio = w0 / h0, h = Math.sqrt(26000 / ratio), w = h * ratio;
+        if (w > 400) { w = 400; h = w / ratio; } if (h > 120) { h = 120; w = h * ratio; }
+        lg.style.width = Math.round(w) + 'px'; lg.style.height = Math.round(h) + 'px';
+      };
+      if (lg.complete) fit(); else lg.onload = fit;
+    }
     e.classList.remove('hidden'); void e.offsetWidth; e.classList.add('on');
     errIdx = 0; paintErr(); zone = 'err';
   }
