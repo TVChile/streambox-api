@@ -386,6 +386,7 @@ object Prep {
 
     // Si se cortó por otra ficha, queda sin marcar: al volver a esta ficha se sigue (lo ya bajado está en el disco)
     private fun doPrecache(ctx: Context, item: String, r: Ready, start: Double, g: Int) {
+        if (MixPrep.settle(item, 10_000L) { stale(g) }) return // va a partir con la copia de mejor imagen, que ya dejó su comienzo
         try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }) }
         finally { if (stale(g)) precached.remove(item) }
     }

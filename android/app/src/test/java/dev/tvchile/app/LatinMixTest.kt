@@ -42,7 +42,9 @@ class LatinMixTest {
     @Test fun cuandoValeLaPena() {
         val m = LatinMix.sizes("#EXT-X-STREAM-INF:BANDWIDTH=979810,RESOLUTION=1920x802\nx\n#EXT-X-STREAM-INF:BANDWIDTH=16000000,RESOLUTION=3840x2160\ny\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=17095,RESOLUTION=640x360")
         assertEquals(listOf(1080 to 979810, 2160 to 16000000), m)
-        assertTrue(LatinMix.better(1080 to 979810, 1080 to 5500000)); assertTrue(LatinMix.better(720 to 0, 1080 to 0)); assertTrue(!LatinMix.better(1080 to 4000000, 1080 to 5500000))
+        // Medido de verdad (30-12): Volver al Futuro (NetMirror 540p) sí; Matilda (NetMirror 1080p 2 Mb/s contra 1,7) no; El Exorcista sí
+        assertTrue(LatinMix.better(540 to 930_000, 1080 to 2_300_000)); assertTrue(!LatinMix.better(1080 to 2_000_000, 1080 to 1_700_000)); assertTrue(LatinMix.better(720 to 1_200_000, 1080 to 2_200_000))
+        assertTrue(!LatinMix.better(720 to 2_500_000, 1080 to 2_200_000)); assertTrue(!LatinMix.better(720 to 0, 1080 to 2_000_000))
     }
 
     /** Con copias de verdad: -Pmezcla="<lista latina>|<referer>|<agente>|<lista inglesa>|<segundos esperados>" (decodifica con ffmpeg). */
@@ -63,7 +65,10 @@ class LatinMixTest {
         VoiceDirect.decoder = { s, pcm -> ff(adts(s.csd, s.count, s::frame), pcm) }
         val (lat, ref, ua, en, want) = p.split('|')
         val log = ArrayList<String>(); val t = System.currentTimeMillis()
-        val off = LatinMix.offset(LatinMix.open(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(if (ref.isEmpty()) emptyMap() else mapOf("Referer" to ref)))), LatinMix.open(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)), System.getProperty("mezclaPar")?.toIntOrNull() ?: 3) { log += it }
+        val off = LatinMix.offset(LatinMix.open(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(if (ref.isEmpty()) emptyMap() else mapOf("Referer" to ref, "Cookie" to "hd=on")))), LatinMix.open(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA), english = true)), System.getProperty("mezclaPar")?.toIntOrNull() ?: 3) { log += it }
+        val t1 = System.currentTimeMillis()
+        val x = LatinMix.real(LatinMix.Copy(lat, OkDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(if (ref.isEmpty()) emptyMap() else mapOf("Referer" to ref, "Cookie" to "hd=on"))), 2160, 3); val y = LatinMix.real(LatinMix.Copy(en, OkDataSource.Factory().setUserAgent(CineCalidad.UA)), 1080, 3)
+        log += "latina $x, inglesa $y, gana ${x != null && y != null && LatinMix.better(x, y)}, ${System.currentTimeMillis() - t1} ms"
         println("MEZCLA $off · $log · ${System.currentTimeMillis() - t} ms")
         assertEquals(want.toDouble(), off, 0.12)
     }
@@ -188,6 +193,15 @@ class LatinMixTest {
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAdelante() = mezcla(900, false)
     @Test fun imagenDeUnaYSonidoDeOtraCorridoAtras() = mezcla(-1900, false)
     /** 29-12 (GOAT): el servidor de la copia responde 502 a ratos; se insiste y no se toma por internet lento. */
+    // Lo que se compara es lo que el video ES, no lo que dice la lista: aquí dice 3840x2160 y 9 Mb/s
+    @Test fun mideDeVerdad() {
+        val body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=3840x2160\nlista.m3u8\n".toByteArray()
+        val srv = Srv { path, out, s -> if (path.endsWith("todo.m3u8")) send(out, s, "application/vnd.apple.mpegurl", body) else if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) }
+        try {
+            val (h, bps) = LatinMix.real(LatinMix.Copy("http://127.0.0.1:${srv.port}/todo.m3u8", OkDataSource.Factory().setAllowCrossProtocolRedirects(true)), 2160, 3)!!
+            assertEquals(36, h); val real = segs.sumOf { it.size } * 8 / 60; assertTrue("peso $bps, real $real", bps in real / 2..real * 2)
+        } finally { srv.close() }
+    }
     @Test fun insisteConLos502() {
         val n = java.util.concurrent.atomic.AtomicInteger()
         val main = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080\nlista.m3u8\n".toByteArray()
@@ -199,7 +213,10 @@ class LatinMixTest {
         try { assertTrue(LatinMix.speed(LatinMix.Copy("http://127.0.0.1:${srv.port}/master.m3u8", OkDataSource.Factory()), 0.1) > 0) } finally { LatinMix.pauseMs = was; srv.close() }
     }
     /** Encontrada mientras se miraba la ficha: al tocar Reproducir se parte de una con ella (sin pedir nada a la API). */
-    @Test fun parteDeUnaConLaMejorImagen() {
+    @Test fun parteDeUnaConLaMejorImagen() = deUna(0)
+    /** Se tocó Reproducir antes de que terminara de calzarla: se la espera y parte igual de una con ella (30-12). */
+    @Test fun seEsperaALaMejorImagen() = deUna(1_500)
+    private fun deUna(tarda: Long) {
         var port = 0
         val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
         port = srv.port
@@ -208,7 +225,7 @@ class LatinMixTest {
             org.robolectric.shadows.ShadowLog.reset()
             shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
             val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
-            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""))
+            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""), tarda)
             assertTrue("sin wifi en la prueba", MixPrep.on(ctx))
             val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
             val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()

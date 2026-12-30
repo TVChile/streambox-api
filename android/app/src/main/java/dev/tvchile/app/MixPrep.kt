@@ -41,6 +41,8 @@ object MixPrep {
     private val hosts = ConcurrentHashMap<String, Pair<java.lang.ref.WeakReference<Activity>, JSONObject>>()
     /** El reproductor dice si le sobra lo guardado; con la ficha a la vista no hay nada sonando. */
     @Volatile var playerCalm = false
+    // Se tocó Reproducir y se la está esperando: todavía no suena nada, puede usar todo el internet
+    @Volatile private var waiting = false
 
     /** Encendida, con wifi o cable, y sin haberse devuelto 2 veces en un día. */
     fun on(ctx: Context) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("mixLatino", true) && VideoStart.unmetered(ctx) &&
@@ -68,7 +70,7 @@ object MixPrep {
         jobs.values.filter { !it.task.isDone }.forEach { it.dead.set(true); it.task.cancel(true) }
         val job = Job(r.url, FutureTask(Callable {
             var ok: Got? = null; var why: String? = null
-            try { find(a, item, req, lat, null, steps, ok = { seen() || playerCalm }, stop = { dead.get() || a.isFinishing || a.isDestroyed }, window = seen).also { ok = it } }
+            try { find(a, item, req, lat, null, steps, ok = { seen() || playerCalm || waiting }, stop = { dead.get() || a.isFinishing || a.isDestroyed }, window = seen).also { ok = it } }
             catch (e: Throwable) { why = e.message ?: e.javaClass.simpleName; throw e }
             finally { if (!dead.get()) report(a, ok, why, steps, t0, true, req, lat) }
         }), dead)
@@ -85,7 +87,23 @@ object MixPrep {
 
     /** Al tocar Reproducir: la copia mejor ya calzada, o null. */
     fun ready(item: String): Got? = jobs[item]?.let { fresh(it) }
-    internal fun put(item: String, g: Got) { jobs[item] = Job(g.latin.url, FutureTask(Callable { g }).also { it.run() }) } // pruebas
+    /** Al tocar Reproducir antes de que termine: se la espera un poco para partir de una con ella (30-12, el usuario: «que ya se abra con
+     *  la calidad buena, no que después cambie»). Bloquea. */
+    fun await(item: String, ms: Long): Got? {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (jobs[item] == null && hosts.containsKey(item) && end - SystemClock.elapsedRealtime() > ms - 200) Thread.sleep(20)
+        val j = jobs[item] ?: return null
+        waiting = true
+        try { j.task.get((end - SystemClock.elapsedRealtime()).coerceAtLeast(1), java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { if (e is InterruptedException) throw e } finally { waiting = false }
+        return fresh(j)
+    }
+    /** El comienzo de la latina no le quita el internet mientras se decide. true = ya hay copia mejor (la latina no hace falta). */
+    fun settle(item: String, ms: Long, stop: () -> Boolean): Boolean {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (jobs[item]?.task?.isDone == false && SystemClock.elapsedRealtime() < end && !stop()) Thread.sleep(50)
+        return ready(item) != null
+    }
+    internal fun put(item: String, g: Got, afterMs: Long = 0) { jobs[item] = Job(g.latin.url, FutureTask(Callable { if (afterMs > 0) Thread.sleep(afterMs); g }).also { t -> if (afterMs > 0) Bg.thread("mejor-imagen") { t.run() } else t.run() }) } // [afterMs]: pruebas
     fun forget(item: String) { jobs.remove(item)?.let { it.dead.set(true); it.task.cancel(true) } }
     /** Lo que se está buscando (o ya se supo) para esta misma copia latina; null si nadie la buscó. Bloquea. Lanza lo que dijo. */
     fun join(item: String, latinUrl: String): Got? {
@@ -106,7 +124,8 @@ object MixPrep {
      * [window]: ¿se puede abrir la página escondida? Lanza [LatinMix.No] si nadie la tiene mejor o no calza.
      */
     fun find(a: Activity, item: String, req: JSONObject, lat: Latin, had: Pair<Int, Int>?, steps: MutableList<String>, ok: () -> Boolean, stop: () -> Boolean, window: () -> Boolean = { true }): Got {
-        val weak = LiveLight.weakDevice(a); val uhd = uhd(a); val top = if (uhd) 2160 else 1080
+        // Con la ficha a la vista no hay nada sonando: también en un equipo débil todo a la vez (de a uno tardaba más de 1 min)
+        val weak = LiveLight.weakDevice(a) && a is PlayerActivity; val uhd = uhd(a); val top = if (uhd) 2160 else 1080
         NetMirror.init(a.applicationContext)
         val t0 = SystemClock.elapsedRealtime()
         fun http(ua: String, h: Map<String, String>) = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(h).setGate(1)
@@ -116,8 +135,9 @@ object MixPrep {
         fun <T> FutureTask<T>.out(): T = try { if (weak) run(); get() } catch (e: ExecutionException) { throw e.cause ?: e }
 
         val opened = go { LatinMix.open(latin) }
-        val mine = had ?: LatinMix.sizes(LatinMix.master(latin)).maxByOrNull { it.first } ?: throw LatinMix.No("no se sabe la calidad de la latina")
-        steps += "tenía ${mine.first}p ${mine.second / 1000} kb/s"
+        val measured = go { LatinMix.real(latin, 2160, if (weak) 1 else 3) }
+        val mine by lazy { (measured.out() ?: throw LatinMix.No("no se pudo medir la copia latina")).let { if (had != null && had.first > 0) had.first to it.second else it }
+            .also { steps += "tenía ${it.first}p ${it.second / 1000} kb/s de verdad" } }
 
         val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
@@ -133,20 +153,25 @@ object MixPrep {
         fun attempt(who: String, t: FutureTask<Cand?>): Got? {
             val c = try { t.out() } catch (e: Exception) { if (stop()) throw e; bad(who, if (e is NetMirror.NotFound) "no tiene este título" else "no responde"); steps += "$who: ${e.message?.take(90)}"; return null }
             if (c == null) { bad(who, "no tiene este título"); steps += "$who: sin video"; return null }
-            val hs = LatinMix.sizes(c.master); val best = hs.filter { it.first <= top + 8 }.maxByOrNull { it.first } ?: (0 to 0)
-            steps += "${c.name} ${hs.map { it.first }.sorted()} (${(SystemClock.elapsedRealtime() - t0) / 1000} s)"
-            if (!LatinMix.better(mine, best)) { steps += "${c.name}: no mejora ${mine.first}p"; bad(who, "no se ve mejor"); return null }
+            val hs = LatinMix.sizes(c.master); val said = hs.filter { it.first <= top + 8 }.maxByOrNull { it.first } ?: (0 to 0)
             val en = LatinMix.Copy(c.url, gate(http(c.ua, c.headers)), english = true)
+            val best = try { LatinMix.real(en, top, if (weak) 1 else 3) } catch (e: Exception) { if (stop()) throw e; null }
+            steps += "${c.name} ${hs.map { it.first }.sorted()} (${(SystemClock.elapsedRealtime() - t0) / 1000} s)"
+            if (best == null) { steps += "${c.name}: no se pudo medir"; bad(who, "no se pudo medir"); return null }
+            val had1 = try { mine } catch (e: LatinMix.No) { steps += e.message!!; throw e }
+            steps += "${c.name} ${best.first}p ${best.second / 1000} kb/s de verdad"
+            if (!LatinMix.better(had1, best)) { steps += "${c.name}: no mejora"; bad(who, "no se ve mejor (${best.first}p ${mb(best.second)}, la latina ${had1.first}p ${mb(had1.second)})"); return null }
             // El internet de la casa tiene que alcanzar con holgura para el 1080p más la copia latina
-            val need = if (best.second > 0) minOf(MIN_MBPS, best.second * 1.4e-6 + 0.8) else MIN_MBPS
+            val need = if (best.second > 0) minOf(MIN_MBPS, best.second * 1.6e-6 + 1.0) else MIN_MBPS
             try {
                 val x = opened.out(); val y = LatinMix.open(en)
                 val off = shift(a, req, lat, x, y, c.name, key, weak, steps) { shared.out() }
                 // Después de calzar, no a la vez: compitiendo con esas bajadas daba 3 Mb/s en un internet que alcanza (La Bella y la Bestia)
-                val mbps = LatinMix.speed(en, need); steps += "${mbps.toInt()} Mb/s"
+                val mbps = HostSpeed.known(c.url)?.let { it / 1e6 }?.takeIf { it >= need } ?: LatinMix.speed(en, need); steps += "${mbps.toInt()} Mb/s"
                 if (mbps < need) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")
-                MasterTrim.startAt[c.url] = 6_500_000L // parte en 1080p
-                return Got(lat, c.url, c.headers, c.ua, c.name, best.first, off, "")
+                startHigh(c.url, hs)
+                steps += "listo en ${(SystemClock.elapsedRealtime() - t0) / 1000.0} s"
+                return Got(lat, c.url, c.headers, c.ua, c.name, minOf(best.first, said.first), off, "")
             } catch (e: Exception) { steps += "${c.name}: ${e.message?.take(90)}"; if (stop()) throw e; bad(who, if (e is LatinMix.No) (e.message ?: "no calza") else "no responde") }
             return null
         }
@@ -177,17 +202,24 @@ object MixPrep {
         catch (e: LatinMix.No) { if (e.final) keep(saved, req, lat, x, local, id, NO + (e.message ?: "no calza"), key); throw e }
     }
 
-    /** Dos copias ya conocidas del mismo título (la latina que suena y otra en inglés): cuánto va corrida la inglesa (ms) y sus calidades. */
-    fun pair(a: Activity, req: JSONObject, lat: Latin, en: Latin, ok: () -> Boolean): Pair<Long, List<Pair<Int, Int>>> {
+    /** Dos copias ya conocidas del mismo título (la latina que suena y otra en inglés): cuánto va corrida la inglesa (ms) y si se ve mejor. */
+    fun pair(a: Activity, req: JSONObject, lat: Latin, en: Latin, ok: () -> Boolean): Pair<Long, Boolean> {
         val weak = LiveLight.weakDevice(a)
         fun copy(l: Latin, english: Boolean) = LatinMix.Copy(l.url, VoiceScout.gate(VideoStart.wrap(a, OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers).setGate(1)), ok), if (english) null else SpaPick.known(l.url) ?: l.audio, english)
         val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
         val e = copy(en, true); val other = FutureTask(Callable { LatinMix.open(e) }).also { t -> Bg.thread("mejor-imagen") { t.run() } }
         val x = LatinMix.open(copy(lat, false)); val y = try { other.get() } catch (z: ExecutionException) { throw z.cause ?: z }
         val off = shift(a, req, lat, x, y, en.sourceId ?: en.source ?: "otra", key, weak, ArrayList()) { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, x), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
-        return off to LatinMix.sizes(LatinMix.master(e))
+        val l = copy(lat, false); val had = FutureTask(Callable { LatinMix.real(l, 2160, if (weak) 1 else 3) }).also { t -> Bg.thread("mejor-imagen") { t.run() } }
+        val best = LatinMix.real(e, 1080, if (weak) 1 else 3); val mine = runCatching { had.get() }.getOrNull()
+        val win = best != null && mine != null && LatinMix.better(mine, best)
+        if (win) startHigh(en.url, LatinMix.sizes(LatinMix.master(e)))
+        return off to win
     }
 
+    /** Parte en 1080p aunque la lista declare de más (El Exorcista decía 6,0 Mb/s y partía en 720p). */
+    private fun startHigh(url: String, declared: List<Pair<Int, Int>>) { MasterTrim.startAt[url] = maxOf(6_500_000L, (declared.filter { it.first <= 1088 }.maxOfOrNull { it.second } ?: 0) + 1L) }
+    private fun mb(bps: Int) = "%.1f Mb/s".format(java.util.Locale.ROOT, bps / 1e6)
     private fun shareKey(req: JSONObject, lat: Latin, x: LatinMix.Opened) = "${if (req.has("season")) "series" else "movie"}/${req.optString("path").substringAfterLast('/')}${if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else ""}|${lat.sourceId ?: Uri.parse(lat.url).host}|${x.dur.toInt()}"
     private fun keep(p: android.content.SharedPreferences, req: JSONObject, lat: Latin, x: LatinMix.Opened, local: String, id: String, v: String, key: String) {
         p.edit().putString(local, v).apply()

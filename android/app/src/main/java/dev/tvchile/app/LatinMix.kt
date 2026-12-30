@@ -35,7 +35,7 @@ import kotlin.math.sqrt
 /**
  * Prueba (29-12, idea del usuario: «usar el video en inglés y el audio español de otra fuente»): el video de una copia en inglés
  * de mejor imagen con el sonido latino de la copia que ya suena. Aquí se calcula cuánto va corrida una respecto de la otra: la
- * música y los efectos son los mismos en los dos idiomas, así que se comparan pedazos de sonido de tres partes de la película
+ * música y los efectos son los mismos en los dos idiomas, así que se comparan pedazos de sonido de varias partes de la película
  * (cuándo sube cada tono, 50 veces por segundo). Si los tres dicen lo mismo, calzan de principio a fin; si no (otra versión,
  * otra velocidad), no se mezclan. Medido con Matrix, El origen, Duna 2, Shrek y El caballero oscuro: diferencia fija (±0,1 s).
  */
@@ -233,17 +233,22 @@ object LatinMix {
         }
         // Votan varias partes (29-12: Matilda y X-Men se descartaban por UNA escena casi sin música): vale la hora en que caen al
         // menos dos, y la suma de lo que se parecen tiene que ser clara. Que dos coincidan por azar a ±0,3 s es 1 en 50
+        // 30-12 (el usuario: «yo esperaba que fuera instantáneo»): primero dos partes alejadas A LA VEZ. Si las dos son claras y caen
+        // en la misma hora, nada cambió entre medio: listo (la mitad de lo que se bajaba y en una sola vuelta)
         val got = ArrayList<Part>()
+        fun clear(p: Part) = p.s >= 7 && p.s >= p.z * 1.5
         fun agree(): List<Part> = got.map { p -> got.filter { abs(it.off - p.off) <= 0.3 && it.s >= 4 } }.maxByOrNull { l -> l.sumOf { it.s } }.orEmpty()
         fun done(): Boolean = agree().let { l -> l.size >= 3 && l.sumOf { it.s } >= 14 }
-        got += at(PLACES[0], null)
-        if (got[0].s >= 6.5 && got[0].s >= got[0].z * 1.4) got += PLACES.slice(1..2).map { p -> go { at(p, got[0].off) } }.map { out(it) }
-        else {
-            // La primera no fue clara: las demás buscan por su cuenta; y si duran distinto, puede ir corrida lo que duran de más
-            val wide = if (gap > 12) minOf(gap + 12, 160.0) else 15.0
-            if (wide > 15) got[0] = at(PLACES[0], null, wide)
-            got += PLACES.slice(1..2).map { p -> go { at(p, null, wide) } }.map { out(it) }
+        got += listOf(PLACES[0], PLACES[2]).map { p -> go { at(p, null) } }.map { out(it) }
+        if (got.all(::clear)) {
+            if (abs(got[0].off - got[1].off) <= 0.3) return got.sumOf { it.off * it.s } / got.sumOf { it.s }
+            if (abs(got[0].off - got[1].off) > 0.6) throw No("cambia a lo largo de la película", true)
         }
+        val c = got.filter(::clear).maxByOrNull { it.s }
+        if (c == null && gap > 12) { // ninguna clara: puede ir corrida lo que duran de más
+            val wide = minOf(gap + 12, 160.0); got.clear()
+            got += PLACES.slice(0..2).map { p -> go { at(p, null, wide) } }.map { out(it) }
+        } else got += at(PLACES[1], c?.off)
         if (!done()) { val near = agree().takeIf { it.size >= 2 }?.map { it.off }?.average(); got += PLACES.slice(3..4).map { p -> go { at(p, near) } }.map { out(it) } }
         val l = agree()
         if (l.size < 3 || l.sumOf { it.s } < 14) {
@@ -285,8 +290,58 @@ object LatinMix {
     fun sizes(master: String): List<Pair<Int, Int>> = master.lineSequence().filter { it.startsWith("#EXT-X-STREAM-INF") }.mapNotNull { l ->
         SIZE.find(l)?.let { tall(it.groupValues[1].toInt(), it.groupValues[2].toInt()) to (BPS.find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0) } }.toList()
     fun tall(w: Int, h: Int) = maxOf(h, w * 9 / 16)
-    /** ¿Vale la pena? Más imagen, o la misma con al menos el doble de peso (hay copias latinas «1080p» de 1 Mb/s que se ven lavadas). */
-    fun better(had: Pair<Int, Int>, other: Pair<Int, Int>) = other.first >= had.first + 200 || (other.first >= had.first - 30 && had.second > 0 && other.second >= had.second * 2)
+    /**
+     * ¿Se ve mejor de verdad? Las dos MEDIDAS con [real] (alto de la imagen, bits por segundo). 30-12 (el usuario: «muchas veces VidRock
+     * se ve peor que la fuente reemplazada»): se comparaba lo que declara cada lista, y es falso: NetMirror dice «1080p 1 Mb/s» para
+     * todo (Matilda: 2 Mb/s de verdad y se ve mejor; Volver al Futuro: 540p) y VidRock dice 5,8 y da 2,2. Más imagen vale solo si
+     * además trae más peso; con la misma imagen, el doble.
+     */
+    fun better(had: Pair<Int, Int>, other: Pair<Int, Int>): Boolean = had.first > 0 && had.second > 0 && other.second > 0 &&
+        ((other.first >= had.first * 1.3 && other.second >= had.second * 1.4) || (other.first >= had.first * 0.97 && other.second >= had.second * 2.0))
+
+    /** La mejor calidad de la copia (hasta [top]) medida de verdad: alto de la imagen según el video mismo y bits por segundo según lo que
+     *  pesan trozos de toda la película. Solo pregunta tamaños y lee el comienzo de un trozo (~0,2 MB). null = no se pudo. */
+    fun real(c: Copy, top: Int, par: Int): Pair<Int, Int>? {
+        val m = list(c, Uri.parse(c.url)); var said = 0
+        val p = (if (m is HlsMultivariantPlaylist) {
+            val vs = m.variants.filter { it.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 }
+            val v = vs.filter { tall(it.format.width, it.format.height) <= top + 8 }.maxByOrNull { tall(it.format.width, it.format.height) * 100_000_000L + it.format.bitrate } ?: vs.minByOrNull { it.format.bitrate } ?: return null
+            said = tall(v.format.width, v.format.height); list(c, v.url)
+        } else m) as? HlsMediaPlaylist ?: return null
+        val n = p.segments.size; if (n < 8) return null
+        fun spec(g: HlsMediaPlaylist.SegmentBase, len: Long = g.byteRangeLength) = DataSpec.Builder().setUri(UriUtil.resolveToUri(p.baseUri, g.url)).setPosition(g.byteRangeOffset).setLength(if (len >= 0) len else C.LENGTH_UNSET.toLong()).build()
+        fun <T> go(f: () -> T) = java.util.concurrent.FutureTask(java.util.concurrent.Callable { runCatching { f() }.getOrNull() }).also { t -> if (par <= 1) t.run() else Bg.thread("mejor-imagen") { t.run() } }
+        val picks = (1..8).map { p.segments[n * it / 9] }.distinct()
+        val high = go { val g = picks[picks.size / 2]; val i = g.initializationSegment
+            if (i != null) sps(insist { DataSourceInputStream(c.sources.createDataSource(), spec(i)).use { it.readBytes() } }, false) else {
+                var b = insist { val s = c.sources.createDataSource(); try { s.open(spec(g)); val o = ByteArray(188 * 1024); var at = 0; while (at < o.size) { val r = s.read(o, at, o.size - at); if (r < 0) break; at += r }; o.copyOf(at) } finally { runCatching { s.close() } } }
+                g.fullSegmentEncryptionKeyUri?.let { u -> val k = keys.getOrPut(UriUtil.resolve(p.baseUri, u)) { bytes(c, DataSpec.Builder().setUri(UriUtil.resolve(p.baseUri, u)).build()) }
+                    b = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding").apply { init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(k, "AES"), javax.crypto.spec.IvParameterSpec(g.encryptionIV?.let { iv(it) } ?: ByteArray(16))) }.doFinal(b, 0, b.size / 16 * 16) }
+                sps(b, true) } }
+        val sizes = picks.map { g -> g to go { if (g.byteRangeLength > 0) g.byteRangeLength else insist { val s = c.sources.createDataSource(); try { s.open(spec(g)) } finally { runCatching { s.close() } } } } }
+            .mapNotNull { (g, t) -> t.get()?.takeIf { it > 0 }?.let { it to g.durationUs } }
+        if (sizes.size < 4) return null
+        val h = high.get() ?: said; if (h <= 0) return null
+        return h to (sizes.sumOf { it.first } * 8e6 / sizes.sumOf { it.second }).toInt()
+    }
+
+    /** El alto (en 16:9) que dice el video mismo (H.264): lo que la lista declara puede ser mentira. */
+    internal fun sps(b: ByteArray, ts: Boolean): Int? {
+        fun parse(d: ByteArray, at: Int): Int? = runCatching { androidx.media3.container.NalUnitUtil.parseSpsNalUnit(d, at, d.size).let { tall(it.width, it.height) } }.getOrNull()?.takeIf { it in 16..5000 }
+        if (!ts) {
+            val k = "avcC".toByteArray(); val at = (0..b.size - 16).firstOrNull { i -> k.indices.all { b[i + it] == k[it] } } ?: return null
+            return parse(b.copyOfRange(at + 12, b.size), 0)
+        }
+        val by = HashMap<Int, java.io.ByteArrayOutputStream>(); var i = (0 until minOf(188, b.size)).firstOrNull { o -> (0..3).all { o + it * 188 < b.size && b[o + it * 188] == 0x47.toByte() } } ?: return null
+        while (i + 188 <= b.size) {
+            val pid = (b[i + 1].toInt() and 0x1f shl 8) or (b[i + 2].toInt() and 0xff); val af = b[i + 3].toInt() shr 4 and 3
+            val from = i + 4 + if (af and 2 != 0) 1 + (b[i + 4].toInt() and 0xff) else 0
+            if (af and 1 != 0 && from < i + 188) by.getOrPut(pid) { java.io.ByteArrayOutputStream() }.write(b, from, i + 188 - from)
+            i += 188
+        }
+        for (o in by.values) { val d = o.toByteArray(); for (x in 0 until d.size - 8) if (d[x].toInt() == 0 && d[x + 1].toInt() == 0 && d[x + 2].toInt() == 1 && d[x + 3].toInt() and 0x9f == 7) parse(d, x + 3)?.let { return it } }
+        return null
+    }
     private val SIZE = Regex("RESOLUTION=(\\d+)x(\\d+)")
     private val BPS = Regex("[:,]BANDWIDTH=(\\d+)")
 }
