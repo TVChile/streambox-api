@@ -905,10 +905,26 @@ var Vod = (function () {
       return Api.get(Api.url('/v1/skip?id=' + d.id + q + '&dur=' + dur), 12000);
     }).then(JSON.parse).then(function (o) {
       if (me !== my) return;
-      var sc = [];
-      (o.scenes || []).forEach(function (x) { var v = span(x); if (v && v.e != null) sc.push(v); });
-      skipInfo = { intro: span(o.intro), recap: span(o.recap), credits: span(o.credits), scenes: sc };
+      setSkip(o);
+      // 30-12: theintrodb le niega a la API; desde la TV responde. Si la API lo pide (`ask`), se le pregunta aquí y se
+      // le manda la respuesta (queda guardada para todos y vuelve recalculada)
+      if (!/^https:\/\/api\.theintrodb\.org\//.test(o.ask || '')) return;
+      Api.get(o.ask, 8000).then(function (txt) {
+        if (me !== my || !txt || txt.length > 60000) return;
+        var body = { id: d.id, dur: dur, tidb: JSON.parse(txt) };
+        if (isSeries()) { body.s = req.season; body.e = req.episode; } else body.m = 1;
+        var x = new XMLHttpRequest();
+        x.open('POST', Api.url('/v1/skip'), true); x.timeout = 12000;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.onload = function () { try { var o2 = JSON.parse(x.responseText); if (me === my && o2 && o2.v) setSkip(o2); } catch (e) {} };
+        x.send(JSON.stringify(body));
+      }).catch(function () {});
     }).catch(function () {});
+  }
+  function setSkip(o) {
+    var sc = [];
+    (o.scenes || []).forEach(function (x) { var v = span(x); if (v && v.e != null) sc.push(v); });
+    skipInfo = { intro: span(o.intro), recap: span(o.recap), credits: span(o.credits), scenes: sc };
   }
   function checkSkip() {
     if (!loaded || !cur) return;

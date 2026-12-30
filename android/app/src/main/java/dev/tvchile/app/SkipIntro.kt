@@ -355,8 +355,33 @@ class SkipIntro(
                 val o = c.inputStream.bufferedReader().use { JSONObject(it.readText()) }
                 c.disconnect()
                 apply(o)
+                askHome(o.optString("ask"))
             }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    // 30-12: theintrodb le niega a la API (límite de las direcciones de Cloudflare) y desde la casa responde. Si la API
+    // lo pide (`ask`), se le pregunta desde aquí y se le manda la respuesta: queda guardada para todos y vuelve recalculada
+    private fun askHome(url: String) {
+        if (!url.startsWith("https://api.theintrodb.org/")) return
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.setRequestProperty("Accept", "application/json")
+            if (c.responseCode != 200) { c.disconnect(); return }
+            val t = c.inputStream.bufferedReader().use { it.readText() }
+            c.disconnect()
+            if (t.length > 60_000) return
+            val body = JSONObject().put("id", id).put("dur", durMs / 1000).put("tidb", JSONObject(t))
+            if (movie) body.put("m", 1) else body.put("s", season).put("e", episode)
+            val p = URL("${api.trimEnd('/')}/v1/skip?key=${URLEncoder.encode(key, "UTF-8")}").openConnection() as HttpURLConnection
+            p.requestMethod = "POST"; p.doOutput = true; p.connectTimeout = 8000; p.readTimeout = 12000
+            p.setRequestProperty("Content-Type", "application/json")
+            p.outputStream.use { it.write(body.toString().toByteArray()) }
+            val o = p.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            p.disconnect()
+            if (o.has("v")) apply(o)
+        }
     }
 
     internal fun apply(o: JSONObject) {
