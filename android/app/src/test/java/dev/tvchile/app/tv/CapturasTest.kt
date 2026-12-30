@@ -391,6 +391,9 @@ class CapturasTest {
     // 1.9.211: pantalla de error del reproductor (demo «Error A» elegida por el usuario)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvErrorReproducir() = capturaError("tv-error-reproducir")
+    // 30-12: demos del diseño de TV (el usuario: «haz mejor ese»)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvErrorDemos() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.tvLook = l; capturaError("tv-error-demo-$l") }; dev.tvchile.app.ErrorScreen.tvLook = "" }
 
     // 1.9.279 (el usuario con foto: «el diseño es más grande que la pantalla»): celular en modo TV, pantalla baja y letra
     // muy grande: el bloque se achica entero y entra con aire arriba y abajo
