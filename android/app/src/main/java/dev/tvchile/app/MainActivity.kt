@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
                 if (row != null) dev.tvchile.app.tv.CwReorder.start(this, row, c.id) { render() }
             })
         },
+        // 30-12 (como Netflix): manteniendo el dedo en cualquier título, su hoja rápida sin entrar a la ficha
+        onLong = { c -> dev.tvchile.app.phone.QuickSheet.open(this, c, changed = { render() }) },
     )
     private lateinit var loading: ProgressBar
     private lateinit var empty: TextView
@@ -71,8 +73,10 @@ class MainActivity : ComponentActivity() {
         rows = findViewById(R.id.rows)
         rows.layoutManager = LinearLayoutManager(this)
         rows.adapter = adapter
+        // 30-12 (fluidez): la lista ocupa la pantalla, no anima cambios y guarda 4 filas armadas fuera de la vista
+        rows.setHasFixedSize(true); rows.itemAnimator = null; rows.setItemViewCacheSize(4)
         // 02-12: barra de abajo única (PhoneNav): Inicio (esta pantalla) primero; tocarlo de nuevo sube al principio
-        dev.tvchile.app.phone.PhoneNav.attach(this, dev.tvchile.app.phone.PhoneNav.Tab.HOME) { rows.smoothScrollToPosition(0) }
+        dev.tvchile.app.phone.PhoneNav.attach(this, dev.tvchile.app.phone.PhoneNav.Tab.HOME) { toTop() }
         topBar()
         NetMirror.init(this)
         NetMirror.warmUp()
@@ -109,7 +113,7 @@ class MainActivity : ComponentActivity() {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) used = true
         return super.dispatchKeyEvent(event)
     }
-    override fun onDestroy() { dev.tvchile.app.tv.Family.unlisten(famListener); adapter.pause(); super.onDestroy() }
+    override fun onDestroy() { dev.tvchile.app.tv.Family.unlisten(famListener); pulsing?.cancel(); adapter.pause(); super.onDestroy() }
 
     override fun onResume() {
         super.onResume()
@@ -127,19 +131,66 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         val top = findViewById<View>(R.id.homeTop)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(top) { v, ins ->
-            v.setPadding(0, ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top, 0, 0); ins
+            v.setPadding(0, ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top, 0, v.paddingBottom); ins
         }
         findViewById<View>(R.id.homeSearch).setOnClickListener { startActivity(Intent(this, PhoneSearchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
-        // El fondo es el de la misma barra (una vista aparte con «match_parent» tomaba toda la pantalla)
-        val bg = android.graphics.drawable.ColorDrawable(0xF2000000.toInt()).apply { alpha = 0 }
+        // El fondo es el de la misma barra (una vista aparte con «match_parent» tomaba toda la pantalla). 30-12: el negro
+        // termina suave (antes, un corte recto sobre las carátulas)
+        val bg = SoftBar(resources.displayMetrics.density * 20f).apply { alpha = 0 }
         top.background = bg
+        val line = findViewById<View>(R.id.homeTopBar)
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 val off = rv.computeVerticalScrollOffset()
                 posterAhead()
                 bg.alpha = (255 * (off / (resources.displayMetrics.density * 160f)).coerceIn(0f, 1f)).toInt()
+                adapter.parallax(off)
+                // La barra sigue al dedo: se va hacia arriba al bajar y vuelve al subir (queda solo la franja de la hora)
+                if (dy != 0) { top.animate().cancel(); top.translationY = if (off <= 0) 0f else (top.translationY - dy).coerceIn(-line.height.toFloat(), 0f) }
+            }
+            override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
+                if (state != RecyclerView.SCROLL_STATE_IDLE) return
+                // Al soltar, entera o escondida: nunca a medias
+                val bar = line.height.toFloat()
+                val to = if (top.translationY < -bar / 2 && rv.computeVerticalScrollOffset() > bar) -bar else 0f
+                if (top.translationY != to) top.animate().translationY(to).setDuration(160).start()
             }
         })
+    }
+
+    /** Barra de arriba: negro casi entero que en sus últimos [soft] px se apaga. */
+    private class SoftBar(private val soft: Float) : android.graphics.drawable.Drawable() {
+        private val p = android.graphics.Paint(android.graphics.Paint.DITHER_FLAG)
+        private var a = 255
+        override fun onBoundsChange(b: android.graphics.Rect) {
+            val h = b.height().toFloat().coerceAtLeast(1f); val s = (1f - soft / h).coerceIn(0f, 1f)
+            p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h, intArrayOf(0xF2000000.toInt(), 0xF2000000.toInt(), 0), floatArrayOf(0f, s, 1f), android.graphics.Shader.TileMode.CLAMP)
+        }
+        override fun draw(c: android.graphics.Canvas) { if (a > 0) { p.alpha = a; c.drawRect(bounds, p) } }
+        override fun setAlpha(alpha: Int) { if (alpha != a) { a = alpha; invalidateSelf() } }
+        override fun getAlpha() = a
+        override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+        @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    // 30-12: tocar «Inicio» otra vez sube al principio en un instante aunque se esté 100 filas abajo (antes las recorría todas)
+    private fun toTop() {
+        val lm = rows.layoutManager as LinearLayoutManager
+        if (lm.findFirstVisibleItemPosition() > 5) lm.scrollToPositionWithOffset(4, 0)
+        rows.post { rows.smoothScrollToPosition(0) }
+    }
+
+    // 30-12 (como Netflix): la 1.ª vez, mientras llega el inicio, la portada y las filas vacías que laten suave (antes una ruedita)
+    private var pulsing: android.animation.ObjectAnimator? = null
+    private fun skeleton(on: Boolean) {
+        if (on == (pulsing != null)) return
+        pulsing?.cancel(); pulsing = null; rows.alpha = 1f
+        if (!on) return
+        val blank = List(6) { Card("", "", "", null, null, false) }
+        adapter.submit(listOf(RowModel("", emptyList(), emptyList()), RowModel("", blank), RowModel("", blank)))
+        pulsing = android.animation.ObjectAnimator.ofFloat(rows, View.ALPHA, 1f, 0.5f).apply {
+            duration = 850; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE; start()
+        }
     }
 
     // 1.9.514 (el usuario: «como Netflix, que las carátulas ya estén cargadas»): antes el celular no adelantaba nada y cada
@@ -194,7 +245,8 @@ class MainActivity : ComponentActivity() {
             var tGuardado = -1L; var tInternet = -1L
             because = Because.row(this@MainActivity) // 1.9.314: «Porque viste…» (de la ficha guardada, 0 peticiones)
             Api.homeCached(this@MainActivity)?.let { home = Novedades.merge(it, nov0); render(bg = true); tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
-            loading.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
+            empty.visibility = View.GONE
+            if (home.isEmpty()) skeleton(true)
             if (!Api.homeFresh()) {
                 val fresh = try { Api.home(30, this@MainActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render(bg = true) }
@@ -205,8 +257,13 @@ class MainActivity : ComponentActivity() {
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
             Novedades.refresh(this@MainActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render(bg = true) }
             loading.visibility = View.GONE
+            skeleton(false)
             empty.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
-            if (home.isEmpty()) empty.text = "No se pudo cargar. Revisa tu internet y vuelve a entrar."
+            if (home.isEmpty()) {
+                adapter.submit(emptyList())
+                empty.text = "No se pudo cargar.\nRevisa tu internet y toca aquí para reintentar."
+                empty.setOnClickListener { load() }
+            }
         }
     }
 
@@ -227,7 +284,7 @@ class MainActivity : ComponentActivity() {
         val list = ArrayList<RowModel>()
         // 1.9.449: la portada del día (la de la API, armada para el perfil) es el carrusel de arriba; no va también como fila
         val board = home.firstOrNull { Api.isBillboard(it) }
-        val shown = home.filterNot { Api.isBillboard(it) }.map { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
+        val shown = home.filterNot { Api.isBillboard(it) }.map { RowModel.of(it) }
         val heroes = if (noHeroes) emptyList() else board?.items?.filter { it.poster != null && it.id !in dev.tvchile.app.phone.HomeAdapter.brokenHeroes }?.take(9)?.map { dev.tvchile.app.phone.searchCard(it) }?.takeIf { it.size >= 3 } ?: heroesOf(shown) // 15-12: hasta 9, se muestran 5 (los demás reemplazan a los sin carátula vertical)
         if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
         val cw = ContinueWatching.load(this).map { cwCard(it) }
@@ -247,11 +304,21 @@ class MainActivity : ComponentActivity() {
         pendingBg = false
         shownKey = key
         base = list
+        skeleton(false)
         adapter.submit(list + dev.tvchile.app.tv.HomeMore.without(more.rows, list))
+        adapter.warmPool(rows)
         rows.postDelayed({ posterAhead(force = true) }, 1200)
         rows.postDelayed({ if (!stopped) dev.tvchile.app.phone.SuggestAdapter.warm(applicationContext, dev.tvchile.app.tv.SearchActivity.suggestions(home, 12)) }, 2500)
         // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
-        findViewById<View>(R.id.homeTop).let { t -> t.post { val top = if (heroes.isEmpty()) t.height else 0; if (rows.paddingTop != top) rows.setPadding(0, top, 0, rows.paddingBottom) } }
+        findViewById<View>(R.id.homeTopBar).let { t -> t.post {
+            val top = if (heroes.isEmpty()) t.bottom else 0
+            if (rows.paddingTop != top) {
+                // 30-12: si se está arriba del todo, la lista se acomoda al espacio nuevo («Para ti» quedaba montado sobre la 1.ª fila)
+                val atTop = !rows.canScrollVertically(-1) || rows.computeVerticalScrollOffset() == 0
+                rows.setPadding(0, top, 0, rows.paddingBottom)
+                if (atTop) (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, 0)
+            }
+        } }
     }
 
     // Destacados de la portada: el primero de cada fila (así se mezclan películas y series), hasta 5 distintos

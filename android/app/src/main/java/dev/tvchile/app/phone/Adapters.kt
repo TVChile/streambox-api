@@ -63,10 +63,18 @@ fun posterFit(url: String?, heightPx: Int): String? {
 
 // Fila de inicio. heroes != null -> es la portada (carrusel de destacados); si no, una fila de tarjetas.
 // type: "movie" | "series" | "" (para el filtro Todo / Películas / Series).
-class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>? = null, val type: String = "") {
+// ranked (30-12): la fila «Top 10»: cada carátula con su puesto en un número grande (TopCell).
+class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>? = null, val type: String = "", val ranked: Boolean = false) {
     /** 17-12: cómo se reconoce la fila al comparar dos inicios (la portada es una sola; las demás, por su nombre). */
     val key: String get() = if (heroes != null) "\u0000portada" else title
-    fun sameAs(o: RowModel) = title == o.title && type == o.type && cards == o.cards && heroes == o.heroes
+    fun sameAs(o: RowModel) = title == o.title && type == o.type && cards == o.cards && heroes == o.heroes && ranked == o.ranked
+    companion object {
+        /** Una fila de la API (inicio o «30 filas más») lista para dibujar. */
+        fun of(r: dev.tvchile.app.tv.Api.Row): RowModel {
+            val top = r.id.startsWith("top10~")
+            return RowModel(r.title, r.items.let { if (top) it.take(10) else it }.map { searchCard(it) }, type = r.type, ranked = top)
+        }
+    }
 }
 
 /**
@@ -162,8 +170,16 @@ fun ImageView.loadPoster(name: TextView, url: String?, alt: String?, w: Int, h: 
     }, w, h)
 }
 
+/** 30-12 (como Netflix): al tocarla se hunde apenas y al soltar vuelve. Se lee del XML una vez; cada vista usa una copia. */
+private var pressAnim: android.animation.StateListAnimator? = null
+fun View.pressable() {
+    val base = pressAnim ?: android.animation.AnimatorInflater.loadStateListAnimator(context.applicationContext, R.animator.pm_press).also { pressAnim = it }
+    stateListAnimator = base.clone()
+}
+
 // Fila horizontal de tarjetas (póster 2:3, o apaisada para "Continuar viendo"). gridWidth>0 = modo cuadrícula.
-class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
+// ranked (30-12): fila «Top 10», cada carátula con su puesto en un número grande (TopCell).
+class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val ranked: Boolean = false, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
     /** 17-12: cambia las tarjetas en el lugar: solo se repintan las que cambiaron y la fila no vuelve al inicio (HomeDiff). */
     fun update(next: List<Card>) {
         if (next == cards) { cards = next; return }
@@ -185,19 +201,23 @@ class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0
         val title: TextView = v.findViewById(R.id.cwTitle); val bar: View = v.findViewById(R.id.cwBar)
     }
 
-    override fun getItemViewType(position: Int) = if (cards[position].wide) 1 else 0
+    override fun getItemViewType(position: Int) = if (cards[position].wide) 1 else if (ranked) 4 else 0
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inf = LayoutInflater.from(parent.context)
         // clipToOutline en código: el del XML solo vale desde Android 12 (esquinas redondeadas)
         // 15-12 (opción «1» elegida por el usuario): «Continuar viendo» con la imagen del capítulo y el nombre debajo
-        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw_phone, parent, false).apply { findViewById<View>(R.id.cwImage).clipToOutline = true })
+        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw_phone, parent, false).apply { findViewById<View>(R.id.cwImage).clipToOutline = true; background = null; pressable() })
         else {
-            val v = inf.inflate(R.layout.item_poster, parent, false).apply { clipToOutline = true }
-            if (gridWidth > 0) v.layoutParams = v.layoutParams.apply { width = gridWidth; height = gridWidth * 3 / 2 }
+            // 30-12: la carátula armada por código (sin leer el XML en cada una: era lo más caro al deslizar rápido), con las
+            // esquinas del Catálogo de la TV (8 dp, antes 12) y sin el brillo de Android: al tocarla se hunde (pressable)
+            val v = dev.tvchile.app.tv.TvCardsAdapter.posterCard(parent)
+            v.background = dev.tvchile.app.tv.TvCardsAdapter.roundCard(parent.context, dev.tvchile.app.tv.TvRowsAdapter.CATALOG_RADIUS)
+            val w = if (gridWidth > 0) gridWidth else parent.context.dp(if (viewType == 4) TOP_W else POSTER_W)
+            v.layoutParams = v.layoutParams.apply { width = w; height = w * 3 / 2 }
             // 15-12 (rediseño como Netflix): carátulas un poco más chicas, así se ven 3 y media por fila
-            else v.layoutParams = v.layoutParams.apply { width = parent.context.dp(POSTER_W); height = parent.context.dp(POSTER_W * 3 / 2) }
-            Poster(v)
+            if (viewType == 4) Poster(dev.tvchile.app.tv.TopCell.wrap(parent.context, v, w, w * 3 / 2).apply { (layoutParams as ViewGroup.MarginLayoutParams).setMargins(context.dp(4), 0, context.dp(6), 0); pressable() })
+            else Poster(v.apply { pressable() })
         }
     }
 
@@ -207,7 +227,8 @@ class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0
         else if (holder is Poster) {
             holder.name.text = c.title
             val hp = holder.itemView.layoutParams.height.takeIf { it > 0 } ?: holder.itemView.context.dp(180)
-            val wp = holder.itemView.layoutParams.width.takeIf { it > 0 } ?: hp * 2 / 3
+            val wp = if (ranked) hp * 2 / 3 else holder.itemView.layoutParams.width.takeIf { it > 0 } ?: (hp * 2 / 3)
+            if (ranked) dev.tvchile.app.tv.TopCell.bind(holder.itemView, position + 1, wp, hp)
             holder.img.loadPoster(holder.name, posterFit(c.image, hp), posterFit(c.alt, hp), wp, hp) // 15-12: al instante, sin esperar a medir
         }
         // Por posición al momento del toque (con «Reordenar» las tarjetas cambian de lugar sin volver a armarse)
@@ -222,6 +243,8 @@ class CardsAdapter(private var cards: List<Card>, private val gridWidth: Int = 0
     companion object {
         /** Ancho de una carátula en las filas del celular (dp) */
         const val POSTER_W = 114
+        /** Y en la fila «Top 10» (30-12): un poco más grande, como en Netflix */
+        const val TOP_W = 124
         /** Llena una tarjeta de "Continuar viendo" (la misma en la TV y el celular). */
         fun bindCw(title: TextView, sub: TextView, bar: View, cover: ImageView, c: Card) {
             title.text = c.title
@@ -240,9 +263,25 @@ class HomeAdapter(
     private val onHeroInfo: (Card) -> Unit,
     private val onHeroShown: (Card) -> Unit = {},
     private val onLongCw: ((Card) -> Unit)? = null,
+    // 30-12 (como Netflix): manteniendo el dedo en cualquier título, su hoja rápida (QuickSheet)
+    private val onLong: ((Card) -> Unit)? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<RowModel> = emptyList()
-    private val pool = RecyclerView.RecycledViewPool()
+    // 30-12 (fluidez): con 5 tarjetas guardadas por tipo (lo normal de Android) cada fila que entraba botaba y armaba otras
+    private val pool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 30); setMaxRecycledViews(1, 6); setMaxRecycledViews(4, 10) }
+
+    /** 30-12 (fluidez): carátulas armadas de antemano con la pantalla libre, así deslizar no las arma en el momento. */
+    private var warmed = false
+    fun warmPool(parent: RecyclerView, total: Int = 16) {
+        if (warmed) return
+        warmed = true
+        val maker = CardsAdapter(emptyList(), onLong = onLong) { }
+        val host = RecyclerView(parent.context).apply { layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false) }
+        Looper.myQueue().addIdleHandler {
+            repeat(2) { if (pool.getRecycledViewCount(0) < total) pool.putRecycledView(maker.createViewHolder(host, 0)) }
+            parent.isAttachedToWindow && pool.getRecycledViewCount(0) < total
+        }
+    }
     // 17-12: hasta dónde se deslizó cada fila (por su nombre): al volver a verla (bajando y subiendo) sigue ahí, como en la TV
     private val scrolls = HashMap<String, android.os.Parcelable?>()
 
@@ -265,6 +304,7 @@ class HomeAdapter(
     // el video y, como se reprogramaba sola, dejaba viva la pantalla cerrada para siempre. Ahora solo con el inicio a la vista.
     private var heroVH: HeroVH? = null
     private var visible = true
+    fun parallax(off: Int) { heroVH?.takeIf { it.itemView.isAttachedToWindow }?.parallax(off) }
     fun pause() { visible = false; heroVH?.stop() }
     fun resume() { visible = true; heroVH?.let { if (it.itemView.isAttachedToWindow) it.start() } }
 
@@ -284,11 +324,34 @@ class HomeAdapter(
         private val ui = Handler(Looper.getMainLooper())
         private val snap = PagerSnapHelper()
         private var count = 0
+        // 30-12: destacados con la imagen ya bajada; el siguiente se deja listo mientras se mira el actual
+        private val artReady = HashSet<String>()
+        private var asking = ""
+        private var waits = 0
+        private fun warmNext() {
+            val c = heroes.getOrNull((page + 1) % count.coerceAtLeast(1)) ?: return
+            if (c.id in artReady || asking == c.id || CatalogUi.gone(pager)) return
+            val d = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id) ?: return // su ficha ya se pidió con las de los demás
+            val art = d.keyArt ?: run { artReady.add(c.id); return }
+            asking = c.id
+            HeroPagesAdapter.request(Glide.with(pager), pager.context, art)
+                // En equipos de poca memoria queda solo en el disco, ya recortada
+                .let { if (dev.tvchile.app.tv.BackSize.tight) it.skipMemoryCache(true) else it }
+                .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                    override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean { ui.post { asking = "" }; return false }
+                    override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean { ui.post { artReady.add(c.id); asking = "" }; return false }
+                }).preload()
+            (d.logo ?: CatalogUi.logoOf(c.id))?.let { u -> runCatching { Glide.with(pager.context.applicationContext).downloadOnly().load(u).priority(com.bumptech.glide.Priority.LOW).submit() } }
+        }
         private var page = -1 // título del centro (0..count-1)
         private var raw = -1  // su lugar en el carrusel en bucle (06-12, pedido del usuario: siempre se asoman 3)
         private val next = object : Runnable {
             override fun run() {
-                if (count > 1 && visible) { pager.smoothScrollToPosition(raw + 1); ui.postDelayed(this, HERO_EVERY_MS) }
+                if (count < 2 || !visible) return
+                // 30-12: no avanza hasta tener la imagen del siguiente (antes pasaba a un hueco gris mientras bajaba)
+                if (heroes.getOrNull((page + 1) % count)?.id !in artReady && waits < 20) { waits++; warmNext(); ui.postDelayed(this, 1000); return }
+                waits = 0
+                pager.smoothScrollToPosition(raw + 1); ui.postDelayed(this, HERO_EVERY_MS)
             }
         }
 
@@ -397,6 +460,8 @@ class HomeAdapter(
             raw = r
             val p = r % count
             page = p
+            waits = 0
+            ui.postDelayed({ if (page == p && visible) warmNext() }, 900) // primero lo que está a la vista
             val c = heroes.getOrNull(p) ?: return
             val ctx = pager.context
             for (i in 0 until dots.childCount) dots.getChildAt(i).apply {
@@ -437,6 +502,13 @@ class HomeAdapter(
         private val prep = Runnable { if (visible) heroes.getOrNull(page)?.let { onHeroShown(it) } }
         private fun prepSoon() { ui.removeCallbacks(prep); if (visible) ui.postDelayed(prep, 3000) }
 
+        /** 30-12 (como Netflix): al bajar, la imagen se mueve más lento que las filas y el logo y los botones se apagan. */
+        fun parallax(off: Int) {
+            val h = itemView.height.takeIf { it > 0 } ?: return
+            val o = off.coerceIn(0, h)
+            pager.translationY = o * 0.35f
+            info.alpha = 1f - (o / (h * 0.62f)).coerceIn(0f, 1f)
+        }
         fun start() { ui.removeCallbacks(next); if (count > 1 && visible) ui.postDelayed(next, HERO_EVERY_MS) }
         fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep) }
     }
@@ -446,16 +518,23 @@ class HomeAdapter(
         var key: String? = null
     }
 
-    override fun getItemViewType(position: Int) = if (rows[position].heroes != null) 0 else 1
+    // 2 (30-12): el espacio de la portada mientras llega el inicio por primera vez (tarjetas de carga)
+    override fun getItemViewType(position: Int) = rows[position].heroes.let { if (it == null) 1 else if (it.isEmpty()) 2 else 0 }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inf = LayoutInflater.from(parent.context)
-        return if (viewType == 0) HeroVH(inf.inflate(R.layout.item_hero, parent, false)).also { heroVH = it }
+        return if (viewType == 2) object : RecyclerView.ViewHolder(View(parent.context).apply {
+            layoutParams = RecyclerView.LayoutParams(-1, heroH(parent.context))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1C1F24.toInt(), 0xFF15181C.toInt(), 0xFF000000.toInt()))
+        }) {}
+        else if (viewType == 0) HeroVH(inf.inflate(R.layout.item_hero, parent, false)).also { heroVH = it }
         else {
             val vh = RowVH(inf.inflate(R.layout.item_row, parent, false))
-            vh.list.layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false)
+            // 30-12 (fluidez): las tarjetas de la fila que viene se preparan antes de que entre, y la fila no se vuelve a medir
+            vh.list.layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false).apply { initialPrefetchItemCount = 4 }
             vh.list.setRecycledViewPool(pool)
             vh.list.isNestedScrollingEnabled = false
+            vh.list.itemAnimator = null
             vh
         }
     }
@@ -467,7 +546,13 @@ class HomeAdapter(
         else if (holder is RowVH) {
             holder.title.text = r.title
             holder.key = r.title
-            holder.list.adapter = CardsAdapter(r.cards, onLong = if (r.title == "Continuar viendo") onLongCw else null) { c -> onCard(c.type, c.id) }
+            holder.list.layoutParams?.let { lp ->
+                // Alto fijo en las carátulas (en «Continuar viendo», según sus textos): deslizar no vuelve a medir la fila
+                val h = if (r.cards.firstOrNull()?.wide == true) ViewGroup.LayoutParams.WRAP_CONTENT else holder.list.context.dp((if (r.ranked) CardsAdapter.TOP_W else CardsAdapter.POSTER_W) * 3 / 2)
+                if (lp.height != h) { lp.height = h; holder.list.layoutParams = lp }
+                holder.list.setHasFixedSize(h > 0)
+            }
+            holder.list.adapter = CardsAdapter(r.cards, onLong = if (r.title == "Continuar viendo") onLongCw else onLong, ranked = r.ranked) { c -> if (c.id.isNotEmpty()) onCard(c.type, c.id) }
             scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
         }
     }
@@ -519,6 +604,9 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         // parte en el medio, alineado al primero
         private const val LOOP = 100_000
         private val keyArtAsked: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+        /** La carátula de la portada, siempre con la misma receta (para mostrarla y para dejarla lista antes). */
+        fun request(g: com.bumptech.glide.RequestManager, ctx: Context, u: String) =
+            g.load(u).centerCrop().override(HomeAdapter.heroCardW(ctx), HomeAdapter.heroH(ctx)).diskCacheStrategy(DiskCacheStrategy.ALL)
         fun startOf(n: Int) = if (n > 1) LOOP / 2 - (LOOP / 2) % n else 0
     }
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -575,8 +663,8 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         // no carga ninguno (y hay internet), el título sale del carrusel
         val urls = backs.filter { it.isNotBlank() }.distinct()
         if (urls.isEmpty()) { Glide.with(h.art).clear(h.art); h.itemView.post { onBroken(c) }; return }
-        fun req(u: String) = Glide.with(h.art).load(u).centerCrop()
         val ctx = h.art.context
+        fun req(u: String) = request(Glide.with(h.art), ctx, u)
         var r = req(urls.last()).listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
                 if (dev.tvchile.app.tv.NetWatch.online(ctx)) h.itemView.post { onBroken(c) }

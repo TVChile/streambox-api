@@ -11,4 +11,7 @@
     <item name="sidebarLayer" type="id" /> <!-- 16-12: la capa que tenía esa vista antes de abrir el menú (para devolvérsela) --> <!-- 1.9.276: el ícono de la sección activa del menú lateral (FocusWall) -->
     <item name="focusWrap" type="id" /> <!-- 04-12: lista que da la vuelta con su propio manejo (la guía de En vivo): FocusWall no bloquea su arriba/abajo -->
     <item name="posterBadge" type="id" /> <!-- 11-12: etiqueta «TOP 10» sobre un póster (buscador estilo Netflix) -->
+    <!-- 30-12: fila «Top 10»: el número grande y la carátula dentro de la celda (TopCell) -->
+    <item type="id" name="topRank"/>
+    <item type="id" name="topPoster"/>
 </resources>

@@ -39,7 +39,10 @@ class TvActivity : FragmentActivity() {
         onClick = { c -> openDetail(c.type, c.id) },
         // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», quitar o cambiar de lugar
         onLongCw = { c -> cwMenu(c) },
+        // 30-12 (como Netflix): manteniendo OK en cualquier título, su panel (Reproducir, Mi lista, Información)
+        onLong = { c -> titleMenu(c) },
     )
+    private lateinit var info: RowInfo // 30-12: los datos del título enfocado, debajo de su fila
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
     private val ui = Handler(Looper.getMainLooper())
@@ -87,6 +90,7 @@ class TvActivity : FragmentActivity() {
         rows.setHasFixedSize(true); rows.setItemViewCacheSize(4)
         rows.itemAnimator = null
         rows.adapter = adapter
+        info = RowInfo(this, rows)
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
@@ -108,11 +112,13 @@ class TvActivity : FragmentActivity() {
             // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
             heroOffset = (bTop + bh + dp(28) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
+            info.measure(h)
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (!rv.isInTouchMode) return
+                info.clear(false) // con el dedo no hay título enfocado
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
                 val last = (rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
@@ -165,7 +171,7 @@ class TvActivity : FragmentActivity() {
     // 27-12: 30 filas más al ir llegando al final (HomeMore); se agregan abajo aunque se esté navegando: nada se mueve
     private val more by lazy { HomeMore(applicationContext, lifecycleScope, { gone() }) { fresh ->
         val list = HomeMore.without(fresh, base)
-        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); posterAhead(spotRowPos.coerceAtLeast(touchRow)) }
+        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); rows.invalidateItemDecorations(); posterAhead(spotRowPos.coerceAtLeast(touchRow)) }
     } }
     private var base: List<RowModel> = emptyList() // las filas del inicio que se ven (sin las de más)
     private fun moreRows(row: Int) { if (home.isNotEmpty() && shownKey.isNotEmpty()) more.near(row, adapter.itemCount) }
@@ -347,6 +353,7 @@ class TvActivity : FragmentActivity() {
         // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
         moreRows(row)
         setHeroAway(row > 0 || TvRowsAdapter.look != "A") // 13-12: también en la 1.ª fila (se veía cortada bajo el banner)
+        if (row >= 0) info.focus(row, c)
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
             // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título
@@ -368,6 +375,7 @@ class TvActivity : FragmentActivity() {
                 .withEndAction { if (heroAway) hero.visibility = View.INVISIBLE }.start()
             rows.animate().translationY(0f).setDuration(220).setInterpolator(ease).start()
         } else {
+            info.clear()
             hero.visibility = View.VISIBLE
             hero.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(ease).withLayer().withEndAction(null).start()
             rows.animate().translationY(heroOffset).setDuration(240).setInterpolator(ease).start()
@@ -390,6 +398,17 @@ class TvActivity : FragmentActivity() {
     private fun showSkeleton() {
         val blank = List(9) { Card("", "", "", null, null, false) }
         adapter.submit(listOf(RowModel("", blank), RowModel("", blank)))
+        pulse(true)
+    }
+
+    // 30-12 (como Netflix): mientras llega el inicio por primera vez, las tarjetas vacías laten suave (se nota que carga)
+    private var pulsing: android.animation.ObjectAnimator? = null
+    private fun pulse(on: Boolean) {
+        if (on == (pulsing != null)) return
+        pulsing?.cancel(); pulsing = null; rows.alpha = 1f
+        if (on) pulsing = android.animation.ObjectAnimator.ofFloat(rows, View.ALPHA, 1f, 0.45f).apply {
+            duration = 850; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE; start()
+        }
     }
 
     private fun load() {
@@ -431,6 +450,15 @@ class TvActivity : FragmentActivity() {
             })
     }
 
+    // 30-12: panel de un título (como mantener OK en Netflix): sin entrar a la ficha
+    private fun titleMenu(c: dev.tvchile.app.phone.Card) {
+        if (c.id.isEmpty()) return
+        CwPanel.openTitle(this, c, info = { openDetail(c.type, c.id) }, closed = {
+            if (window.decorView.findFocus()?.let { rows.findContainingItemView(it) } == null) focusSpot()
+            rows.postDelayed({ if (!stopped) render() }, 250) // «Mi lista» al día, sin mover lo que se está viendo
+        })
+    }
+
     // 15-12 (el usuario: «a veces navegando por el catálogo como que se recarga y cambia el foco hacia otro lado»): lo que
     // llega de fondo (el inicio de internet, las novedades, «Porque viste…», cambios de /mifuente o de la familia) rearmaba
     // todas las filas en el momento, mientras se navegaba: el foco y la fila saltaban.
@@ -456,7 +484,7 @@ class TvActivity : FragmentActivity() {
         bc?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         // 1.9.449 (el usuario: «que no tenga nombres como "Destacados"… Netflix no lo hace así»): la portada del día es el
         // banner; no se repite debajo como una fila más
-        home.filterNot { Api.isBillboard(it) }.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
+        home.filterNot { Api.isBillboard(it) }.mapTo(list) { RowModel.of(it) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + more.version
@@ -475,6 +503,8 @@ class TvActivity : FragmentActivity() {
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         base = list
         adapter.submit(list + HomeMore.without(more.rows, list))
+        pulse(false)
+        afterLayout { info.refresh() }
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 1200) // lo de abajo, cuando lo de la pantalla ya se pidió
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
@@ -521,7 +551,7 @@ class TvActivity : FragmentActivity() {
         }
     }
 
-    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
+    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); pulsing?.cancel(); if (::info.isInitialized) info.release(); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
         val TOKEN = Any()

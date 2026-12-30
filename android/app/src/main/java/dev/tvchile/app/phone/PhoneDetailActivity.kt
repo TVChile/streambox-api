@@ -46,6 +46,7 @@ class PhoneDetailActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) softOpen()
         setContentView(R.layout.activity_phone_detail)
         dev.tvchile.app.VideoStart.holdForImages(); dev.tvchile.app.Net.warmImageHosts()
         findViewById<View>(R.id.back).setOnClickListener { finish() }
@@ -105,6 +106,18 @@ class PhoneDetailActivity : ComponentActivity() {
             }
             PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */
         }
+    }
+
+    // 30-12 (como Netflix): la ficha sube suave sobre lo que se estaba viendo y al volver baja (antes, el salto del sistema)
+    private fun softOpen() {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.pm_page_in, R.anim.pm_page_stay)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.pm_page_stay, R.anim.pm_page_out)
+        } else @Suppress("DEPRECATION") overridePendingTransition(R.anim.pm_page_in, R.anim.pm_page_stay)
+    }
+    override fun finish() {
+        super.finish()
+        if (android.os.Build.VERSION.SDK_INT < 34) @Suppress("DEPRECATION") overridePendingTransition(R.anim.pm_page_stay, R.anim.pm_page_out)
     }
 
     // Al volver del reproductor: el botón ("Continuar…") y el avance de los episodios pueden haber cambiado
@@ -456,6 +469,8 @@ class PhoneDetailActivity : ComponentActivity() {
                     h.itemView.layoutParams = lp
                     h.name.text = c.title
                     h.img.loadPoster(h.name, posterFit(c.image, lp.height), posterFit(c.alt, lp.height), cell, lp.height)
+                    h.itemView.foreground = null; if (h.itemView.stateListAnimator == null) h.itemView.pressable()
+                    h.itemView.setOnLongClickListener { QuickSheet.open(this@PhoneDetailActivity, c); true }
                     h.itemView.setOnClickListener {
                         startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
                     }

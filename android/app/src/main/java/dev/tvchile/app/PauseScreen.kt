@@ -71,6 +71,8 @@ object PauseScreen {
     private val WEAK_END = setOf("de", "del", "a", "al", "la", "el", "los", "las", "lo", "un", "una", "unos", "unas", "en", "por",
         "con", "sin", "para", "que", "y", "e", "o", "u", "ni", "se", "su", "sus", "mi", "tu", "le", "les", "como", "muy", "más", "entre", "sobre", "hacia", "desde")
 
+    private val OPEN_CLAUSE = setOf("que", "quien", "quienes", "donde", "cuando", "pero", "y", "aunque")
+
     fun shorten(s: String, visibleEnd: Int): String? {
         // El último corte que deja la frase terminando en una palabra con sentido (no «de», «la», «que»…)
         val cut = BREAK.findAll(s).map { it.range.first }.filter { it in 20 until visibleEnd }.toList().asReversed().firstOrNull { c ->
@@ -78,7 +80,10 @@ object PauseScreen {
             // 21-12: no separar dos nombres unidos por «y»/«e»/«o» («…de drogas, Walt.» de «Walt y Jesse deben…»)
             val names = s[c] == ' ' && word.firstOrNull()?.isUpperCase() == true &&
                 s.substring(c + 1).substringBefore(' ').lowercase() in setOf("y", "e", "o")
-            word.lowercase() !in WEAK_END && !names
+            // 30-12: no cortar dentro de un inciso («…John Nolan que, después de un incidente que cambia su vida.»): la
+            // coma de antes venía de «que,», y la frase de «que» sigue después del corte
+            val before = s.substring(0, c).substringBeforeLast(',', "").trimEnd().substringAfterLast(' ').lowercase()
+            word.lowercase() !in WEAK_END && !names && before !in OPEN_CLAUSE
         } ?: return null
         return s.substring(0, cut).trimEnd(' ', ',', ';', ':') + "."
     }

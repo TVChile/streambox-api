@@ -1,6 +1,11 @@
 # Traspaso (19-10-2026)
 
 
+## PENDIENTE DE APROBAR (30-12): Catálogo «como Netflix» (TV, celular y LG)
+
+Código en `main` SIN publicar (la APK 1.9.583 y la .ipk 1.11.102 publicadas NO lo llevan). Se le mandaron capturas y un video
+al usuario. Si aprueba: subir versiones, `npm run build:apk`, `build:ipk`, `build:wgt` y publicar. Detalle en CLAUDE.md.
+
 ## ÚLTIMO (15-12): celular «como Netflix» — APK 1.9.464 / LG 1.11.34 (versionCode 504; antes 1.9.463/503, antes 1.9.462/502, antes 1.9.461/501 y 1.9.460/500): carátula sin texto (keyArt) en portada y ficha, selector de temporada, Familia/PIN como Netflix (ver CLAUDE.md 1.9.460). Antes: APK 1.9.459 (versionCode 499)
 
 El usuario pidió transformar la app del celular para que parezca Netflix y eligió maquetas (`docs/maquetas-celular/LEEME.md`).

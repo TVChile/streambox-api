@@ -37,7 +37,7 @@ var Catalog = (function () {
     var bc = (home || []).some(function (r) { return /^porque~/.test(r.id); }) ? null : Cat.because(); if (bc) // 14-12: sin repetir el «Porque viste…» del perfil
     list.push({ title: bc.title, cards: bc.items.map(Cat.card) });
     // 1.11.31: la portada del día es el banner; no se repite como fila (Android 1.9.449)
-    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
+    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push(toRow(r)); });
     more.rows.forEach(function (r) { list.push(r); });
     list = uniqueRows(list, {});
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
@@ -52,6 +52,9 @@ var Catalog = (function () {
     rows.forEach(function (r, i) { placeRow(r, true); });
     bSet(bannerItems());
     built = true; shownSig = rowsSig(); pending = false;
+    ciCur = null; ciDown = []; ciCard = null;
+    // La 1.ª vez, sin nada guardado: tarjetas vacías que laten mientras llega el inicio
+    if (!home) rowsIn.insertAdjacentHTML('beforeend', [0, 1].map(function () { return '<div class="cRow"><div class="cSk"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>'; }).join(''));
     if (rows.length) focusCard(true, true);
   }
 
@@ -61,14 +64,14 @@ var Catalog = (function () {
     var el = document.createElement('div'); el.className = 'cRow';
     el.innerHTML = '<div class="cRowT">' + Cat.esc(r.title) + '</div><div class="cStrip"><div class="cTrack"></div></div>';
     r.el = el; r.track = el.querySelector('.cTrack'); r.filled = false; r.loaded = 0;
-    r.cards.forEach(function (c) { c.el = null; c.pending = true; });
+    r.cards.forEach(function (c, i) { c.el = null; c.pending = true; c.w = c.wide ? WIDE_W : r.ranked ? topW(i) : POSTER_W; });
     rowsIn.appendChild(el);
   }
   function fillRow(r) {
     if (!r || r.filled) return;
     r.filled = true;
     var f = document.createDocumentFragment();
-    r.cards.forEach(function (c) { f.appendChild(cardEl(c, r)); });
+    r.cards.forEach(function (c, i) { f.appendChild(cardEl(c, r, i)); });
     r.track.appendChild(f);
   }
   // Una fila se reconoce por su nombre: si se repite, queda la primera
@@ -80,7 +83,8 @@ var Catalog = (function () {
   // están. Sigue hasta que la API dice que no hay más. 1 petición por cada ~30 filas, solo si se baja hasta allá
   var more = { rows: [], page: 0, done: false, busy: false, failedAt: 0, gen: 0 };
   function moreReset() { more = { rows: [], page: 0, done: false, busy: false, failedAt: 0, gen: more.gen + 1 }; }
-  function toRow(r) { return { title: r.title, cards: r.items.map(Cat.card) }; }
+  // 30-12: la fila «Top 10» lleva el puesto de cada título en un número grande (como Netflix)
+  function toRow(r) { var top = /^top10~/.test(r.id || ''); return { title: r.title, ranked: top, cards: (top ? r.items.slice(0, 10) : r.items).map(Cat.card) }; }
   function moreNear() {
     if (!home || !built || more.done || more.busy || rows.length - 1 - rowIdx > 12 || (more.failedAt && Date.now() - more.failedAt < 4000)) return;
     var gen = more.gen; more.busy = true;
@@ -107,7 +111,8 @@ var Catalog = (function () {
     })();
   }
 
-  function cardEl(c, r) {
+  function topW(i) { return POSTER_W + RANKS[i].w - Math.floor(RANKS[i].w * 0.17); }
+  function cardEl(c, r, i) {
     var el = document.createElement('div');
     el.className = 'card' + (c.wide ? ' cw' : ' poster');
     if (c.wide) {
@@ -116,6 +121,11 @@ var Catalog = (function () {
         '<div class="cwTrack"><div class="cwBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, c.progress || 0)) + ')"></div></div>' +
         (c.pinned ? '<div class="cwPin">' + ICON.pin + '</div>' : '');
       if (cwMoving && c.id !== cwMoving) el.className += ' dim'; // «Reordenar»: las demás tenues
+      c.pending = true;
+    } else if (r.ranked) {
+      el.className = 'card top'; el.style.width = c.w + 'px';
+      el.innerHTML = '<svg class="cRank" width="' + RANKS[i].w + '" height="186" viewBox="0 0 ' + RANKS[i].w + ' 186">' + RANKS[i].p.map(function (p) { return '<path d="' + p + '"/>'; }).join('') + '</svg>' +
+        '<div class="cBox"><div class="cpName">' + Cat.esc(c.title) + '</div><img class="cpImg" alt=""></div>';
       c.pending = true;
     } else {
       el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img class="cpImg" alt="">';
@@ -135,7 +145,7 @@ var Catalog = (function () {
     img.src = u;
   }
 
-  function widthOf(r, c) { return c.wide ? WIDE_W : POSTER_W; }
+  function widthOf(r, c) { return c.w || (c.wide ? WIDE_W : POSTER_W); }
   // La tarjeta enfocada queda al comienzo de la fila (sin pasar del final); la fila se desliza (190 ms) o, con la
   // flecha mantenida, salta
   function placeRow(r, instant) {
@@ -151,10 +161,8 @@ var Catalog = (function () {
   }
 
   function placeRows(instant) {
-    var view = 675 - 28, total = rows.length * ROW_H;
-    var y = rowIdx * ROW_H;
-    if (!heroAway) y = 0;
-    else y = Math.max(0, Math.min(y, total - view + 20));
+    // 30-12: también la última fila queda arriba (lo enfocado siempre en el mismo lugar, con sus datos debajo)
+    var y = heroAway ? rowIdx * ROW_H : 0;
     rowsIn.classList.toggle('instant', !!instant);
     rowsIn.style.transform = 'translate3d(0,' + (-y) + 'px,0)';
   }
@@ -216,10 +224,61 @@ var Catalog = (function () {
     placeRow(r, rapid || instant);
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
+    infoFocus(r, c);
     loadNear();
     moreNear();
     clearTimeout(farT); farT = setTimeout(farNext, 1200);
     onCardFocus(c, first);
+  }
+
+  // ---------- datos del título enfocado (30-12, como Netflix; Android RowInfo.kt) ----------
+  // Debajo de la fila enfocada: el nombre, «2026 [+13] 2 h 25 min [IMDb] 8.0  Acción • Aventura» y la sinopsis en 2 líneas; las
+  // filas de abajo se corren (transform). Cambia cuando el foco se queda quieto un instante. 0 peticiones nuevas: usa las
+  // fichas que ya se piden juntas al enfocar una fila. «Continuar viendo» ya lleva todo escrito en la tarjeta
+  var ciBox = $('catInfo'), ciT = null, ciCard = null, ciFits = {}, ciCur = null, ciDown = [];
+  function infoFocus(r, c) {
+    var on = zone === 'rows', gap = on && !c.wide && !!c.id;
+    rowsIn.classList.toggle('nav', on);
+    if (ciCur !== r.el) { if (ciCur) ciCur.classList.remove('cur'); ciCur = r.el; ciCur.classList.add('cur'); }
+    var down = gap ? rows.slice(rowIdx + 1, rowIdx + 4).map(function (x) { return x.el; }) : [];
+    ciDown.forEach(function (e) { if (down.indexOf(e) < 0) e.classList.remove('down'); });
+    down.forEach(function (e) { e.classList.add('down'); }); ciDown = down;
+    clearTimeout(ciT);
+    if (gap && ciCard === c && ciBox.className === 'on full') return;
+    ciBox.className = ''; ciCard = gap ? c : null;
+    if (gap) ciT = setTimeout(function () { infoFill(c, false); }, 130);
+  }
+  function infoFill(c, retry) {
+    if (ciCard !== c || zone !== 'rows') return;
+    var d = Cat.detailsCached(c.type, c.id);
+    $('ciName').textContent = (d && d.title) || c.title;
+    if (d) {
+      var g = d.genres.slice(0, 3).join(' • ');
+      $('ciMeta').innerHTML = Cat.badgesHtml(d) + (g ? '&emsp;<span class="g">' + Cat.esc(g) + '</span>' : '');
+      if (ciFits[c.id] == null) ciFits[c.id] = infoText($('ciText'), d.overview);
+      $('ciText').textContent = ciFits[c.id];
+    } else {
+      $('ciMeta').innerHTML = (c.year ? Cat.esc(c.year) + '<span class="sep">   ·   </span>' : '') + Cat.kind(c.type);
+      $('ciText').textContent = '';
+      // La ficha ya viene en camino con las de la fila: se une a ese pedido
+      if (!retry) ciT = setTimeout(function () { if (ciCard === c) Cat.getDetail(c.type, c.id).then(function () { infoFill(c, true); }, function () {}); }, 220);
+    }
+    ciBox.className = d ? 'on full' : 'on';
+  }
+  // Todas las frases enteras que quepan en 2 líneas; si no cabe ninguna, un corte natural; nunca con «…» (OverviewFit.kt)
+  function infoText(el, text) {
+    var full = String(text || '').trim().replace(/\s+/g, ' ');
+    if (!full) return '';
+    el.style.maxHeight = 'none';
+    var e = Cat.visibleEnd(el, full, 2);
+    el.style.maxHeight = '';
+    if (e >= full.length) return full;
+    return cutText(full, e);
+  }
+  function cutText(text, e) {
+    var full = String(text || '').trim().replace(/\s+/g, ' ');
+    if (full.length <= e) return full;
+    return Cat.cutSentence(full, e) || (/^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\s/i.test(full) ? '' : Cat.shorten(full, e - 1)) || '';
   }
 
   function onCardFocus(c, first) {
@@ -380,8 +439,9 @@ var Catalog = (function () {
       bMove(1, 700); // el paso solo, más calmado
     }, 8000);
   }
-  function bPlay() {
-    var c = bItems[bIdx]; if (!c) return;
+  function bPlay() { playCard(bItems[bIdx]); }
+  function playCard(c) {
+    if (!c) return;
     Cat.getDetail(c.type, c.id).then(function (d) {
       var cw = Cat.cwOf(d.id), first = d.type === 'series' && d.seasons && d.seasons[0] && d.seasons[0].episodes && d.seasons[0].episodes[0];
       if (d.type === 'series') {
@@ -405,13 +465,17 @@ var Catalog = (function () {
     reorder: '<svg viewBox="0 0 24 24"><path d="M7,7.5L2.5,12L7,16.5V13.2h10v3.3l4.5,-4.5L17,7.5v3.3H7V7.5z"/></svg>',
     pin: '<svg viewBox="0 0 24 24"><path d="M16,3v2h-1v5.2l2.6,3.3V16H13v5l-1,1l-1,-1v-5H6.4v-2.5L9,10.2V5H8V3h8z"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M9,3h6l1,1h4v2H4V4h4l1,-1zM6,7h12l-1,13c-0.1,1.1 -1,2 -2,2H9c-1,0 -1.9,-0.9 -2,-2L6,7zM9.5,9.5v9h1.6v-9H9.5zM12.9,9.5v9h1.6v-9h-1.6z"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M8,5v14l11,-7z"/></svg>',
+    add: '<svg viewBox="0 0 24 24"><path d="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><path d="M11,17h2v-6h-2v6zM11,9h2V7h-2v2zM12,2a10,10 0 1,0 0,20a10,10 0 1,0 0,-20zM12,20a8,8 0 1,1 0,-16a8,8 0 1,1 0,16z"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M9,16.2L4.8,12l-1.4,1.4L9,19L21,7l-1.4,-1.4z"/></svg>'
   };
   var cwHold = null; // { c, held, timer }
   function cwPress(c, e) {
-    if (e && e.repeat) { if (cwHold && !cwHold.held) { cwHold.held = true; clearTimeout(cwHold.timer); cwPanel(cwHold.c); } return; }
+    if (e && e.repeat) { if (cwHold && !cwHold.held) { cwHold.held = true; clearTimeout(cwHold.timer); if (cwHold.c.wide) cwPanel(cwHold.c); else titlePanel(cwHold.c); } return; }
     if (cwHold) clearTimeout(cwHold.timer);
     cwHold = { c: c, held: false, timer: setTimeout(cwShort, 900) };
+    if (c.id) Cat.getDetail(c.type, c.id).catch(function () {}); // la ficha ya se va pidiendo mientras se suelta la tecla
   }
   function cwShort() { var h = cwHold; cwHold = null; if (h && !h.held) { clearTimeout(h.timer); openDetail(h.c); } }
   document.addEventListener('keyup', function (e) { if (cwHold && keyName(e) === 'ok') cwShort(); });
@@ -429,13 +493,33 @@ var Catalog = (function () {
   function cwRedraw(id) { var r = rows[rowIdx]; if (r && r.title === 'Continuar viendo') { r.cards.forEach(function (c, n) { if (c.id === id) r.idx = n; }); } render(); }
 
   var cwBox = null, cwRows = [], cwFocus = 0, cwCard = null;
-  function cwPanel(c) {
-    if (cwIdx(c.id)[0] < 0) return;
-    cwCard = c;
+  // 30-12: mantener OK en cualquier título (como en Netflix): Reproducir, Mi lista e Información, sin entrar a la ficha
+  var cwTitle = false, cwListed = false;
+  function titlePanel(c) {
+    var cw = Cat.cwOf(c.id);
+    cwRows = [
+      { ic: 'play', t: cw ? (c.type === 'series' && cw.season ? 'Continuar T' + cw.season + ':E' + cw.episode : 'Continuar') : 'Reproducir', on: yes, act: function () { cwClose(); playCard(c); } },
+      { ic: function () { return Cat.inMyList(c.id) ? 'check' : 'add'; }, t: function () { return Cat.inMyList(c.id) ? 'Quitar de Mi lista' : 'Agregar a Mi lista'; }, on: yes,
+        act: function () { Cat.toggleMyList({ id: c.id, type: c.type, title: c.title, year: c.year, poster: c.alt || c.image }); cwListed = true; cwPaint(); } },
+      { ic: 'info', t: c.type === 'series' ? 'Episodios e información' : 'Más información', on: yes, act: function () { cwClose(); openDetail(c); } }
+    ];
+    cwCard = c; cwTitle = true; cwListed = false; cwFocus = 0;
+    cwShow();
+    if (!Cat.detailsCached(c.type, c.id)) Cat.getDetail(c.type, c.id).then(function () { if (cwOpen() && cwCard === c) cwPaint(); }, function () {});
+  }
+  function yes() { return true; }
+  function cwShow() {
     if (!cwBox) {
       cwBox = document.createElement('div'); cwBox.id = 'cwPanel';
       document.getElementById('stage').appendChild(cwBox);
     }
+    cwPaint();
+    cwBox.style.display = 'block';
+    void cwBox.offsetWidth; cwBox.classList.add('open');
+  }
+  function cwPanel(c) {
+    if (cwIdx(c.id)[0] < 0) return;
+    cwCard = c; cwTitle = false;
     cwRows = [
       { ic: 'first', t: 'Mover al principio', on: function () { return cwIdx(c.id)[0] > 0; }, act: function () { cwMove(c.id, 0); cwRedraw(c.id); cwPaint(); } },
       { ic: 'reorder', t: 'Reordenar', on: function () { return cwIdx(c.id)[1] > 1; }, act: function () { cwClose(); cwReorder(c.id); } },
@@ -448,13 +532,14 @@ var Catalog = (function () {
       { ic: 'check', t: 'Listo', on: function () { return true; }, act: function () { cwClose(); } }
     ];
     cwFocus = cwRows[1].on() ? 1 : 0;
-    cwPaint();
-    cwBox.style.display = 'block';
-    void cwBox.offsetWidth; cwBox.classList.add('open');
+    cwShow();
   }
   function cwPaint() {
-    var c = cwCard, k = cwIdx(c.id), pinned = k[2] && k[2].pin;
-    var h = '<div class="cwpScrim"></div><div class="cwpBody">' +
+    var c = cwCard, k = cwTitle ? [-1, 0] : cwIdx(c.id), pinned = k[2] && k[2].pin, d = cwTitle && Cat.detailsCached(c.type, c.id);
+    var h = cwTitle ? '<div class="cwpScrim"></div><div class="cwpBody"><div class="cwpArt"><img src="' + Cat.esc((d && Cat.backOf(d)) || Cat.backdropOf(c.id) || c.image || '') + '" alt=""></div>' +
+      '<div class="cwpTitle">' + Cat.esc((d && d.title) || c.title || '') + '</div><div class="cwpMeta">' + (d ? Cat.badgesHtml(d) : Cat.metaHtml(c.type, c.year, null)) + '</div>' +
+      '<div class="cwpOv">' + Cat.esc(d ? cutText(d.overview, 190) : '') + '</div>'
+      : '<div class="cwpScrim"></div><div class="cwpBody">' +
       '<div class="cwpArt"><img src="' + Cat.esc(c.image || c.alt || '') + '" alt="">' + (c.progress > 0 ? '<div class="cwpTrack"><div style="width:' + Math.round(Math.min(1, c.progress) * 100) + '%"></div></div>' : '') + '</div>' +
       '<div class="cwpTitle">' + Cat.esc((c.title || '').split(' · ')[0]) + '</div>' + (c.subtitle ? '<div class="cwpSub">' + Cat.esc(c.subtitle) + '</div>' : '') +
       '<div class="cwpHead"><span>CAMBIAR DE LUGAR</span><span>' + (k[0] >= 0 ? 'Lugar ' + (k[0] + 1) + ' de ' + k[1] + (pinned ? ' · Anclado' : '') : '') + '</span></div>';
@@ -462,11 +547,11 @@ var Catalog = (function () {
       if (r.sep) { h += '<div class="cwpSep"></div>'; return; }
       if (r.spacer) { h += '<div class="cwpSpacer"></div>'; return; }
       var on = r.on(), t = typeof r.t === 'function' ? r.t() : r.t;
-      h += '<div class="cwpRow' + (on ? '' : ' off') + (r.red ? ' red' : '') + (i === cwFocus && on ? ' focus' : '') + '">' + ICON[r.ic] + '<span>' + t + '</span></div>';
+      h += '<div class="cwpRow' + (on ? '' : ' off') + (r.red ? ' red' : '') + (i === cwFocus && on ? ' focus' : '') + '">' + ICON[typeof r.ic === 'function' ? r.ic() : r.ic] + '<span>' + t + '</span></div>';
     });
     cwBox.innerHTML = h + '</div>';
   }
-  function cwClose() { if (!cwBox) return; cwBox.classList.remove('open'); cwBox.style.display = 'none'; }
+  function cwClose() { if (!cwBox) return; cwBox.classList.remove('open'); cwBox.style.display = 'none'; if (cwTitle && cwListed) { cwListed = false; render(); } }
   function cwOpen() { return !!cwBox && cwBox.style.display === 'block'; }
   function cwStep(d) { var k = cwFocus + d; while (cwRows[k] && (!cwRows[k].on || !cwRows[k].on())) k += d; if (cwRows[k]) { cwFocus = k; cwPaint(); } }
 
@@ -539,7 +624,8 @@ var Catalog = (function () {
     else if (k === 'ok') {
       var c = curCard(); if (!c || !c.id) return true;
       // 13-12 (Android 1.9.439): en «Continuar viendo», mantener OK abre el cuadro para quitar o cambiar de lugar
-      if (r.title === 'Continuar viendo') cwPress(c, e); else openDetail(c);
+      // 30-12: y en cualquier título, su panel (Reproducir, Mi lista, Información)
+      cwPress(c, e);
     }
     else if (k === 'back') { if (rowIdx > 0 || bItems.length) { rowIdx = 0; if (bItems.length) toBanner(); else focusCard(); } else App.backHome(); }
     else return false;

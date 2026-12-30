@@ -105,6 +105,21 @@ class PerfilTeclasTest {
         c.pause().stop().destroy()
     }
 
+    // 30-12: deslizar el inicio del celular de arriba a abajo y de vuelta (filas que entran y salen)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDeslizar() {
+        api.paginas = 2
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        val c = Robolectric.buildActivity(dev.tvchile.app.MainActivity::class.java).setup(); esperar(7000)
+        val rows = c.get().findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.rows)
+        val pasos = ArrayList<Long>()
+        fun paso(dy: Int) { val t = System.nanoTime(); rows.scrollBy(0, dy); c.get().window.decorView.viewTreeObserver.dispatchOnPreDraw(); loop.idle(); pasos.add(System.nanoTime() - t) }
+        perfil("celular deslizar") { repeat(3) { repeat(45) { paso(160) }; repeat(45) { paso(-160) } } }
+        pasos.sort()
+        println("CEL tiempo total por paso: mediana ${pasos[pasos.size / 2] / 1000} µs, 90 % ${pasos[pasos.size * 9 / 10] / 1000} µs, máx ${pasos.last() / 1000} µs, filas ${rows.adapter!!.itemCount}")
+        c.pause().stop().destroy()
+    }
+
     @Test fun guia() {
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup(); esperar(5000)

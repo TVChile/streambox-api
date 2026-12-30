@@ -232,17 +232,23 @@ var Cat = (function () {
   function getDetail(type, id) {
     var c = detailsCached(type, id), m = details[k(type, id)];
     if (c) { if (!m || Date.now() - m.at > DETAIL_FRESH_MS) fetchDetail(type, id).catch(function () {}); return Promise.resolve(c); }
+    // 30-12 (como Android): si la ficha ya viene en un pedido de varias (prefetch), se espera ese en vez de pedirla otra vez
+    var b = batch[k(type, id)];
+    if (b) return b.then(function () { return detailsCached(type, id) || fetchDetail(type, id); });
     return fetchDetail(type, id);
   }
+  var batch = {}; // las que vienen en camino en un pedido de varias
   // Fichas por adelantado (Api.prefetchDetails, 1.9.285): las que faltan, de a 12 en una petición
   var asked = {};
   function prefetch(list) {
     var want = list.filter(function (it) { var kk = k(it.type, it.id); return it.id && !asked[kk] && !detailsCached(it.type, it.id); }).slice(0, 12);
     if (!want.length) return;
     want.forEach(function (it) { asked[k(it.type, it.id)] = 1; });
-    getJson('/v1/details?ids=' + want.map(function (it) { return (it.type === 'series' ? 'series' : 'movie') + ':' + it.id; }).join(','), 15000)
-      .then(function (o) { var m = o.items || {}; Object.keys(m).forEach(function (kk) { var x = m[kk]; if (x && x.id) saveDetail(x.type || (kk.indexOf('series:') === 0 ? 'series' : 'movie'), x.id, parseDetail(x)); }); })
-      .catch(function () {});
+    var done = function () { want.forEach(function (it) { delete batch[k(it.type, it.id)]; }); };
+    var pr = getJson('/v1/details?ids=' + want.map(function (it) { return (it.type === 'series' ? 'series' : 'movie') + ':' + it.id; }).join(','), 15000)
+      .then(function (o) { var m = o.items || {}; Object.keys(m).forEach(function (kk) { var x = m[kk]; if (x && x.id) saveDetail(x.type || (kk.indexOf('series:') === 0 ? 'series' : 'movie'), x.id, parseDetail(x)); }); done(); })
+      .catch(done);
+    want.forEach(function (it) { batch[k(it.type, it.id)] = pr; });
   }
   // Fondo del título (BackPick.known): el compartido por los equipos, o el de Cinemeta, o el de la ficha
   function backOf(d) { return sized(d.backPick || backdropOf(d.id) || d.backdrop); }
@@ -397,7 +403,9 @@ var Cat = (function () {
       // 21-12: no separar dos nombres unidos por «y»/«e»/«o» («…de drogas, Walt.» de «Walt y Jesse deben…»)
       var names = s.charAt(cuts[i]) === ' ' && word && word.charAt(0) !== word.charAt(0).toLowerCase() &&
         ['y', 'e', 'o'].indexOf(s.slice(cuts[i] + 1).split(' ')[0].toLowerCase()) >= 0;
-      if (WEAK_END.indexOf(last) < 0 && !names) return head + '.';
+      // 30-12 (como Android): no cortar dentro de un inciso («…John Nolan que, después de un incidente que cambia su vida.»)
+      var cm = head.lastIndexOf(','), bef = cm < 0 ? '' : head.slice(0, cm).replace(/\s+$/, '').split(' ').pop().toLowerCase();
+      if (WEAK_END.indexOf(last) < 0 && !names && ['que', 'quien', 'quienes', 'donde', 'cuando', 'pero', 'y', 'aunque'].indexOf(bef) < 0) return head + '.';
     }
     return null;
   }
