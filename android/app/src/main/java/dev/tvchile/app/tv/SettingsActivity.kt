@@ -171,12 +171,6 @@ class SettingsActivity : FragmentActivity() {
                 "Completa: se ve todo el cuadro (con franjas negras si la pantalla tiene otra forma). Estirada: llena la pantalla sin recortar. Recortada: llena la pantalla cortando los bordes.",
                 values = { dev.tvchile.app.PlayerOptions.FITS }, current = { dev.tvchile.app.PlayerOptions.fit(this) },
                 choose = { i -> dev.tvchile.app.PlayerOptions.setFit(this, i) }),
-            // 29-12 (idea del usuario): video de una copia en inglés con mejor imagen + el sonido latino de la que suena
-            Option("Mejor imagen con audio latino",
-                "En películas, si hay una copia con mejor imagen (1080p, o 4K si el equipo puede), a los segundos de partir sigue con esa imagen y el audio latino. Solo con wifi o cable; gasta más internet.",
-                values = { listOf("No", "Sí") },
-                current = { if (player.getBoolean("mixLatino", true)) 1 else 0 },
-                choose = { i -> player.edit().putBoolean("mixLatino", i == 1).apply() }),
         ) + (if (!dev.tvchile.app.PlayerOptions.pipSupported(this)) emptyList() else listOf(
             Option("Al salir con Home",
                 "Seguir viendo en una ventana: al apretar Home la película o serie sigue en una ventanita encima de lo demás.",

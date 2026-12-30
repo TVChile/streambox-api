@@ -265,38 +265,6 @@ class LatinMixTest {
         val was = LatinMix.pauseMs; LatinMix.pauseMs = 5
         try { assertTrue(LatinMix.speed(LatinMix.Copy("http://127.0.0.1:${srv.port}/master.m3u8", OkDataSource.Factory()), 0.1) > 0) } finally { LatinMix.pauseMs = was; srv.close() }
     }
-    /** Encontrada mientras se miraba la ficha: al tocar Reproducir se parte de una con ella (sin pedir nada a la API). */
-    @Test fun parteDeUnaConLaMejorImagen() = deUna(0)
-    /** Se tocó Reproducir antes de que terminara de calzarla: se la espera y parte igual de una con ella (30-12). */
-    @Test fun seEsperaALaMejorImagen() = deUna(1_500)
-    private fun deUna(tarda: Long) {
-        var port = 0
-        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
-        port = srv.port
-        try {
-            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
-            org.robolectric.shadows.ShadowLog.reset()
-            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
-            val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
-            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""), tarda)
-            assertTrue("sin wifi en la prueba", MixPrep.on(ctx))
-            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
-            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()
-            val loop = shadowOf(Looper.getMainLooper()); val t = System.currentTimeMillis() + 30_000
-            while (System.currentTimeMillis() < t && pos(act) < 3_000) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
-            val d = "pos=${pos(act)} errores=${f(act, "playErrors")} pedidos=${srv.paths}"
-            assertTrue("no partió · $d", pos(act) >= 3_000); assertTrue("no es la mejor imagen · $d", g(f(act, "link")!!, "mix") != null)
-            val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
-            fun audio() = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
-            assertEquals("las dos pistas", 2, audio().size); assertTrue("suena la latina", audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("1:"))
-            val en = audio().first { it.mediaTrackGroup.id.startsWith("0:") }; val before = pos(act)
-            PlayerActivity::class.java.declaredMethods.first { it.name == "select" }.apply { isAccessible = true }.invoke(act, en, 0)
-            val t2 = System.currentTimeMillis() + 15_000; while (System.currentTimeMillis() < t2 && pos(act) < before + 4_000) { loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
-            assertTrue("no siguió · ${pos(act)}", pos(act) >= before + 4_000); assertTrue("se abrió de nuevo", f(act, "player") === p); assertTrue(audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("0:"))
-            assertTrue("preguntó a la API · $d", srv.paths.none { it.contains("/play") }); assertEquals("latina", f(act, "sourceId"))
-            c.pause().stop().destroy()
-        } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
-    }
     @Test fun claveDeLosTrozos() {
         assertEquals(16, LatinMix.iv("2a").size); assertEquals(0x2a.toByte(), LatinMix.iv("2a")[15]); assertEquals(0x01.toByte(), LatinMix.iv("0x01000000000000000000000000000002")[0])
     }

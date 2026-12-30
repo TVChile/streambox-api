@@ -33,8 +33,8 @@ import kotlin.math.min
  * 1.9.515 (27-12, demo «E» elegida por el usuario entre 5, con el negro de atrás del texto transparente, el menú negro y
  * un degradado «sutil»; el banner en tarjeta redondeada no le gustaba): la imagen llega a los bordes de la pantalla y se
  * funde con el negro del menú y de las filas (SoftScrim.soft); a la izquierda el logo, los datos, una frase de la
- * sinopsis y dos botones: Reproducir y Más información (derecha pasa de uno a otro y de ahí al siguiente título; con la
- * tecla mantenida, directo de título en título). Sigue siendo la tira que se desliza de abajo.
+ * sinopsis y UN solo botón, Reproducir (30-12, pedido del usuario: las flechas mueven los títulos, no el foco entre botones;
+ * no volver a poner «Más información»). Sigue siendo la tira que se desliza de abajo.
  *
  * Banner de recomendados del Catálogo de la TV (11-12, pedidos del usuario: «más tipo banner con bordes redondeados»,
  * «quizá más como DGO», «el banner del hero solo recomienda contenido»). Los destacados del día (la fila «Destacados» de
@@ -79,8 +79,6 @@ class TvBanner(
     private var textH = 0  // hasta dónde llega el texto (debajo, la imagen se funde con la 1.ª fila)
     private var logoH = 106f
     private var ovLines = 4
-    /** Botón marcado: 0 Reproducir, 1 Más información */
-    private var sel = 0
     private var dragged = false
     /** Último toque de izquierda y dónde estaba el banner antes (para «dos toques = menú») */
     private var leftPending = false
@@ -125,7 +123,6 @@ class TvBanner(
         val scrimB: View = v.findViewById(R.id.bnScrimB)
         val overview: TextView = v.findViewById(R.id.bnOverview)
         val play: TextView = v.findViewById(R.id.bnPlay)
-        val more: TextView = v.findViewById(R.id.bnMore)
         val art: View = v.findViewById(R.id.bnArt)
         val info: View = v.findViewById(R.id.bnInfo)
         val logo: ImageView = v.findViewById(R.id.bnLogo)
@@ -165,12 +162,14 @@ class TvBanner(
                 lastTouch = SystemClock.uptimeMillis()
                 if (p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) playCurrent() else goTo(p, STEP_MS)
             }
-            h.more.setOnClickListener { lastTouch = SystemClock.uptimeMillis(); if (h.bindingAdapterPosition == pos) items.getOrNull(logical())?.let { openDetail(it) } } // con el dedo
+            // El botón, siempre blanco con letra negra (el ▶ sobre su copia: es el mismo ícono de toda la app)
+            h.play.setBackgroundResource(R.drawable.pm_banner_btn); h.play.setTextColor(0xFF000000.toInt())
+            h.play.compoundDrawablesRelative[0]?.mutate()?.setTint(0xFF000000.toInt())
             return h
         }
         override fun onBindViewHolder(h: VH, position: Int) {
             if (items.isEmpty()) return
-            sizeOf(h); paintButtons(h)
+            sizeOf(h)
             bind(h, items[Math.floorMod(position, items.size)])
         }
         override fun onViewAttachedToWindow(h: VH) { artLayer(h) }
@@ -217,8 +216,7 @@ class TvBanner(
         // rectángulo gris muy oscuro desde el borde del menú hasta la derecha (con corte recto a la izquierda); el foco ya
         // lo marca el anillo blanco
         if (android.os.Build.VERSION.SDK_INT >= 26) view.defaultFocusHighlightEnabled = false
-        view.setOnFocusChangeListener { _, _ -> select(0) }
-        view.setOnClickListener { if (sel == 1) items.getOrNull(logical())?.let { openDetail(it) } else playCurrent() }
+        view.setOnClickListener { playCurrent() }
         view.setOnKeyListener { _, code, e -> key(code, e) }
     }
 
@@ -250,21 +248,6 @@ class TvBanner(
         h.info.layoutParams = (h.info.layoutParams as FrameLayout.LayoutParams).apply { height = textH - act.dp(12) }
         h.scrimL.layoutParams = h.scrimL.layoutParams.apply { width = cardW * 87 / 100 }
         h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 52 / 100 }
-    }
-
-    // Reproducir / Más información: el marcado en blanco con letra negra; el otro, gris translúcido
-    private fun select(i: Int) {
-        if (sel == i) return
-        sel = i
-        for (k in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(k)) as? VH)?.let { paintButtons(it) }
-    }
-    private fun paintButtons(h: VH) {
-        fun paint(t: TextView, on: Boolean) {
-            t.setBackgroundResource(if (on) R.drawable.pm_banner_btn else R.drawable.pm_banner_btn_ghost)
-            t.setTextColor(if (on) 0xFF000000.toInt() else -1)
-            if (t === h.play) t.compoundDrawablesRelative[0]?.setTint(if (on) 0xFF000000.toInt() else -1)
-        }
-        paint(h.play, sel == 0); paint(h.more, sel == 1)
     }
 
     // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…». Si no hay
@@ -345,7 +328,7 @@ class TvBanner(
         val held = e.repeatCount > 0
         if (code != KeyEvent.KEYCODE_DPAD_LEFT && leftPending) { ui.removeCallbacks(leftRun); leftRun.run() }
         return when (code) {
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (!held && sel == 0) { select(1); true } else { select(0); if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
             // 13-12 (pedido del usuario): izquierda desliza al anterior también en el primero (da la vuelta al último);
             // dos toques seguidos o la tecla mantenida abren el menú lateral (y el banner vuelve a donde estaba antes del
             // primer toque). El banner ocupa todo el ancho y Android no ve el menú «a su izquierda»: se enfoca a mano
@@ -353,8 +336,7 @@ class TvBanner(
             // regresa»): el primer toque espera un instante antes de deslizar; si llega el segundo (o la tecla queda
             // mantenida) va directo al menú sin mover nada
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (sel == 1) { select(0); true } // de «Más información» a «Reproducir»
-                else if (items.size < 2 || held || leftPending) {
+                if (items.size < 2 || held || leftPending) {
                     ui.removeCallbacks(leftRun); leftPending = false
                     FocusWall.focusSidebar(act.window)
                 } else {

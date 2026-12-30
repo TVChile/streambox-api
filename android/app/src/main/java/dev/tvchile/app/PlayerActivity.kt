@@ -167,7 +167,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
-        private const val MIX_WAIT_MS = 6_000L // al tocar Reproducir, cuánto se espera a la mejor imagen que se viene buscando desde la ficha
         private const val SIDE_LEAD_MS = 10_000L // a cuánto de aquí se hace el relevo de la imagen
         private const val SIDE_FULL_MS = 8_000L // lo que debe tener guardado la copia nueva para tomarlo
         private const val SIDE_MAX_MS = 150_000L
@@ -682,20 +681,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // Nunca es de Nuve+. Si falla, next() vuelve a empezar con la API desde la opción 0
         if (attempt == 0 && !prepTried && forcedSource == null) {
             prepTried = true
-            // La mejor imagen ya encontrada y calzada mientras se miraba la ficha: se parte de una con ella
-            val mixOk = MixPrep.on(this) && (!savedNotSpanish() || (wantsEnglish() && originalName() == "Inglés"))
-            fun withMix(g: MixPrep.Got): Link {
-                fromPrep = true; tVia = "mejor imagen"
-                val lat = g.latin
-                pendingSource = lat.source; pendingSourceId = lat.sourceId; latinoHint = lat.audio
-                return mixLink(g, Link(lat.url, true, lat.headers, lat.ua, latino = lat.audio), wantsEnglish())
-            }
-            if (mixOk) MixPrep.ready(itemKey())?.let { return withMix(it) }
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
-            // 30-12 (el usuario: «yo esperaba que ya se abra con la calidad buena, no que después cambie»): si la mejor imagen se está
-            // buscando, se la espera un poco con la pantalla de carga; si no alcanza, parte la latina y NO se cambia a mitad
-            if (mixOk) MixPrep.await(itemKey(), MIX_WAIT_MS)?.let { return withMix(it) }
             // 1.9.189: si no hay uno recién preparado, el último enlace que se vio bien (salir y volver a entrar: al instante)
             val ready = Prep.take(itemKey())?.also { tVia = "preparado" } ?: Prep.lastGood(this, itemKey())?.also { tVia = "guardado" }
             // 1.9.343 (pedido del usuario 03-12: «CineCalidad tiene prioridad sobre GnulaHD»): CineCalidad no se puede
@@ -1469,7 +1456,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     /** [aside]: se arma de fondo desde ese punto, sin tocar lo que se está viendo (el relevo de la imagen, mixAside). */
     private fun play(l: Link, aside: Long? = null) {
         if (isFinishing || isDestroyed) return // un enlace que llega con la pantalla ya cerrada: nada se arma ni suena por detrás
-        if (aside == null) { sideDrop(null); MixPrep.playerCalm = false }
+        if (aside == null) { sideDrop(null) }
         val at = aside ?: position
         if (aside == null && deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
         val again = aside == null && l === link // el mismo enlace otra vez (al volver a la app): sigue siendo de la misma fuente
@@ -1672,9 +1659,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // los del mismo idioma en este y en los próximos videos
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, trackPref("subs") != "on")
             .build()
-        // Mezcla (29-12, pedido del usuario: «debería partir como base en 1080p»): parte en 1080p; a 4K sube solo si el equipo y la pantalla lo muestran
-        if (l.mix?.reversed == false) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMinVideoSize(minOf(1900, l.mix.height * 16 / 9 - 20), 0)
-            .apply { if (!mix4k()) setMaxVideoSize(1936, Int.MAX_VALUE) }.build()
+        // Imagen de otra copia: parte en 1080p
+        if (l.mix?.reversed == false) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMinVideoSize(minOf(1900, l.mix.height * 16 / 9 - 20), 0).setMaxVideoSize(1936, Int.MAX_VALUE).build()
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
         // Las escuchas del que se arma de fondo se ponen recién cuando toma el relevo (mixSwap)
         val watchers = ArrayList<androidx.media3.exoplayer.analytics.AnalyticsListener>()
@@ -2917,7 +2903,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val now = player?.videoSize?.let { f -> if (f.height > 0) " ${LatinMix.tall(f.width, f.height)}p" else "" }.orEmpty() // lo que se ve de verdad, no lo que declara la lista
             val mine = source ?: sourceId ?: "?"
             val sound = if (x != null && mixOriginal) x.name else mine
-            val state = "Video: ${if (x == null || x.reversed) mine else x.name}$now\nSonido: $sound (${if (mixOriginal || altOn) "inglés" else "latino"})" + when { x != null -> "\nMejor imagen: activa"; else -> "\nMejor imagen: " + mixState() }
+            val state = "Video: ${if (x == null || x.reversed) mine else x.name}$now\nSonido: $sound (${if (mixOriginal || altOn) "inglés" else "latino"})" + (langWhy?.takeIf { altOn }?.let { "\nImagen latina con sonido en inglés: $it" } ?: "")
             NvDialog.build(this@PlayerActivity, "Fuente").message(state.take(400)).options(names, ids.indexOf(sourceId).coerceAtLeast(0)) { i ->
                 if (ids[i] != sourceId) switchSource(ids[i])
             }.button("Cerrar").show()
@@ -4636,7 +4622,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
         timingReset()
         alt = null; altBack = null; langWhy = null; altOn = false; altAsked = null; hidePill()
-        knownSources.clear(); forcedSource = null; mixOriginal = false; mixWhy = null; autoEn = null
+        knownSources.clear(); forcedSource = null; mixOriginal = false; autoEn = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
         position = 0
@@ -4674,7 +4660,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         buildPanel()
         panel.visibility = View.VISIBLE
         lookOutside()
-        if (!req.optBoolean("live")) pairAhead()
+        if (!req.optBoolean("live") && !calmDevice) pairAhead()
         (firstSelected(audioList) ?: firstSelected(subsList) ?: findViewById(R.id.panelClose)).requestFocus()
     }
 
@@ -4818,7 +4804,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         extCalm = p.bufferedPosition - p.currentPosition > 8_000 || p.bufferedPosition >= duration - 2_000
         extSome = extCalm || p.bufferedPosition - p.currentPosition > 3_000
         extFair = extCalm || p.bufferedPosition - p.currentPosition > 5_000
-        MixPrep.playerCalm = extSome
         val l = link ?: return
         if (extLink !== l) {
             extLink = l
@@ -4829,74 +4814,12 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (p.isPlaying) ext.tick()
         // Con el video andando y harto guardado, los idiomas de afuera se buscan solos: al abrir el panel ya están (solo listas, nada de video)
         if (extCalm && p.isPlaying && panelReady != itemKey() && kotlin.math.abs(p.currentPosition - position) > 8_000) { panelReady = itemKey(); lookOutside(warm = false) }
-        mixTick(p, l, duration)
     }
 
-    // ---------- Mejor imagen con el sonido latino (prueba, 29-12, idea del usuario) ----------
-    // Configuración → «Mejor imagen con audio latino» (encendida de fábrica), solo películas. Lo de siempre parte igual; con el video andando y
-    // harto guardado se busca de fondo una copia en inglés con más imagen que la latina (VidNest hasta 4K, si no NetMirror 1080p),
-    // se calcula cuánto va corrida (LatinMix) y se sigue en el mismo punto con SU video y el sonido latino. Si algo falla, vuelve
-    // a la copia latina y en ese título no se prueba más. No se guarda nada de la mezcla como fuente del título. A Nuve+: nada.
-    // Consumo: 0–1 play a la API por película; a las fuentes, 1 página o 2–4 pedidos y ~20–40 MB para calzarlas (una vez por copia).
-    private var mixAsked: String? = null
-    private var mixWhy: String? = null // en qué va la mejor imagen (botón «Fuente», modo prueba)
+    // ---------- Video de una copia y sonido de otra ----------
+    // Al elegir Inglés, si las dos copias calzan (MixPrep.pair) queda el video que se ve mejor con el sonido elegido. La búsqueda
+    // automática de una copia con mejor imagen se quitó el 30-12 (pedido del usuario)
     private var mixPrefetcher: HlsPrefetcher? = null
-    // Encendida de fábrica (pedido del usuario: «debería venir activa sin el modo prueba»); se apaga en Configuración. Baja dos copias
-    // a la vez: solo con wifi o cable. En cualquier equipo (pedido del usuario). Si se devolvió 2 veces en un día, descansa hasta el otro día
-    private fun mixOn() = MixPrep.on(this)
-    /** En qué va la mejor imagen o por qué no se busca: nunca callado (29-12, el usuario: «algunas ni buscan, se quedan como están»). */
-    private fun mixState(): String {
-        val l = link; val p = player; val x = getSharedPreferences("mezcla", MODE_PRIVATE)
-        return when {
-            !prefs.getBoolean("mixLatino", true) -> "apagada en Configuración"
-            !VideoStart.unmetered(this) -> "solo con wifi o cable"
-            !mixOn() -> "en pausa hasta mañana (falló ${x.getInt("fallas", 0)} veces hoy)"
-            l == null || p == null -> "todavía carga"
-            altOn -> langWhy ?: "no: suena la copia en inglés entera"
-            !mixWanted() -> "no: está guardado otro idioma de audio"
-            l.nuve != null || l.torrent != null || l.telegram != null -> "no con esta fuente"
-            !l.hls || l.drm != null -> "no: esta fuente es un archivo suelto"
-            p.duration in 1 until 600_000 -> "no en videos de menos de 10 min"
-            mixAsked == itemKey() -> mixWhy ?: "buscando…"
-            else -> "se busca cuando haya más video guardado (van ${((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)} s de 8)"
-        }
-    }
-    private fun mixSay(t: String) { if (prefs.getBoolean("testMode", false)) toast(t) }
-    private fun mix4k() = MixPrep.uhd(this)
-
-    private fun mixTick(p: ExoPlayer, l: Link, duration: Long) {
-        val item = itemKey()
-        if (mixAsked == item || l.mix != null || !mixOn() || !p.isPlaying || startedAt == 0L || SystemClock.elapsedRealtime() - startedAt < 3_000) return
-        // Con harto guardado; si la fuente es lenta y nunca junta tanto (justo la que más lo necesita), con menos a los 40 s
-        if (!extCalm && !(extFair && p.currentPosition - position > 40_000)) return
-        if (req.optBoolean("live") || duration < 600_000 || !mixWanted()) return
-        if (!l.hls || !l.url.startsWith("http") || l.nuve != null || l.torrent != null || l.telegram != null || l.drm != null) return
-        mixAsked = item; mixWhy = "buscando…"
-        val had = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).let { f -> LatinMix.tall(f.width, f.height) to maxOf(f.bitrate, 0) } } }.maxByOrNull { it.first } ?: (0 to 0)
-        val t0 = SystemClock.elapsedRealtime(); val steps = java.util.Collections.synchronizedList(ArrayList<String>())
-        lifecycleScope.launch {
-            val got = withContext(Dispatchers.IO) { runCatching { mixFind(l, had, steps) } }
-            val m = got.getOrNull()
-            val why = got.exceptionOrNull()?.let { if (it is LatinMix.No) it.message else "${it.javaClass.simpleName} ${it.message}".take(100) }
-            if ("de la ficha" !in steps) MixPrep.report(this@PlayerActivity, m?.let { MixPrep.Got(MixPrep.Latin(l.url, l.headers, l.ua, l.latino, source, sourceId), it.url, it.headers, it.ua, it.mix!!.name, it.mix.height, it.mix.offMs, "") }, why, steps, t0, false, req, MixPrep.Latin(l.url, l.headers, l.ua, l.latino, source, sourceId))
-            if (isFinishing || itemKey() != item || link !== l || player !== p || altOn) return@launch
-            if (m == null) mixWhy = why ?: "no se encontró"
-            if (m == null) { mixSay("Mejor imagen: no se pudo ($why)"); return@launch }
-            // Ya no se cambia con la película andando (30-12, pedido del usuario): queda lista para la próxima vez que se abra
-            MixPrep.put(item, MixPrep.Got(MixPrep.Latin(l.url, l.headers, l.ua, l.latino ?: latinoHint, source, sourceId), m.url, m.headers, m.ua, m.mix!!.name, m.mix.height, m.mix.offMs, ""))
-            mixWhy = "${m.mix.name} se ve mejor; se usará la próxima vez que abras este título"
-        }
-    }
-
-    // Lo que ya se buscó desde la ficha se aprovecha (MixPrep); si no, se busca ahora
-    private fun mixFind(l: Link, had: Pair<Int, Int>, steps: MutableList<String>): Link {
-        val item = itemKey()
-        MixPrep.join(item, l.url)?.let { steps += "de la ficha"; return mixLink(it, l, wantsEnglish()) }
-        val lat = MixPrep.Latin(l.url, l.headers, l.ua, l.latino ?: latinoHint, source, sourceId)
-        return mixLink(MixPrep.find(this, item, req, lat, null, steps, ok = { extSome }, stop = { isFinishing || itemKey() != item }), l, wantsEnglish())
-    }
-    private fun wantsEnglish() = trackPref("audioLang").orEmpty().lowercase(Locale.ROOT).startsWith("en")
-    private fun mixLink(g: MixPrep.Got, l: Link, english: Boolean = false) = Link(g.url, true, g.headers, g.ua, latino = l.latino, mix = Mix(l, g.offMs, g.name, g.height, english = english))
 
     // Las pistas de la mezcla: «0:…» son las de la copia que pone la imagen y «1:…», las de la que pone el otro idioma. Elegir otra
     // es cambiar de pista en el mismo video, no abrirlo de nuevo
@@ -4976,7 +4899,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         side = null; ui.removeCallbacks(sideTick)
         if (s.quick && player === s.old) s.old.volume = 1f // no se pudo: vuelve a sonar el de antes
         s.p.release(); s.gear.pf.shutdown(); s.gear.mixPf?.shutdown(); s.gear.ra?.stop(); s.tap?.release()
-        if (why != null) { TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("relevo", true).put("audio", s.quick).put("de", s.l.mix?.name).put("porque", why.take(160)).put("ms", TimingReport.since(s.t0)).put("corridas", s.moves)); if (altOn && !s.quick) langWhy = "no se pudo poner la imagen latina ($why)" else if (!s.quick) { mixWhy = "sigue la latina ($why)"; mixSay("Mejor imagen: $mixWhy".take(160)) } else if (player === s.old && !isFinishing) switchAudioLang(s.english, hard = true) }
+        if (why != null) { TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("relevo", true).put("audio", s.quick).put("de", s.l.mix?.name).put("porque", why.take(160)).put("ms", TimingReport.since(s.t0)).put("corridas", s.moves)); if (altOn && !s.quick) langWhy = "no se pudo poner la imagen latina ($why)" else if (s.quick && player === s.old && !isFinishing) switchAudioLang(s.english, hard = true) }
     }
 
     // El punto del cambio: el comienzo de un trozo (empieza con imagen completa: no hay nada que decodificar a escondidas)
@@ -5026,7 +4949,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         sideMaster?.takeIf { it.first == s.l.url }?.let { keptMaster = it }
         playedUrl = s.l.url; playedItem = itemKey()
         link = s.l; position = s.at; userAudio = null; audioPicked = false; tLinks++
-        s.lang?.let { altOn = s.english; source = it.source; sourceId = it.sourceId } ?: run { mixWhy = null }
+        s.lang?.let { altOn = s.english; source = it.source; sourceId = it.sourceId }
         mixOriginal = s.l.mix?.english == true
         ext.moved(extCopy(s.l), p.duration, s.off / 1000.0, voiceTap, fresh = s.lang != null) { skip, w, e -> scoutFor(s.l, p, p.duration, skip, w, e) }
         extLink = s.l
@@ -5056,12 +4979,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         position = (position - m.offMs).coerceAtLeast(0)
         TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("volvio", true).put("de", m.name).put("porque", why.take(160)).put("minuto", position / 60_000).put("titulo", req.optString("title").take(80)))
         playErrors.add("mezcla ${m.name}: $why")
-        mixSay("Mejor imagen: se volvió al video latino ($why)".take(160))
-        getSharedPreferences("mezcla", MODE_PRIVATE).let { x -> val n = if (System.currentTimeMillis() - x.getLong("fallaAt", 0) in 0 until 86_400_000L) x.getInt("fallas", 0) else 0
-            x.edit().clear().putInt("fallas", n + 1).putLong("fallaAt", System.currentTimeMillis()).apply() }
+        getSharedPreferences("mezcla", MODE_PRIVATE).edit().clear().apply() // la próxima vez se calzan de nuevo
         if (m.reversed) { altOn = true; pendingSource = alt?.source; pendingSourceId = alt?.sourceId } else { pendingSource = source; pendingSourceId = sourceId }
         userAudio = null; mixOriginal = false
-        mixAsked = itemKey(); MixPrep.forget(itemKey()); mixWhy = "se volvió a la latina ($why)"
         play(m.latino)
         return true
     }
@@ -5177,7 +5097,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
                 fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
                 // 29-12 (el usuario: «tampoco aparece la nueva fuente como pista de inglés»): VidNest, solo películas (una vez por título)
-                fun nest(l: List<JSONObject>) = VidNest.id(l)?.takeIf { tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
+                fun nest(l: List<JSONObject>) = (if (calmDevice) null else VidNest.id(l))?.takeIf { tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
                     ?.let { Alt(item, Link(it.url, true, it.headers, CineCalidad.UA, spoken = "en"), "VidNest", "vidnest") }
                 val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it, any = true) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
@@ -5195,7 +5115,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         TimingReport.add(this, "ingles", JSONObject().put("ok", found != null).put("de", found?.sourceId).put("fuente", now).put("ms", TimingReport.since(t0)).put("titulo", req.optString("title").take(80)))
         if (itemKey() != item || found == null) return false
         alt = found
-        if (panel.visibility == View.VISIBLE) { buildPanel(); pairAhead() } // se abrió mientras se buscaba
+        if (panel.visibility == View.VISIBLE) { buildPanel(); if (!calmDevice) pairAhead() } // se abrió mientras se buscaba
         return true
     }
 
@@ -5204,6 +5124,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // 30-12 (el usuario: «tarda mucho en cambiar de idioma, se escucha el idioma anterior por un tiempo»): se calzan desde que se abre el
     // panel (no recién al elegir), el idioma anterior se calla en el acto y se espera como mucho 2,5 s más
     private var langAsking = false
+    // 30-12: en un equipo lento, nada de esto por adelantado (calzar las copias, la página escondida de VidNest): solo al elegir el idioma
+    private val calmDevice by lazy { dev.tvchile.app.tv.LiveLight.weakDevice(this) || FrameWatch.slowUi(this) }
     private var langWhy: String? = null // con la copia en inglés entera: por qué no se usa la imagen latina
     private var pairJob: Triple<Alt, Link, kotlinx.coroutines.Deferred<Pair<Long, Boolean>?>>? = null
     private fun pairAhead(): kotlinx.coroutines.Deferred<Pair<Long, Boolean>?>? {
@@ -5280,8 +5202,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     // La serie se venía viendo en inglés traído así: el capítulo siguiente también
     private var autoEn: String? = null
-    /** ¿Se busca la mejor imagen? Con otro idioma recordado, solo si es el inglés y el título es en inglés (la copia lo trae). */
-    private fun mixWanted() = mixOn() && !altOn && (!savedNotSpanish() || (wantsEnglish() && originalName() == "Inglés"))
     private fun autoEnglish(tracks: Tracks) {
         if (altOn || tracks.isEmpty || req.optBoolean("live") || trackPref("audioAlt") != "1" || !savedNotSpanish() || altAsked == itemKey()) return
         if (autoEn == itemKey()) return
@@ -5291,8 +5211,6 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // detenida en el segundo 4). Ahora, recién con harto guardado
             suspend fun hold(ms: Long, go: () -> Boolean): Boolean { val end = SystemClock.elapsedRealtime() + ms; while (!go()) { if (isFinishing || itemKey() != item || SystemClock.elapsedRealtime() > end) return false; delay(400) }; return true }
             if (!hold(300_000) { startedAt > 0 && extCalm && player?.isPlaying == true && SystemClock.elapsedRealtime() - startedAt > 3_000 }) return@launch
-            // La mejor imagen ya trae el inglés: se espera a que se decida
-            if (mixWanted()) hold(90_000) { link?.mix != null || (mixAsked == item && mixWhy?.startsWith("busc") != true && side == null) }
             if (itemKey() != item || link?.mix != null || !savedNotSpanish()) return@launch
             if (findEnglish()) switchAudioLang(true)
         }
