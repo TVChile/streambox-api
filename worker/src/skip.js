@@ -200,7 +200,7 @@ export function creditScenes(list, durMs) {
 
 // Película: solo tiempos de las bases (theintrodb y skipdb conocen películas por IMDb; introdb no). Sin huellas: el
 // aprendizaje escuchando compara capítulos de una misma serie
-const movieKey = (id) => `skipmv1:${id}`;
+const movieKey = (id) => `skipmv2:${id}`; // v2: la v1 guardaba para siempre lo que trajo una sola base cuando la otra falló
 async function skipMovie(c, id, durMs) {
   let db = await c.cache.get(movieKey(id)).catch(() => null);
   if (!db || Date.now() > db.fresh) {
@@ -215,7 +215,9 @@ async function skipMovie(c, id, durMs) {
     }
     const found = Object.keys(cands).length > 0;
     const value = failed === got.length && db ? db.value : cands;
-    const ms = found ? FOUND_KEEP : failed === got.length ? 3600000 : EMPTY_RETRY;
+    // Si una base falló (red, tiempo), lo de la otra sirve ahora pero se vuelve a preguntar en 1 h: theintrodb es la que
+    // trae los tramos que separan la escena de los créditos
+    const ms = failed ? 3600000 : found ? FOUND_KEEP : EMPTY_RETRY;
     await c.cache.set(movieKey(id), value, ms, FOUND_KEEP).catch(() => {});
     db = { value };
   }
