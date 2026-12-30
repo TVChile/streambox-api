@@ -88,7 +88,7 @@ function nth(list, n) { const a = Float32Array.from(list).sort(); return a[Math.
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1, sv: 0.3, genre: 0.16, country: 0.2, qual: [0.3, 0.24], votes: [0.5, 0.36], cap: 60, vcap: 14, neg: 0.45 };
+export const WEIGHTS = { cf: 1, sv: 0.3, genre: 0.16, country: 0.2, qual: [0.3, 0.24], votes: [0.5, 0.36], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0 };
 export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS } = {}) {
   const { n, d, t: T, ids, g, co, yr, qual, votes, flags, k: K, sims, simw } = ix;
   const U = new Float32Array(d);
@@ -116,7 +116,10 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
       cf[i] = s;
     }
   }
-  const cm = Math.max(1e-6, nth(cf, K0.cap)), vm = Math.max(1e-6, nth(sv, K0.vcap));
+  // per: cada tipo contra los suyos (las series casi no tienen notas de personas y su puntaje de gusto es más bajo)
+  const top = (t) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) if ((ids[i] & 1) === t) o[i] = cf[i]; return Math.max(1e-6, nth(o, K0.cap)); };
+  const all = Math.max(1e-6, nth(cf, K0.cap)), cms = K0.per ? [top(0), top(1)].map((x) => K0.per * x + (1 - K0.per) * all) : [all, all];
+  const vm = Math.max(1e-6, nth(sv, K0.vcap));
   const ga = GENRES.map((k) => taste.aff(k)), ca = COUNTRIES.map((k) => taste.aff(k));
   const gm = new Map();
   const genreScore = (m) => {
@@ -130,12 +133,12 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
   const P = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     if (!(flags[i] & VISIBLE) || seen.has(i)) { P[i] = -1; continue; }
-    let v = K0.cf * Math.max(-0.4, Math.min(1.25, cf[i] / cm)) + K0.sv * Math.max(-0.5, Math.min(1.2, sv[i] / vm));
+    let v = K0.cf * (flags[i] & 8 ? 1 : K0.guess) * Math.max(-0.4, Math.min(1.25, cf[i] / cms[ids[i] & 1])) + K0.sv * Math.max(-0.5, Math.min(1.2, sv[i] / vm));
     let c = 0;
     for (let b = 0, x = co[i]; x; b++, x >>>= 1) if (x & 1) c = Math.max(c, ca[b]);
     v = strong * v + K0.genre * genreScore(g[i]) + K0.country * c;
     if (v > 0) v *= tf[ids[i] & 1];
-    v += kq * (qual[i] / 255 - 0.45) + kv * (votes[i] / 255);
+    v += kq * (qual[i] / 255 - 0.45) + (kv + (ids[i] & 1 ? K0.vs : 0)) * (votes[i] / 255);
     const age = year - 1880 - yr[i];
     if (yr[i] && age <= 1) v += 0.07;
     if (taste.kids) { const a = audience(ix, i); if (a > 0) v -= taste.kidsOnly ? 9 : 0.7; else if (a < 0) v += 0.14; else v -= taste.kidsOnly ? 0.4 : 0.1; }
@@ -188,7 +191,7 @@ export async function hydrate(c, ix, list, { disabled, onlyTrusted, unreleased }
 // Prueba del algoritmo con los perfiles de verdad SIN mostrar nada de nadie (30-12): se le esconde a un perfil uno de los
 // títulos que le gustaron y se mira en qué lugar lo pone el puntaje con lo demás que vio. Devuelve solo números (lugar
 // con el algoritmo y lugar por popularidad, de cuántos). GET /v1/rec/eval?p=<n.º de perfil>&k=<n.º de título>
-export async function evalProfile(c, n, k, tasteOf) {
+export async function evalProfile(c, n, k, tasteOf, weights = null) {
   const ix = await recIndex(c);
   if (!ix) return { error: 'sin índice' };
   const row = await c.db.prepare('SELECT data FROM fam_pstate ORDER BY profile_id LIMIT 1 OFFSET ?').bind(n).first();
@@ -206,9 +209,9 @@ export async function evalProfile(c, n, k, tasteOf) {
   const seen = new Set(Object.keys(hist).map((q) => ix.pos.get(numOfKey(q))).filter((q) => q != null));
   const was = ix.flags[i];
   ix.flags[i] |= VISIBLE; // aunque hoy no se pueda ver, se mide igual
-  const { p } = scoreAll(ix, t2, seen);
+  const { p } = scoreAll(ix, t2, seen, weights ? { w: { ...WEIGHTS, ...weights } } : {});
   ix.flags[i] = was;
-  let place = 1, pop = 1, of = 0;
-  for (let j = 0; j < ix.n; j++) if (p[j] > -1) { of++; if (p[j] > p[i]) place++; if (ix.votes[j] > ix.votes[i]) pop++; }
-  return { titulos: Object.keys(s.hist).length, gustan: liked.length, lugar: place, porPopular: pop, de: of, serie: x.k.startsWith('series:') };
+  let place = 1, pop = 1, of = 0, tp = 1, tpop = 1; // tp, tpop: entre los de su tipo (así se ven en las filas)
+  for (let j = 0; j < ix.n; j++) if (p[j] > -1) { const own = (ix.ids[j] & 1) === (ix.ids[i] & 1); of++; if (p[j] > p[i]) { place++; if (own) tp++; } if (ix.votes[j] > ix.votes[i]) { pop++; if (own) tpop++; } }
+  return { titulos: Object.keys(s.hist).length, gustan: liked.length, lugar: place, porPopular: pop, tipo: tp, tipoPopular: tpop, de: of, serie: x.k.startsWith('series:') };
 }

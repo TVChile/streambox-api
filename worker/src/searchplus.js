@@ -22,7 +22,7 @@ import { deviceOf, profileFor, readState } from './familias.js';
 import { normalize, STOP } from './text.js';
 
 const REL_MAX = 14;
-const IX_WAIT = 700; // el índice de gustos no hace esperar más que esto (queda en memoria para la siguiente)
+const IX_WAIT = 1100; // el índice de gustos no hace esperar más que esto (queda en memoria para la siguiente)
 
 // ---------- Lo que le gustaría a quien busca ----------
 
@@ -242,6 +242,12 @@ export async function personalOrder(c, req, pid, ticket, results, queries, topic
     const off = (r) => { const i = gm && ix.pos.get(numOfKey(`${r.type}:${r.id}`)); return gm && i != null && ix.g[i] && (ix.g[i] & gm) !== gm ? 12 : 0; };
     const v = rest.map((r, i) => { const p = pOf(r); return { r, v: i * 0.35 - (p != null ? 14 * p : 2) + off(r) }; });
     return [...head, ...v.sort((a, b) => a.v - b.v).map((x) => x.r)];
+  }
+  // Varios que se llaman justo así («Hasta el último hombre», «Batman»): primero el más conocido
+  if (ix && results.length > 1) {
+    const votesOf = (r) => { const i = ix.pos.get(numOfKey(`${r.type}:${r.id}`)); return i == null ? 0 : ix.votes[i]; };
+    const same = results.slice(0, 12).filter((r) => nameOf(r) >= 100);
+    if (same.length > 1) results = [...same.sort((a, b) => votesOf(b) - votesOf(a)), ...results.filter((r) => !same.includes(r))];
   }
   // Se está escribiendo un nombre («ma», «har», «spi»): entre los que empiezan así, el que más probablemente busca
   if (P && nq.length >= 1 && nq.length <= 5) {
