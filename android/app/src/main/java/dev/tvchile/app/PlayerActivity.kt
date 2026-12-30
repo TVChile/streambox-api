@@ -1569,7 +1569,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
                         // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
-                        .setAudioProcessors(if (skipIntro != null && aside == null /* uno solo escucha */) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, tap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(tap))
+                        .setAudioProcessors(if (skipIntro != null && skipIntro?.movie != true && aside == null /* uno solo escucha */) arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap, tap) else arrayOf<androidx.media3.common.audio.AudioProcessor>(tap))
                         .build())
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -3940,7 +3940,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // empiezan los créditos (SkipIntro: huella del sonido o bases públicas), aparece ahí, como Netflix
         if (countdown <= 0 && p.playbackState != Player.STATE_ENDED && nextEp() != null && duration >= MIN_EPISODE_MS) {
             val creditsAt = skipIntro?.creditsStart()
-            val near = duration - p.currentPosition <= NEXT_SHOW_MS || (creditsAt != null && p.currentPosition >= creditsAt)
+            // 30-12: con una escena después de los créditos, la tarjeta espera a que pase (no tapa «Omitir créditos»)
+            val near = (duration - p.currentPosition <= NEXT_SHOW_MS || (creditsAt != null && p.currentPosition >= creditsAt)) &&
+                skipIntro?.sceneAhead(p.currentPosition) != true
             if (near && !nextDismissed && !nextCard.shown) showNext("Siguiente episodio")
             if (nextCard.shown && countdown <= 0) nextCard.setFill(1f - (duration - p.currentPosition).toFloat() / NEXT_FILL_MS)
             else if (!near && nextCard.shown) { nextCard.hide(); nextDismissed = false }
@@ -4585,14 +4587,17 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // Un control por capítulo de serie (con id de IMDb; no En vivo ni películas). Si cambia el capítulo, el anterior
     // manda lo aprendido y se quita su botón
     private fun ensureSkip() {
-        val id = SkipIntro.seriesId(req.optString("path"))
-        val s = req.optInt("season", -1); val e = req.optInt("episode", -1)
+        // 30-12: también películas («Omitir créditos» con escena después de los créditos; intro si una base la conoce)
+        val movieId = SkipIntro.movieId(req.optString("path"))
+        val id = SkipIntro.seriesId(req.optString("path")) ?: movieId
+        val movie = id != null && id == movieId
+        val s = if (movie) 0 else req.optInt("season", -1); val e = if (movie) 0 else req.optInt("episode", -1)
         val cur = skipIntro
         if (cur != null && cur.id == id && cur.season == s && cur.episode == e) return
         cur?.finish(player?.currentPosition ?: 0L); cur?.detach()
-        skipIntro = if (id == null || req.optBoolean("live") || s < 0 || e < 1) null
+        skipIntro = if (id == null || req.optBoolean("live") || (!movie && (s < 0 || e < 1))) null
             else SkipIntro(this, findViewById(R.id.root), skipTap, req.optString("api").ifEmpty { dev.tvchile.app.tv.Api.base() },
-                req.optString("key").ifEmpty { dev.tvchile.app.tv.Api.key() }, id, s, e) { t -> skipTo(t) }
+                req.optString("key").ifEmpty { dev.tvchile.app.tv.Api.key() }, id, s, e, movie) { t -> skipTo(t) }
     }
 
     // Saltar la intro: al segundo exacto (con la tolerancia de fastSeek podía quedar antes y oírse el final de la intro)

@@ -15,7 +15,8 @@
 //     capítulo de la temporada, la app reconoce la intro EN EL MOMENTO (como Shazam) con su copia, aunque esté corrida.
 //     Así cubre también novelas, series turcas y todo lo que ninguna base tiene.
 //
-// GET  /v1/skip?id=tt…&s=1&e=2[&dur=segundos] → { intro, recap, credits, prints, want, peer }  (tiempos en ms)
+// GET  /v1/skip?id=tt…&s=1&e=2[&dur=segundos] → { intro, recap, credits, scenes, prints, want, peer }  (tiempos en ms)
+// GET  /v1/skip?id=tt…&m=1&dur=segundos → película: { intro, credits, scenes } (30-12, «Omitir créditos»)
 // POST /v1/skip { id, s, e, fp, dur, head, tail, tailAt, found, miss }  ← la app (huellas y lo aprendido)
 //
 // Consumo: GET 1 lectura de D1 (todas las claves en 1 consulta; memoria de la instancia antes); la 1.ª vez por capítulo
@@ -71,15 +72,20 @@ async function fromIntrodb(id, s, e) {
   return { intro: one(d.intro), recap: one(d.recap), credits: one(d.outro) };
 }
 
+// 30-12 («Omitir créditos»): theintrodb trae TODOS los tramos de créditos (Iron Man: créditos, la escena con Nick Fury
+// y otro tramo corto). Se guardan todos (`creditsAll`) para saber dónde hay una escena entremedio. Sin s/e = película.
 async function fromTheIntroDb(id, s, e) {
-  const d = await getJson(`https://api.theintrodb.org/v2/media?imdb_id=${id}&season=${s}&episode=${e}`);
+  const q = s == null ? '' : `&season=${s}&episode=${e}`;
+  const d = await getJson(`https://api.theintrodb.org/v2/media?imdb_id=${id}${q}`);
   if (!d || d.error) return {};
   const one = (list) => (Array.isArray(list) && list.length ? seg(list[0].start_ms ?? 0, list[0].end_ms) : null);
-  return { intro: one(d.intro), recap: one(d.recap), credits: one(d.credits) };
+  const all = Array.isArray(d.credits) ? d.credits.map((x) => seg(x.start_ms ?? 0, x.end_ms)).filter(Boolean) : [];
+  return { intro: one(d.intro), recap: one(d.recap), credits: one(d.credits), creditsAll: all.length > 1 ? all.slice(1) : [] };
 }
 
 async function fromSkipDb(id, s, e) {
-  const d = await getJson(`https://api.skipdb.tv/api/segments?imdb_id=${id}&season=${s}&episode=${e}`);
+  const q = s == null ? '' : `&season=${s}&episode=${e}`;
+  const d = await getJson(`https://api.skipdb.tv/api/segments?imdb_id=${id}${q}`);
   const g = d?.segments;
   if (!g) return {};
   const one = (x) => (x ? seg(x.start_ms, x.end_ms) : null);
@@ -159,8 +165,62 @@ async function askSources(c, id, s, e, durMs) {
   for (const [name, v] of got) {
     if (v === null) { failed++; continue; }
     for (const k of ['intro', 'recap', 'credits']) if (v[k]) (out[k] ||= []).push({ ...v[k], src: name });
+    for (const x of v.creditsAll || []) (out.credits ||= []).push({ ...x, src: name, more: 1 });
   }
   return { cands: out, failed };
+}
+
+// ---------- «Omitir créditos» (30-12, pedido del usuario: «omitir créditos para películas/series con escenas
+// postcréditos») ----------
+// Una escena durante o después de los créditos = un tramo de créditos que TERMINA antes del final del video (queda algo
+// después). El botón «Omitir créditos» salta al final de ese tramo (el comienzo de la escena). Los tiempos son de la copia
+// que midió cada base: con el largo de ESTA copia (`dur`) se descarta lo que no calza (termina después del final, o los
+// créditos empiezan antes de la mitad). Sin `dur` no se ofrece (no se sabe si queda algo después).
+// Se usa UNA base (la primera con tramos válidos, en orden de confianza): bases distintas miden copias distintas.
+const SCENE_MIN_AFTER = 8000; // lo que tiene que quedar después de los créditos para que sea una escena (la de Howard el pato: ~10 s)
+export function creditScenes(list, durMs) {
+  if (!durMs || !Array.isArray(list) || !list.length) return [];
+  for (const src of ['theintrodb', 'skipdb', 'introdb', 'skipme']) {
+    const mine = list.filter((x) => x.src === src);
+    if (!mine.length) continue;
+    // Algo de esta base no calza con esta copia (termina pasado el final): sus tiempos no sirven aquí
+    if (mine.some((x) => x.s >= durMs || (x.e != null && x.e > durMs + 2000))) continue;
+    const ok = mine.filter((x) => x.e != null && x.s >= durMs * 0.6 && x.e - x.s >= 20000 && x.e <= durMs - SCENE_MIN_AFTER)
+      .sort((a, b) => a.s - b.s);
+    const out = [];
+    for (const x of ok) {
+      const last = out[out.length - 1];
+      if (last && x.s <= last.e + 1000) last.e = Math.max(last.e, x.e);
+      else out.push({ s: x.s, e: x.e });
+    }
+    if (out.length) return out.slice(0, 4);
+  }
+  return [];
+}
+
+// Película: solo tiempos de las bases (theintrodb y skipdb conocen películas por IMDb; introdb no). Sin huellas: el
+// aprendizaje escuchando compara capítulos de una misma serie
+const movieKey = (id) => `skipmv1:${id}`;
+async function skipMovie(c, id, durMs) {
+  let db = await c.cache.get(movieKey(id)).catch(() => null);
+  if (!db || Date.now() > db.fresh) {
+    const got = await Promise.all([['theintrodb', fromTheIntroDb], ['skipdb', fromSkipDb]].map(([name, fn]) =>
+      fn(id, null, null).then((v) => [name, v], () => [name, null])));
+    const cands = {};
+    let failed = 0;
+    for (const [name, v] of got) {
+      if (v === null) { failed++; continue; }
+      for (const k of ['intro', 'credits']) if (v[k]) (cands[k] ||= []).push({ ...v[k], src: name });
+      for (const x of v.creditsAll || []) (cands.credits ||= []).push({ ...x, src: name, more: 1 });
+    }
+    const found = Object.keys(cands).length > 0;
+    const value = failed === got.length && db ? db.value : cands;
+    const ms = found ? FOUND_KEEP : failed === got.length ? 3600000 : EMPTY_RETRY;
+    await c.cache.set(movieKey(id), value, ms, FOUND_KEEP).catch(() => {});
+    db = { value };
+  }
+  const v = db.value || {};
+  return { v: 1, movie: 1, intro: pick(v.intro, 'intro', durMs, false), recap: null, credits: pick((v.credits || []).filter((x) => !x.more), 'credits', durMs, false), scenes: creditScenes(v.credits, durMs) };
 }
 
 const near = (a, b) => Math.abs(a.s - b.s) <= 4000 && Math.abs((a.e ?? a.s) - (b.e ?? b.s)) <= 4000;
@@ -246,6 +306,7 @@ export async function skipGet(c, q) {
   const e = Math.max(1, Math.min(5000, Number(q.get('e')) || 1));
   if (!valid(id)) return { error: 'id' };
   const durMs = Number(q.get('dur')) > 0 ? Math.round(Number(q.get('dur')) * 1000) : null;
+  if (q.get('m') === '1') return skipMovie(c, id, durMs);
 
   // Todo lo guardado en UNA consulta: lo de las bases, la temporada y la anterior (su intro suele ser la misma)
   const keys = [dbKey(id, s, e), stateKey(id, s), seriesKey(id), ...(s > 1 ? [stateKey(id, s - 1)] : [])];
@@ -265,7 +326,8 @@ export async function skipGet(c, q) {
   const ser = normSeries(got.get(keys[2])?.value);
   const prev = keys[3] ? normState(got.get(keys[3])?.value) : null;
   const out = { v: 1, fp: FP_VERSION };
-  for (const k of ['intro', 'recap', 'credits']) out[k] = pick(db.value?.[k], k, durMs, anime);
+  for (const k of ['intro', 'recap', 'credits']) out[k] = pick(k === 'credits' ? (db.value?.[k] || []).filter((x) => !x.more) : db.value?.[k], k, durMs, anime);
+  out.scenes = creditScenes(db.value?.credits, durMs);
 
   // Lo aprendido escuchando este mismo capítulo (de otra copia, puede ir corrido: la huella manda en la app)
   const mine = st.learned[e];

@@ -897,13 +897,17 @@ var Vod = (function () {
   }
   function askSkip() {
     skipAsked = true;
-    if (!isSeries() || !/^tt\d+$/.test(d.id || '')) return;
+    // 30-12: también películas («Omitir créditos» con escena después de los créditos; la intro si una base la conoce)
+    if (!/^tt\d+$/.test(d.id || '')) return;
     var me = my, dur = Math.round(video.duration || 0);
+    var q = isSeries() ? '&s=' + req.season + '&e=' + req.episode : '&m=1';
     Api.ready.then(function () {
-      return Api.get(Api.url('/v1/skip?id=' + d.id + '&s=' + req.season + '&e=' + req.episode + '&dur=' + dur), 12000);
+      return Api.get(Api.url('/v1/skip?id=' + d.id + q + '&dur=' + dur), 12000);
     }).then(JSON.parse).then(function (o) {
       if (me !== my) return;
-      skipInfo = { intro: span(o.intro), recap: span(o.recap), credits: span(o.credits) };
+      var sc = [];
+      (o.scenes || []).forEach(function (x) { var v = span(x); if (v && v.e != null) sc.push(v); });
+      skipInfo = { intro: span(o.intro), recap: span(o.recap), credits: span(o.credits), scenes: sc };
     }).catch(function () {});
   }
   function checkSkip() {
@@ -912,6 +916,10 @@ var Vod = (function () {
     var ms = video.currentTime * 1000, i = skipInfo && skipInfo.intro, r = skipInfo && skipInfo.recap, label = null, end = null;
     if (i && i.e != null && ms >= i.s - 300 && ms < i.e - 1500) { label = 'Omitir intro'; end = i.e; }
     else if (r && r.e != null && ms >= r.s - 300 && ms < r.e - 1500) { label = 'Omitir resumen'; end = r.e; }
+    else {
+      var sc = (skipInfo && skipInfo.scenes) || [];
+      for (var k = 0; k < sc.length; k++) if (ms >= sc[k].s - 300 && ms < sc[k].e - 1500) { label = 'Omitir créditos'; end = sc[k].e; break; }
+    }
     if (!label || panel || pauseShown || failed) { hideSkip(); return; }
     skipTarget = end;
     var b = $('vSkip'); if (b.textContent !== label) b.textContent = label;
@@ -931,6 +939,7 @@ var Vod = (function () {
   // Dónde empiezan los créditos (para adelantar «Siguiente episodio»), si se sabe y es creíble
   function creditsStart() {
     var c = skipInfo && skipInfo.credits, dur = video.duration; if (!c || !dur) return null;
+    if (skipInfo.scenes && skipInfo.scenes.length) return null; // con escena después de los créditos, la tarjeta no se adelanta
     var s = c.s / 1000;
     return s >= dur / 2 && s < dur - 5 ? s : null;
   }
@@ -943,6 +952,9 @@ var Vod = (function () {
     // A 4 min del final se deja listo el siguiente (Prep, como NEXT_PREP_MS de Android)
     if (left <= 240 && !nextPrepped) { nextPrepped = true; Prep.prepare(d, n.season, n.episode); }
     var ca = creditsStart(), near = left <= NEXT_SHOW || (ca != null && video.currentTime >= ca);
+    // 30-12: mientras falte una escena después de los créditos, la tarjeta espera (no tapa «Omitir créditos»)
+    var scs = (skipInfo && skipInfo.scenes) || [];
+    for (var q2 = 0; q2 < scs.length; q2++) if (video.currentTime * 1000 < scs[q2].e) near = false;
     if (near && !nextDismissed && !panel) {
       if (!nextShown) showNext(n);
       var f = Math.max(0, Math.min(1, (NEXT_FILL - left) / NEXT_FILL));

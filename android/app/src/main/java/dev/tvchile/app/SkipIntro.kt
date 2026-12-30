@@ -39,6 +39,8 @@ class SkipIntro(
     val id: String,
     val season: Int,
     val episode: Int,
+    /** 30-12: una película (solo tiempos de las bases: intro y «Omitir créditos»; sin huellas ni aprendizaje). */
+    val movie: Boolean = false,
     private val onSkip: (Long) -> Unit,
 ) {
     companion object {
@@ -49,6 +51,9 @@ class SkipIntro(
 
         /** Serie con id de IMDb: «/series/tt0903747» → «tt0903747». */
         fun seriesId(path: String?): String? = Regex("^/series/(tt\\d+)$").find(path ?: "")?.groupValues?.get(1)
+
+        /** Película con id de IMDb: «/movies/tt0371746» → «tt0371746». */
+        fun movieId(path: String?): String? = Regex("^/movies?/(tt\\d+)$").find(path ?: "")?.groupValues?.get(1)
 
         /** Tramo [s, e) en ms; e null = hasta el final. */
         data class Span(val s: Long, val e: Long?)
@@ -82,6 +87,9 @@ class SkipIntro(
     @Volatile private var dbIntro: Span? = null
     @Volatile private var dbRecap: Span? = null
     @Volatile private var dbCredits: Span? = null
+    // 30-12 («Omitir créditos»): tramos de créditos con una escena después (durante o tras los créditos). El botón salta
+    // al final del tramo, donde empieza la escena. Vienen de las bases (API `scenes`), ya revisados con el largo de esta copia
+    @Volatile var scenes: List<Span> = emptyList(); private set
     @Volatile private var introPrints: List<IntArray> = emptyList()
     @Volatile private var creditPrints: List<IntArray> = emptyList()
     @Volatile private var want = false
@@ -119,12 +127,16 @@ class SkipIntro(
 
     /** Dónde empiezan los créditos (para adelantar «Siguiente episodio»), si se sabe. */
     fun creditsStart(): Long? {
+        if (scenes.isNotEmpty()) return null // con escena después de los créditos, la tarjeta no se adelanta (la taparía)
         val d = durMs.takeIf { it > 0 } ?: return null
         val s = printCredits?.s ?: dbCredits?.s ?: return null
         return s.takeIf { it >= d / 2 && it < d - 5_000 }
     }
 
     val shown get() = button.visibility == View.VISIBLE
+
+    /** ¿Falta todavía una escena después de los créditos? Mientras tanto «Siguiente episodio» espera (no la tapa). */
+    fun sceneAhead(posMs: Long) = scenes.any { posMs < it.e!! }
 
     fun onSeek() { lastSeekAt = System.currentTimeMillis() }
 
@@ -160,6 +172,7 @@ class SkipIntro(
     fun tick(posMs: Long, duration: Long, playing: Boolean) {
         if (duration > 0 && durMs != duration) durMs = duration
         if (!asked && durMs > 0) ask()
+        if (movie) { tap.enabled = false; updateButton(posMs); return }
         // Un salto que no pasó por onSeek (barra, otra tecla): no ubicar el sonido con la posición vieja
         if (lastPos >= 0 && kotlin.math.abs(posMs - lastPos) > 3_000) onSeek()
         lastPos = posMs
@@ -245,7 +258,7 @@ class SkipIntro(
         val (label, end) = when {
             intro != null && intro.e != null && posMs >= intro.s - 300 && posMs < intro.e - HIDE_BEFORE_END_MS -> "Omitir intro" to intro.e
             dbRecap?.let { r -> r.e != null && posMs >= r.s - 300 && posMs < r.e - HIDE_BEFORE_END_MS } == true -> "Omitir resumen" to dbRecap!!.e!!
-            else -> { hide(); return }
+            else -> scenes.firstOrNull { posMs >= it.s - 300 && posMs < it.e!! - HIDE_BEFORE_END_MS }?.let { "Omitir créditos" to it.e!! } ?: run { hide(); return }
         }
         target = end
         if (button.text != label) button.text = label
@@ -335,7 +348,8 @@ class SkipIntro(
         val dur = durMs / 1000
         BgThread {
             runCatching {
-                val u = "${api.trimEnd('/')}/v1/skip?id=$id&s=$season&e=$episode&dur=$dur&key=${URLEncoder.encode(key, "UTF-8")}"
+                val q = if (movie) "m=1" else "s=$season&e=$episode"
+                val u = "${api.trimEnd('/')}/v1/skip?id=$id&$q&dur=$dur&key=${URLEncoder.encode(key, "UTF-8")}"
                 val c = URL(u).openConnection() as HttpURLConnection
                 c.connectTimeout = 8000; c.readTimeout = 12000
                 val o = c.inputStream.bufferedReader().use { JSONObject(it.readText()) }
@@ -349,6 +363,8 @@ class SkipIntro(
         dbIntro = span(o.optJSONObject("intro"))
         dbRecap = span(o.optJSONObject("recap"))
         dbCredits = span(o.optJSONObject("credits"))
+        scenes = o.optJSONArray("scenes")?.let { arr -> (0 until arr.length()).mapNotNull { span(arr.optJSONObject(it))?.takeIf { x -> x.e != null } } } ?: emptyList()
+        if (movie) return
         fun prints(k: String) = o.optJSONObject("prints")?.optJSONArray(k)?.let { arr ->
             (0 until arr.length()).mapNotNull { SkipPrint.decode(arr.optString(it))?.takeIf { p -> p.size >= 50 } }
         } ?: emptyList()
@@ -373,6 +389,7 @@ class SkipIntro(
         if (sent || !asked) return
         sent = true
         hide()
+        if (movie) return
         tap.enabled = false
         // Lo pendiente de comparar (se salió justo al terminar)
         if (!headCompared && peerHead != null && headDone(posMs)) { headCompared = true; compareHead() }

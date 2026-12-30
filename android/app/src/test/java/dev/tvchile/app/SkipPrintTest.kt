@@ -108,6 +108,30 @@ class SkipPrintTest {
         s.detach(); assertNull(s.button.parent)
     }
 
+    // 30-12: «Omitir créditos» con una escena después de los créditos (película y serie)
+    @Test fun omitirCreditosSaltaALaEscena() {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(act); act.setContentView(root)
+        var saltoA = -1L
+        assertEquals("tt0371746", SkipIntro.movieId("/movies/tt0371746"))
+        val m = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0371746", 0, 0, movie = true) { saltoA = it }
+        m.apply(JSONObject("""{"v":1,"movie":1,"intro":null,"credits":{"s":7039000,"e":7512000},"scenes":[{"s":7039000,"e":7512000}]}"""))
+        m.tick(7_000_000, 7_562_000, true); assertFalse(m.shown)
+        m.tick(7_100_000, 7_562_000, true)
+        assertTrue(m.shown); assertEquals("Omitir créditos", m.button.text.toString())
+        m.press(); assertEquals(7_512_000L, saltoA)
+        m.tick(7_520_000, 7_562_000, true); assertFalse(m.shown)
+        m.detach()
+        // Serie: con escena después de los créditos, la tarjeta del siguiente no se adelanta ni sale antes de la escena
+        val s = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0903747", 1, 2) { }
+        s.post = { _, _ -> }
+        s.apply(JSONObject("""{"v":1,"fp":1,"credits":{"s":2500000,"e":2640000},"scenes":[{"s":2500000,"e":2640000}],"want":false}"""))
+        s.tick(2_600_000, 2_700_000, true)
+        assertTrue(s.shown); assertEquals("Omitir créditos", s.button.text.toString())
+        assertNull(s.creditsStart()); assertTrue(s.sceneAhead(2_600_000)); assertFalse(s.sceneAhead(2_650_000))
+        s.detach()
+    }
+
     // 1.9.333: la semilla (el tramo que una base marcó como intro en otro capítulo) se reconoce en un capítulo sin datos
     @Test fun semillaDeOtroCapituloDaLaIntro() {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
