@@ -16,7 +16,7 @@ import { matchScore } from './live.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { tasteOf } from './recomienda.js';
 import { COUNTRY_BITS, GENRE_BITS, hydrate, numOfKey, recIndex, scoreAll, similarTo, withFeatures } from './gustos.js';
-import { semanticTop } from './semantico.js';
+import { meaningOf, prepare, semanticTop, topicSize } from './semantico.js';
 import { toItems } from './daily.js';
 import { deviceOf, profileFor, readState } from './familias.js';
 import { normalize, STOP } from './text.js';
@@ -77,9 +77,12 @@ const SHORT_W = new Set('corta cortas cortita cortitas'.split(' '));
 const TENS = { cincuenteras: 1950, sesenteras: 1960, setentera: 1970, setenteras: 1970, ochentera: 1980, ochenteras: 1980, ochentero: 1980, noventera: 1990, noventeras: 1990, noventero: 1990 };
 const LIKE_RE = /^(?:(?:ver |busco |quiero |algo |alguna? |unas? |una? )*)(peliculas?|pelis?|series?|algo|titulos?)?\s*(?:que sean? )?(?:muy )?(?:parecid[oa]s? a|similar(?:es)? a|del? estilo (?:de|a)|estilo|tipo|como|(?:que )?se parezcan? a|si me gusto)\s+(?:la (?:serie|pelicula) (?:de )?)?(.+)$/;
 
+// «asesinos en serie»: ahí «serie» no es una serie
+const IN_SERIES = /\b(\w+(?:es)?) en serie\b/g;
+
 // null = es un nombre o una descripción (sigue la búsqueda de siempre)
 export function understand(q) {
-  const text = normalize(q).replace(/\bciencia ficcion\b/g, 'cienciaficcion').replace(/\bk drama/g, 'kdrama');
+  const text = normalize(q).replace(/\bciencia ficcion\b/g, 'cienciaficcion').replace(/\bk drama/g, 'kdrama').replace(IN_SERIES, '$1');
   const like = LIKE_RE.exec(text);
   if (like && like[2].length >= 2 && (like[1] || /parecid|similar|estilo|parezca|gusto|^(?:algo|alguna?|una?|unas) .*(?:tipo|como) /.test(text))) {
     return { like: like[2], type: like[1] ? (/^peli/.test(like[1]) ? 'movie' : /^serie/.test(like[1]) ? 'series' : null) : null };
@@ -95,9 +98,9 @@ export function understand(q) {
     else if (GENRE_W.has(w)) { const k = GENRE_W.get(w); if (!f.genres.includes(k)) f.genres.push(k); } else if (COUNTRY_W.has(w)) { const k = COUNTRY_W.get(w); if (!f.countries.includes(k)) f.countries.push(k); if (/^(dorama|kdrama)/.test(w)) f.type ||= 'series'; } else if (BEST_W.has(w)) { f.sort = 'best'; mods++; } else if (NEW_W.has(w)) { f.sort = 'new'; mods++; } else if (OLD_W.has(w)) { f.to = f.to || 1989; mods++; } else if (SHORT_W.has(w)) { f.short = true; mods++; } else if (TENS[w]) { f.from = TENS[w]; f.to = f.from + 9; mods++; } else if (/^(19[2-9]\d|20[0-3]\d)$/.test(w) && !f.from) { f.from = f.to = Number(w); mods++; } else if (!FILL.has(w)) return null; // una palabra que no se conoce: es un título, una persona o una descripción
   }
   const kinds = f.genres.length + f.countries.length;
-  // Solo «terror» o «comedia romántica»: lo resuelve el buscador por etiquetas (conoce más temas) en el orden de los gustos
-  if (!mods || (!kinds && !f.type && !f.sort && !f.from && !f.to)) return null;
-  return { facets: f };
+  // «terror», «guerra», «películas de guerra», «series turcas», «comedia romántica»: un género o un país basta («familia» no)
+  if ((!mods && (!kinds || /^famili/.test(text))) || (!kinds && !f.type && !f.sort && !f.from && !f.to)) return null;
+  return { facets: f, text };
 }
 
 // Responde lo entendido: { results, label } o null (no se pudo: sigue la búsqueda de siempre)
@@ -122,22 +125,32 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
   const y0 = f.from ? f.from - 1880 : 1, y1 = f.to ? f.to - 1880 : 255;
   const Y = new Date().getFullYear() - 1880;
   const anim = 1 << GENRE_BITS.animadas;
-  const list = [];
-  for (let i = 0; i < ix.n; i++) {
-    if (P[i] <= -1 && !(ix.flags[i] & 1)) continue;
-    if (f.type && (ix.ids[i] & 1) !== (f.type === 'series' ? 1 : 0)) continue;
-    if ((ix.g[i] & gm) !== gm || (cm && !(ix.co[i] & cm))) continue;
-    if (!ix.yr[i] || ix.yr[i] < y0 || ix.yr[i] > y1) continue;
-    if (f.short && !(ix.mins[i] >= 30 && ix.mins[i] <= 47)) continue;
-    // «comedias de los 90» son de imagen real: los dibujos tienen su palabra
-    if (gm && !(gm & (anim | (1 << GENRE_BITS.infantiles) | (1 << GENRE_BITS.anime) | (1 << GENRE_BITS.fantasia))) && ix.g[i] & anim) continue;
-    list.push(i);
-  }
+  const fits = (gm) => {
+    const list = [];
+    for (let i = 0; i < ix.n; i++) {
+      if (P[i] <= -1 && !(ix.flags[i] & 1)) continue;
+      if (f.type && (ix.ids[i] & 1) !== (f.type === 'series' ? 1 : 0)) continue;
+      if ((ix.g[i] & gm) !== gm || (cm && !(ix.co[i] & cm))) continue;
+      if (!ix.yr[i] || ix.yr[i] < y0 || ix.yr[i] > y1) continue;
+      if (f.short && !(ix.mins[i] >= 30 && ix.mins[i] <= 47)) continue;
+      // «comedias de los 90» son de imagen real: los dibujos tienen su palabra
+      if (gm && !(gm & (anim | (1 << GENRE_BITS.infantiles) | (1 << GENRE_BITS.anime) | (1 << GENRE_BITS.fantasia))) && ix.g[i] & anim) continue;
+      list.push(i);
+    }
+    return list;
+  };
+  let list = fits(gm);
+  // «Novela turca»: si con el género casi no hay, vale lo de ese país
+  if (list.length < 10 && gm && cm) { const s = new Set(list); list = [...list, ...fits(0).filter((i) => !s.has(i))]; }
+  // Entre los que cumplen, los que de verdad tratan de eso: «comedia romántica» no es Forrest Gump aunque lleve las dos etiquetas
+  const near = f.genres.length ? await Promise.race([meaningOf(c, u.text || ''), new Promise((r) => setTimeout(r, IX_WAIT, null))]).catch(() => null) : null;
+  const on = near ? new Map(list.map((i) => [i, near(ix.ids[i])])) : null;
+  const fit = (i) => (on ? 0.7 * on.get(i) : 0);
   // Una comedia que es solo comedia antes que un drama con algo de comedia
   const pure = (i) => { let n = 0; for (let m = ix.g[i]; m; m &= m - 1) n++; return gm ? -0.035 * Math.max(0, n - f.genres.length) : 0; };
-  const val = f.sort === 'best' ? (i) => pure(i) + ix.qual[i] / 255 + 0.12 * Math.max(0, P[i]) + 0.12 * (ix.votes[i] / 255)
-    : f.sort === 'new' ? (i) => -0.22 * Math.max(0, Y - ix.yr[i]) + 0.8 * P[i] + 0.25 * (ix.votes[i] / 255)
-      : (i) => pure(i) + P[i] + 0.3 * (ix.votes[i] / 255);
+  const val = f.sort === 'best' ? (i) => pure(i) + 0.6 * fit(i) + ix.qual[i] / 255 + 0.12 * Math.max(0, P[i]) + 0.12 * (ix.votes[i] / 255)
+    : f.sort === 'new' ? (i) => fit(i) - 0.22 * Math.max(0, Y - ix.yr[i]) + 0.8 * P[i] + 0.25 * (ix.votes[i] / 255)
+      : (i) => pure(i) + fit(i) + P[i] + 0.3 * (ix.votes[i] / 255);
   list.sort((a, b) => val(b) - val(a));
   const out = await items(c, ix, list.slice(0, limit + 12), disabled);
   return out.length >= 3 ? { results: out.slice(0, limit) } : null;
@@ -148,12 +161,18 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
 const content = (q) => normalize(q).split(' ').filter((w) => w.length > 1 && !STOP.has(w));
 // ¿Vale la pena buscar por significado? (el resultado se usa solo si ningún título se llama así)
 export const wantsMeaning = (q) => content(q).length >= 2 && normalize(q).split(' ').length >= 3;
-export function meaning(c, q, type) {
-  // «la del…», «esa donde…», «película de…»: palabras de más que no dicen de qué trata
-  const text = normalize(q).replace(/^(?:(?:la|el|una|un|esa|ese|esta|quiero|busco|ver)\s+)*(?:pelicula|peli|serie|una|esa)?\s*(?:sobre|de|del|donde|en que|en la que|en el que|que|acerca de|trata de)?\s+/, '');
-  const words = normalize(q).split(' ');
+// «la del…», «esa donde…», «película de…»: palabras de más que no dicen de qué trata
+const about = (q0) => {
+  const q = normalize(q0).replace(IN_SERIES, '$1 seriales');
+  const text = q.replace(/^(?:(?:la|el|una|un|unas|unos|esa|ese|esta|quiero|busco|ver)\s+)*(?:peliculas?|pelis?|series?|una|esa)?\s*(?:sobre|de|del|donde|en que|en la que|en el que|que|acerca de|trata de)?\s+/, '');
+  return content(text).length ? text : q;
+};
+// Lo que necesita (archivos del índice y lo escrito, leído) se pide a la vez que lo demás; el cálculo, solo si hace falta
+export const readyMeaning = (c, q) => prepare(c, about(q));
+export function meaning(c, q, type, opts = {}) {
+  const words = normalize(q).replace(IN_SERIES, '$1').split(' ');
   const kind = type || (words.some((w) => SERIES_W.has(w)) ? 'series' : words.some((w) => MOVIE_W.has(w)) ? 'movie' : undefined);
-  return semanticTop(c, content(text).length ? text : q, { type: kind, limit: 40 });
+  return semanticTop(c, about(q), { type: kind, limit: 40, ...opts });
 }
 
 // Junta lo encontrado por nombre con lo encontrado por significado. Si algún título se llama así, no cambia nada
@@ -166,8 +185,9 @@ export async function withMeaning(c, queries, results, topOf, disabled) {
   if (!top?.length) return results;
   const ix = await recIndex(c, IX_WAIT);
   if (!ix) return results;
-  const cut = Math.max(0.3, top[0].s - 0.17);
-  const list = top.filter((x) => x.s >= cut).map((x) => ix.pos.get(x.num)).filter((i) => i != null);
+  // Lo que calza de verdad: ni muy lejos del que mejor calza ni casi nada (medido: los buenos tienen 0,31 o más)
+  const cut = Math.max(0.27, 0.45 * Math.max(...top.map((x) => x.m)));
+  const list = top.filter((x) => x.m >= cut).map((x) => ix.pos.get(x.num)).filter((i) => i != null);
   if (!list.length) return results;
   const found = await items(c, ix, list, disabled);
   const seen = new Set();
@@ -177,6 +197,30 @@ export async function withMeaning(c, queries, results, topOf, disabled) {
   found.forEach(put);
   results.forEach(put);
   return out;
+}
+
+// Un TEMA («zombies», «navidad», «viajes en el tiempo»): lo que se llama así y lo que trata de eso, juntos y en orden de lo
+// que más calza y es más conocido (antes «zombies» traía solo los que llevan esa palabra en el nombre). null = no es un tema
+export async function byTopic(c, req, pid, ticket, queries, results, disabled, type) {
+  const qs = queries.filter(Boolean);
+  if (normalize(qs[0]).split(' ').some((w) => GENRE_W.has(w)) || !(await topicSize(c, qs[0]))) return null; // un género va por sus etiquetas
+  // En un tema calzar bien basta: entre «Mafia S.A.» y El Padrino manda lo conocido
+  const top = await meaning(c, qs[0], type, { known: 0.85, cap: 0.6, limit: 60 });
+  const ix = await recIndex(c, IX_WAIT);
+  if (!ix || !top?.length) return null;
+  const P = await scoresFor(c, req, pid, ticket, ix);
+  const nameOf = (r) => Math.max(0, ...[r.title, ...(r._names ? String(r._names).split(' | ') : [])].filter(Boolean).map((n) => matchScore(qs, n)));
+  const cut = Math.max(0.3, 0.5 * Math.max(...top.map((x) => x.m)));
+  const by = new Map(top.filter((x) => x.m >= cut).map((x) => [x.num, x.s]));
+  const have = new Set(results.map((r) => numOfKey(`${r.type}:${r.id}`)));
+  const more = await items(c, ix, [...by.keys()].filter((n) => !have.has(n)).map((n) => ix.pos.get(n)).filter((i) => i != null), disabled);
+  const value = (r) => {
+    const num = numOfKey(`${r.type}:${r.id}`), i = ix.pos.get(num), name = nameOf(r);
+    return (by.get(num) ?? (name >= 60 ? 0.35 : 0) + 0.85 * (i == null ? 0 : ix.votes[i] / 255)) + (name >= 100 ? 0.6 : name >= 78 ? 0.08 : 0) + (i == null || !pid ? 0 : 0.3 * Math.max(-0.2, P[i]));
+  };
+  const keep = results.filter((r) => nameOf(r) >= 60 || by.has(numOfKey(`${r.type}:${r.id}`)));
+  const list = [...keep, ...more].map((r) => ({ r, v: value(r) })).sort((a, b) => b.v - a.v).map((x) => x.r);
+  return list.length >= 6 ? list : null;
 }
 
 // ---------- 3) y 4) Orden de quien busca y relacionados ----------
@@ -208,6 +252,13 @@ export async function personalOrder(c, req, pid, ticket, results, queries, topic
       let k = 0;
       return results.map((r) => (order.has(r) ? sorted[k++] : r));
     }
+  }
+  // «breaking»: si nada se llama justo así y uno de los que empiezan igual es mucho más conocido, ese va primero
+  if (ix && nq.length > 5 && results.length > 1) {
+    const votesOf = (r) => { const i = ix.pos.get(numOfKey(`${r.type}:${r.id}`)); return i == null ? 0 : ix.votes[i]; };
+    const same = results.slice(0, 12).filter((r) => { const x = nameOf(r); return x >= 90 && x < 100; });
+    const best = same.reduce((a, r) => (!a || votesOf(r) > votesOf(a) ? r : a), null);
+    if (best && best !== results[0] && nameOf(results[0]) < 100 && votesOf(best) > votesOf(results[0]) + 24) return [best, ...results.filter((r) => r !== best)];
   }
   return results;
 }

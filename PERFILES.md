@@ -227,7 +227,7 @@ hechos con `scripts/rec-modelo`, ver su LEEME). Por cada título:
   millones de notas de 200.000 personas (MovieLens). Series, estrenos y lo latino, que no están ahí, se ubican por de qué
   tratan, por lo que TMDB recomienda junto a ellos y por sus votos en IMDb;
 - un **vector de significado** (128 números): de qué trata (modelo bge-m3 sobre título, géneros, etiquetas, sinopsis y
-  personas), y lo mismo para 76.000 palabras;
+  personas, y las etiquetas que la gente les puso a las películas en MovieLens), y lo mismo para 83.000 palabras;
 - sus **24 más parecidos** que se pueden ver (gusto + significado + TMDB + saga), géneros, países, año, duración, nota de
   IMDb «justa» (con pocos votos se acerca al promedio), votos, saga y las filas por tema en que calza.
 El Worker lo baja una vez cada 12 h por instancia (`gustos.js` ~5,5 MB para el inicio; `semantico.js` ~4 MB para buscar) y
@@ -255,13 +255,25 @@ Si el índice no se puede leer, sale el inicio de todos (y no se guarda: se rein
 
 **La búsqueda** (`searchplus.js`):
 - **entiende lo que se pide** (`understand`): «series como Dark», «parecidas a Titanic», «terror de los 90», «mejores comedias»,
-  «series coreanas nuevas», «películas cortas para niños», «estrenos»;
-- **busca por de qué trata** (`semantico.js`) cuando nada se llama así: «la del barco que se hunde»;
-- un tema o una persona, y los nombres que empiezan igual («ma»), en el orden de lo que más le gustaría a ese perfil;
+  «películas de guerra», «comedia romántica», «novela turca», «películas cortas para niños», «estrenos»; entre los que
+  cumplen, primero los que de verdad tratan de eso (comedia romántica no es Forrest Gump aunque lleve las dos etiquetas);
+- **los temas** (`byTopic`): «zombies», «navidad», «mafia», «viajes en el tiempo», «autos», «dinosaurios»… traen lo que trata de
+  eso, lo más conocido primero, aunque no lo diga el nombre (El Padrino para «mafia»). Un tema es una etiqueta entera que la
+  gente les puso a 12 títulos o más;
+- **por de qué trata** (`semantico.js`) cuando nada se llama así: «un perro que espera a su dueño» → Hachiko. Junta el
+  significado (sinopsis y etiquetas de la gente), las palabras por su raíz (BM25) y lo conocido que es. Entiende palabras de
+  aquí (`LOCAL`: chanchito, polola, auto, arrancarse). Lo escrito lo lee el modelo grande de Workers AI si hay cupo y contesta
+  en 0,45 s; si no, la tabla de palabras: nunca depende del cupo;
+- una persona, un género, y los nombres que empiezan igual («ma»), en el orden de lo que más le gustaría a ese perfil;
 - tras un título que calza, los más parecidos; también si ese título existe pero hoy no se puede ver.
 
-**Medido** (con películas, personas que el modelo no vio; de los 30 primeros recomendados, cuántos eran de verdad de los que a
-esa persona le gustaron): MEDIDO
+**Medido, inicio** (con películas y personas que el modelo no vio; de los 30 primeros recomendados, qué parte eran de verdad de
+las que a esa persona le gustaron, con 1 / 3 / 6 / 12 títulos vistos): **0,26 / 0,35 / 0,41 / 0,48**; recomendando solo lo más
+conocido, 0,24 / 0,24 / 0,22 / 0,24. Sin contar las 200 más famosas (acertar lo que no es obvio): 0,22 / 0,28 / 0,34 / 0,39
+contra 0,09. El método anterior (géneros + sugerencias de TMDB) daba 0,10 con 6 vistas.
+
+**Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
+palabras): la película que era sale primera en BUSCA1 y entre las 10 primeras en BUSCA10; antes no se podía buscar así.
 
 **Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
 le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad).

@@ -11,9 +11,13 @@ solo con la tabla de palabras. Conviene rehacerlo cada varios meses (o si el cat
 | `sem.bin` | Vector de significado (128 números) de cada título |
 | `words.bin` | Lo mismo para cada palabra (para lo que se escribe en la búsqueda y los títulos nuevos) |
 | `map.bin` | Cómo pasar de significado a gusto (títulos nuevos) |
+| `proj.bin` | Cómo pasar lo que lee el modelo grande (1.024 números) a los 128, y el centro de lo que se escribe |
+| `etiquetas.json.gz` | Las etiquetas que la gente les puso a 8.800 películas en MovieLens, en español: temas y palabras para buscar |
+| `cinemeta.json.gz` | Sinopsis (en español), géneros, duración y reparto de Cinemeta para los que aún no tienen ficha en la API |
 
 Pasos: `ml1.py` y `ease.py` (matriz de MovieLens) → `gustos.py` (vectores de gusto) → `docs.mjs` (texto de cada título) →
-`encdocs.py`, `textos.py` y `enctxt.py` (bge-m3 en el procesador, ~50 min) → `modelo.py <salida>`. `evaluar.mjs` mide el
+`encdocs.py`, `textos.py` y `enctxt.py` (bge-m3 en el procesador, ~2,5 h) → `etiquetas.py` y `traducir.mjs` (etiquetas y
+sinopsis al español) → `modelo.py <salida>`. Para sumar solo los títulos nuevos: `docs2.mjs` → `encdocs2.py` → `modelo.py`. `evaluar.mjs` mide el
 puntaje completo (`worker/src/gustos.js`) con personas que el modelo no vio.
 
 ## Datos
@@ -23,3 +27,5 @@ puntaje completo (`worker/src/gustos.js`) con personas que el modelo no vio.
   Uso no comercial; aquí no van las notas ni las personas, solo números sacados de ellas. No hay respaldo de GroupLens.
 - Notas y votos de IMDb (`title.ratings.tsv.gz`, uso personal y no comercial), bajados al armar el índice.
 - Modelo de texto `BAAI/bge-m3` (licencia MIT). Palabras frecuentes en español: hermitdave/FrequencyWords (MIT / CC BY-SA).
+- Traducción: `Helsinki-NLP/opus-mt-en-es` (Apache 2.0), con los pesos de `Xenova/opus-mt-en-es`.
+- `queries.json`: 50 descripciones escritas a mano para medir la búsqueda por de qué trata.

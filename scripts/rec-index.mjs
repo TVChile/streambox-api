@@ -6,7 +6,9 @@
 //   rec/core.bin  por título: id, año, géneros, países, nota, votos, duración, su VECTOR DE GUSTO (96 números) y sus 24
 //                 títulos más parecidos; y qué títulos calzan con cada fila por tema (daily.js y mas.js)
 //   rec/sem.bin   por título: su VECTOR DE SIGNIFICADO (128 números: de qué trata)
-//   rec/w/NN.bin  el significado de cada palabra, repartido en 64 archivos (la búsqueda baja solo los de lo escrito)
+//   rec/w/NN.bin  por palabra: su significado y qué títulos la traen, repartido en 64 archivos (la búsqueda baja solo los de
+//                 lo escrito)
+//   rec/proj.bin  para pasar lo escrito, leído por el modelo grande, a los 128 números de los títulos
 //   rec/info.json cuántos hay y cuándo se armó
 //
 // De dónde sale (scripts/rec-datos, hechos una vez desde una sesión con scripts/rec-modelo):
@@ -25,7 +27,7 @@ import { THEMES, themeQuery } from '../worker/src/daily.js';
 import { MORE } from '../worker/src/mas.js';
 import { featuresOf, featuresOfTags } from '../worker/src/recomienda.js';
 import { GENRE_BITS, COUNTRY_BITS } from '../worker/src/gustos.js';
-import { textVector, WORD_SHARDS, wordShard } from '../worker/src/semantico.js';
+import { stem, stems, textVector, WORD_SHARDS, wordShard } from '../worker/src/semantico.js';
 import { normalize } from '../worker/src/text.js';
 
 const DATOS = new URL('./rec-datos/', import.meta.url).pathname;
@@ -91,8 +93,16 @@ export function docOf(r, extra = {}) {
 const norm1 = (a) => { let s = 0; for (const x of a) s += x * x; s = Math.sqrt(s) || 1; for (let i = 0; i < a.length; i++) a[i] /= s; return a; };
 
 // ---------- Armado ----------
-export async function build(rows, ratings, { datos = DATOS, log = console.log } = {}) {
+export async function build(rows, ratings, { datos = DATOS, log = console.log, quick = false } = {}) {
   const t0 = Date.now();
+  // Lo de Cinemeta para los que aún no tienen su ficha armada en la API (sinopsis en inglés, géneros, duración y reparto)
+  const cine = existsSync(`${datos}cinemeta.json.gz`) ? JSON.parse(gunzipSync(readFileSync(`${datos}cinemeta.json.gz`))) : {};
+  for (const r of rows) {
+    const x = !r.ov && cine[`${r.t}:${r.id}`];
+    if (x) { r.ov = x[0]; if (!r.g?.length) r.g = x[1]; r.rt ||= x[2]; if (!r.cast?.length) r.cast = x[3]; }
+  }
+  // Las etiquetas que la gente les puso en MovieLens, en español («barco hundido», «bucle de tiempo»): para buscar por palabras
+  const told = existsSync(`${datos}etiquetas.json.gz`) ? JSON.parse(gunzipSync(readFileSync(`${datos}etiquetas.json.gz`))) : {};
   rows = rows.filter((r) => numOf(r.t, r.id) && (r.n || r.dt)).sort((a, b) => (b.pop || 0) - (a.pop || 0));
   const N = rows.length;
   if (N > 65000) throw new Error('demasiados títulos para el índice'); // los parecidos van en 16 bits
@@ -106,12 +116,16 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log } 
   const V = new Float32Array(N * S), T = new Float32Array(N * D);
   const src = new Uint8Array(N); // 2 = gusto de personas de verdad, 1 = ubicado por significado, 0 = sin texto
   let fresh = 0, cf = 0;
+  // Un texto leído por palabras cae siempre cerca de un mismo punto (y ese título saldría en todas las búsquedas): se resta
+  // ese punto, medido con títulos que ya leyó el modelo
+  const mid = new Float32Array(S), known = rows.filter((r) => sem.map.has(numOf(r.t, r.id))).slice(0, 800);
+  for (const r of known) { const v = textVector(docOf(r), (w) => words.get(w)); if (v) for (let d = 0; d < S; d++) mid[d] += v[d] / known.length; }
   for (let i = 0; i < N; i++) {
     const r = rows[i], num = numOf(r.t, r.id);
     const s = sem.map.get(num);
     let v = new Float32Array(S);
     if (s != null) for (let d = 0; d < S; d++) v[d] = sem.v[s * S + d];
-    else { v = textVector(docOf(r), (w) => words.get(w)) || v; fresh++; }
+    else { v = textVector(docOf(r), (w) => words.get(w))?.map((x, d) => x - mid[d]) || v; fresh++; }
     V.set(norm1(v), i * S);
     const t = taste.map.get(num);
     const tv = T.subarray(i * D, i * D + D);
@@ -185,7 +199,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log } 
   const nbFlat = nb.map((l) => l.map((x) => [x.j, x.saga ? 0.7 : 0.26 / (1 + 0.05 * x.p)]));
   const data = { N, M, vis: share(Int32Array.from(vis)), Tn, V: share(V), Tv: share(pack(Tn, vis, D)), Vv: share(pack(V, vis, S)), g: share(g), yr: share(yr), qual: share(qual), votes: share(votes), flags: share(flags), src: share(src), series: share(Uint8Array.from(rows, (r) => (r.t === 'series' ? 1 : 0))), nb: nbFlat, sims: share(new Uint16Array(N * K).fill(65535)), simw: share(new Uint8Array(N * K)) };
   const threads = Math.max(1, Math.min(4, availableParallelism()));
-  await Promise.all(Array.from({ length: threads }, (_, k) => new Promise((ok, bad) => {
+  if (!quick) await Promise.all(Array.from({ length: threads }, (_, k) => new Promise((ok, bad) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { rec: data, k, of: threads } });
     w.on('error', bad); w.on('exit', (code) => (code ? bad(new Error(`parecidos: ${code}`)) : ok()));
   })));
@@ -220,8 +234,12 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log } 
   const flat = new Uint16Array(off[themes.length]); lists.forEach((l, k) => flat.set(l, off[k]));
   const head = { v: 1, at: new Date().toISOString(), n: N, d: D, k: K, themes };
   const core = bundle(head, { ids, g, off, co, saga, sims, flat, yr, rate, votes, mins, qual, flags, simw, t: T8 });
-  const semb = bundle({ v: 1, at: head.at, n: N, s: S }, { ids, v: V8, flags, qual });
-  return { core, sem: semb, shards: wordShards(words), info: { at: head.at, titulos: N, visibles: M, conGusto: cf, nuevos: fresh, temas: themes.length, kb: [core.length >> 10, semb.length >> 10], s: (Date.now() - t0) / 1000 | 0 }, rows, sims, simw, idx };
+  const pj = new Float32Array(readFileSync(`${datos}proj.bin`).buffer.slice(0));
+  const cw = pj.slice(1024 + 1024 * S, 1024 + 1024 * S + S); // el centro de lo que se escribe (semantico.js)
+  const semb = bundle({ v: 1, at: head.at, n: N, s: S }, { ids, v: V8, flags, votes, cw });
+  // Para leer lo escrito con el modelo grande (semantico.js, modelVector): su centro (1.024) y sus 128 ejes
+  const proj = bundle({ v: 1 }, { mu: pj.subarray(0, 1024), p: pj.subarray(1024, 1024 + 1024 * S), cm: pj.subarray(1024 + 1024 * S + S) });
+  return { core, proj, sem: semb, shards: wordShards(words, rows, ids, told), info: { at: head.at, titulos: N, visibles: M, conGusto: cf, nuevos: fresh, temas: themes.length, kb: [core.length >> 10, semb.length >> 10], s: (Date.now() - t0) / 1000 | 0 }, rows, sims, simw, idx };
 }
 
 const len = (A, i, d) => { let s = 0; for (let q = i * d; q < i * d + d; q++) s += A[q] * A[q]; return Math.sqrt(s) || 1; };
@@ -297,15 +315,33 @@ export function loadWords(file) {
   const pos = new Map(list.map((w, i) => [w, i]));
   return { list, v, get: (w) => { const i = pos.get(w); return i == null ? null : v.subarray(i * S, i * S + S); } };
 }
-function wordShards(words) {
+// Las palabras repartidas en archivos por su raíz: el vector de cada palabra y, por raíz, los títulos que la traen (nombre,
+// etiquetas y sinopsis) con su peso (BM25: cuántas veces y qué tan largo es el texto)
+function wordShards(words, rows, ids, told) {
   const by = Array.from({ length: WORD_SHARDS }, () => []);
-  words.list.forEach((w, i) => by[wordShard(w)].push(i));
-  return by.map((l) => {
-    const txt = Buffer.from(l.map((i) => words.list[i]).join('\n'));
-    const out = Buffer.alloc(8 + txt.length + l.length * S);
-    out.writeUInt32LE(l.length, 0); out.writeUInt32LE(txt.length, 4); txt.copy(out, 8);
-    l.forEach((i, k) => Buffer.from(words.v.buffer, words.v.byteOffset + i * S, S).copy(out, 8 + txt.length + k * S));
-    return out;
+  words.list.forEach((w, i) => by[wordShard(stem(w))].push(i));
+  const docs = rows.map((r) => stems(`${docOf(r).split(' Con ')[0]} ${(told[`${r.t}:${r.id}`] || '').replaceAll('|', ' ')}`));
+  const mean = docs.reduce((n, d) => n + d.length, 0) / docs.length;
+  const posts = new Map();
+  docs.forEach((d, i) => {
+    const m = new Map();
+    for (const w of d) m.set(w, (m.get(w) || 0) + 1);
+    for (const [w, n] of m) { if (!posts.has(w)) posts.set(w, []); posts.get(w).push([i, n / (n + 1.2 * (0.4 + (0.6 * d.length) / mean))]); }
+  });
+  // Los temas: una etiqueta entera que llevan 12 títulos o más («zombies», «viaje en el tiempo»), por sus raíces
+  const count = new Map(), temas = Array.from({ length: WORD_SHARDS }, () => ({}));
+  const who = new Set(rows.flatMap((r) => [...String(r.people || '').split(' | '), ...(r.cast || []), ...(r.dir || [])]).map(normalize)); // «tom hanks» no es un tema
+  for (const x of Object.values(told)) for (const k of new Set(x.split('|').filter((t) => !who.has(normalize(t))).map((t) => [...new Set(stems(t))].join(' ')))) if (k) count.set(k, (count.get(k) || 0) + 1);
+  for (const [k, n] of count) if (n >= 12) temas[wordShard(k.split(' ')[0])][k] = n;
+  const roots = Array.from({ length: WORD_SHARDS }, () => []);
+  for (const [w, l] of posts) if (l.length < rows.length * 0.2) roots[wordShard(w)].push([w, l]); // lo que traen todos no dice nada
+  return by.map((l, k) => {
+    const v = new Int8Array(l.length * S), n = roots[k].reduce((x, r) => x + r[1].length, 0);
+    l.forEach((i, j) => v.set(words.v.subarray(i * S, i * S + S), j * S));
+    const off = new Uint32Array(roots[k].length + 1), pi = new Uint32Array(n), pw = new Uint8Array(n);
+    let at = 0;
+    roots[k].forEach(([, list], j) => { for (const [i, x] of list) { pi[at] = ids[i]; pw[at++] = Math.max(1, Math.round(x * 255)); } off[j + 1] = at; });
+    return bundle({ words: l.map((i) => words.list[i]).join(' '), stems: roots[k].map((r) => r[0]).join(' '), temas: temas[k] }, { off, ids: pi, w: pw, v });
   });
 }
 
@@ -320,7 +356,7 @@ export async function buildRecIndex(out, saved, base, key) {
   const r = await build(rows, ratings);
   const dir = `${out}/rec`;
   rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
-  writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem);
+  writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj);
   r.shards.forEach((b, i) => writeFileSync(`${dir}/w/${String(i).padStart(2, '0')}.bin`, b));
   writeFileSync(infoF, JSON.stringify(r.info));
   console.log('[rec]', JSON.stringify(r.info));

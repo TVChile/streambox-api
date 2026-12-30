@@ -724,7 +724,8 @@ async function buildDetails(c, type, id) {
   const details = {
     id,
     type,
-    title: es?.title || es?.name || m.name,
+    // 30-12: sin nombre latino, TMDB entrega el original aunque esté en japonés («デビル メイ クライ»): ahí va el internacional
+    title: [es?.title, es?.name].find((t) => t && normalize(t).length > 1) || m.name,
     year: yearOf(m),
     // Póster en latino (TMDB es-MX, misma consulta del título); si no hay, el de la fuente o Cinemeta
     poster: es?.poster_path ? `https://image.tmdb.org/t/p/w500${es.poster_path}` : src?.poster || extra?.poster || null,

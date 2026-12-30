@@ -65,7 +65,8 @@ import { top10Candidates } from './top10.js';
 import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './cinecalidadam.js';
 import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
 import { embed69Status, embed69Probe } from './embed69.js';
-import { answer, meaning, personalOrder, relatedTail, understand, wantsMeaning, withMeaning } from './searchplus.js';
+import { answer, byTopic, meaning, personalOrder, readyMeaning, relatedTail, understand, wantsMeaning, withMeaning } from './searchplus.js';
+import { topicSize } from './semantico.js';
 import { recDump, recEmbed } from './recdata.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -696,11 +697,14 @@ async function route(req, c) {
     // primero lo que más le gustaría a quien busca; y tras un título que calza (o que hoy no se puede ver), los parecidos
     let sem = null;
     const semantic = () => (sem ||= meaning(c, query, type).catch((e) => { console.error('[significado]', e.message); return []; }));
-    if (wantsMeaning(query)) c.ctx.waitUntil(semantic()); // a la vez que lo demás: no suma espera
+    if (query.trim().length >= 4) c.ctx.waitUntil(topicSize(c, query).catch(() => 0)); // ídem: ¿es un tema?
+    if (wantsMeaning(query)) c.ctx.waitUntil(readyMeaning(c, query).catch(() => {})); // a la vez que lo demás: no suma espera
     const plus = async (results, topical, corrected, hidden) => {
       try {
         const names = [query, corrected];
         let r = results;
+        const theme = query.trim().length >= 4 && await byTopic(c, req, q.get('p'), q.get('t'), names, r, disabled, type);
+        if (theme) { plus.enough = true; return theme.length < 15 ? await relatedTail(c, names, theme, disabled, hidden) : theme; }
         if (!topical && (wantsMeaning(query) || r.length < 4) && query.trim().length >= 4) {
           const before = r;
           r = await withMeaning(c, names, r, () => Promise.race([semantic(), new Promise((ok) => setTimeout(() => ok([]), 1200))]), disabled);
@@ -722,7 +726,7 @@ async function route(req, c) {
       if (ans) {
         const seen = new Set(exact.map((r) => `${r.type}:${r.id}`));
         const results = await editedResults(c, [...exact, ...ans.results.filter((r) => !seen.has(`${r.type}:${r.id}`))]);
-        const body = { query, corrected: null, enough: true, results }; // enough: la app no espera a las fuentes (1.9.583)
+        const body = { query, corrected: null, enough: true, results }; // enough: la app no espera a las fuentes (1.9.584)
         if (q.get('stream') === '1') return new Response(`${JSON.stringify({ ...body, more: false })}\n`, { headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
         return json(body, 200, 0);
       }
