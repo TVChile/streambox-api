@@ -39,7 +39,11 @@ class FastAbr private constructor(
     }
 
     /** La mejor calidad ya elegida de cada pista: vale para todo el video (Media3 rehace las selecciones al cambiar de pistas). */
-    class State { internal val floor = ConcurrentHashMap<TrackGroup, Int>() }
+    class State {
+        internal val floor = ConcurrentHashMap<TrackGroup, Int>()
+        /** Parte en la calidad que MasterTrim dejó primera (la guardada). No al volver a la app: ahí se parte en la que se veía. */
+        @Volatile var startFirst = true
+    }
 
     class Factory(private val state: State) : AdaptiveTrackSelection.Factory(MIN_UP_MS, MAX_DOWN_MS, RETAIN_MS, FRACTION) {
         override fun createAdaptiveTrackSelection(
@@ -48,13 +52,24 @@ class FastAbr private constructor(
         ): AdaptiveTrackSelection = FastAbr(group, tracks, type, bandwidthMeter, adaptationCheckpoints, state)
     }
 
+    // 30-12 (el usuario: «que parta lo más rápido posible, idealmente instantánea»): la PRIMERA calidad es la que MasterTrim
+    // dejó primera en la lista principal (Media3 la numera «0»): la misma que el comienzo guardado (VideoStart) ya dejó en el
+    // disco al abrir la ficha. Antes Media3 elegía por su cuenta, descontando lo que tarda en contestar el servidor (con
+    // trozos cortos bajaba a la calidad de abajo) o mirando AVERAGE-BANDWIDTH (subía a la de arriba): el reproductor bajaba
+    // la lista de OTRA calidad y sus trozos, y lo guardado no servía (medido con un servidor lejano simulado: ~2 s en vez de
+    // ~0,3). Desde el 2.º trozo, lo de siempre: sube si alcanza, nunca baja
+    private var firstPick = state.startFirst && state.floor[tg] == null
+    private val planned: Int = (0 until tg.length).firstOrNull { tg.getFormat(it).id == "0" }?.let { tg.getFormat(it).bitrate } ?: -1
+
     // La que ya se está viendo (o una menor) siempre «alcanza»: Media3 toma la más alta que alcance, así que nunca baja
     override fun canSelectFormat(format: Format, trackBitrate: Int, effectiveBitrate: Long): Boolean =
-        trackBitrate <= effectiveBitrate || trackBitrate <= (state.floor[tg] ?: 0)
+        if (firstPick && planned > 0) trackBitrate <= planned
+        else trackBitrate <= effectiveBitrate || trackBitrate <= (state.floor[tg] ?: 0)
 
     override fun updateSelectedTrack(playbackPositionUs: Long, bufferedDurationUs: Long, availableDurationUs: Long,
                                      queue: List<MediaChunk>, mediaChunkIterators: Array<out MediaChunkIterator>) {
         super.updateSelectedTrack(playbackPositionUs, bufferedDurationUs, availableDurationUs, queue, mediaChunkIterators)
+        firstPick = false
         val b = selectedFormat.bitrate
         if (b > (state.floor[tg] ?: 0)) state.floor[tg] = b
     }

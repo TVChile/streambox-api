@@ -77,7 +77,10 @@ object MasterTrim {
         // La que elige el reproductor al partir: la más alta ≤ 2,8 Mb/s y ≤ la pantalla (igual que VideoStart)
         val fit = vs.filter { it.h <= maxq || it.h == 0 }
         val pick = pickBps(base)
-        val v = fit.filter { it.bw <= pick }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minBy { it.bw }
+        // 30-12: si al abrir la ficha ya se dejó guardado el comienzo de una calidad, se parte en esa (así se lee del disco)
+        val saved = VideoStart.startVariant(base)
+        val v = saved?.let { sv -> fit.firstOrNull { abs(base, lines[it.uri]) == sv } }
+            ?: fit.filter { it.bw <= pick }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minBy { it.bw }
 
         fun attr(i: Int, rx: Regex) = rx.find(lines[i])?.groupValues?.get(1)
         fun name(i: Int) = attr(i, NAME).orEmpty()

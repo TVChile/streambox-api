@@ -16,7 +16,7 @@ import android.widget.LinearLayout
 import dev.tvchile.app.R
 import kotlin.math.roundToInt
 
-// Piezas livianas de la ficha de la TV (30-12, 1.9.577; el usuario: «que moverse por la ficha prácticamente no consuma
+// Piezas livianas de la ficha de la TV (30-12, 1.9.578; el usuario: «que moverse por la ficha prácticamente no consuma
 // gráfica, sin cambiar funcionalidad ni diseño»). En la TV Entel casi todo el tiempo de cada cuadro de la ficha era de la
 // tarjeta gráfica: mezclaba varias capas del tamaño de la pantalla. Se ve igual; solo cambia cómo se dibuja.
 

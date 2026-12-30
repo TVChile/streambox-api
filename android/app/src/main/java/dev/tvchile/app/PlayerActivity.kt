@@ -690,7 +690,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // resto (solo debajo de Mi fuente y NetMirror). Si lo preparado es de MENOR prioridad y es una PELÍCULA que no
             // está fijada a mano, NO se usa directo: se corre la carrera (que SÍ incluye CineCalidad) y el enlace ya
             // preparado se inyecta en ella (runRaceInner): gana al instante solo si CineCalidad no tiene la película
-            val ccMayOutrank = ready != null && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
+            // 30-12 (el usuario: «que parta lo más rápido posible»): lo que ya se VIO bien hace poco (salir y volver a entrar) no
+            // vuelve a esperar la carrera por CineCalidad: cuando se vio, ya ganó (1.9.333: «lo que se vio bien manda»). Antes cada
+            // vuelta a una película pasaba por la API y la carrera (1,5–8 s) aunque el enlace estuviera listo
+            val ccMayOutrank = ready != null && tVia != "guardado" && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
                 ready.sourceId != "mifuente" && ready.sourceId != "netmirror" && ready.sourceId != "cinecalidad" &&
                 !CineCalidad.windowUnlikely() && // 25-12: en este equipo Filemoon no viene entregando el video: no se la espera
                 "cinecalidad" !in SourceMemory.skipped(this, itemKey()) && // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
@@ -1496,7 +1499,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
         speedUrl = if (vod && l.url.startsWith("http")) l.url else null
-        abrState = FastAbr.State()
+        abrState = FastAbr.State().also { it.startFirst = !(again && keptBps > 0) }
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         if (aside == null) { readAhead?.stop(); FileParts.clearAll() } // lo que venía en camino del video anterior no le quita internet a este
         if (aside == null) VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet

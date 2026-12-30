@@ -410,11 +410,17 @@ function raPump() {
 //    del MKV), así el reproductor no espera ni el comienzo ni el viaje al final.
 // Uno a la vez (la ficha más nueva). Consumo: 0 Worker/D1; a la fuente, lo mismo que pediría el reproductor, antes.
 var PRE_MAX = 25 * 1024 * 1024, PRE_MS = 10 * 60000, PRE_SEC = 10;
-var preGen = 0, preLists = {}, preFiles = {};
+var preGen = 0, preLists = {}, preFiles = {}, preMasters = {};
 function preDrop() {
   cacheOrder.slice().forEach(function (u) { if (cache[u] && cache[u].c === 'pre') cacheDel(u); });
-  preLists = {}; preFiles = {};
+  preLists = {}; preFiles = {}; preMasters = {};
 }
+// 30-12 (como Android 1.9.575, el usuario: «que parta lo más rápido posible, idealmente instantánea»): lo que el comienzo
+// guardado está bajando queda anotado en `inflight` (como el adelanto): si el reproductor lo pide mientras tanto, lo espera
+// (máx. 8 s) y lo recibe de memoria, en vez de pedirlo otra vez por otra conexión
+var preWait = {};
+function preStart(u) { if (inflight[u]) return false; inflight[u] = []; preWait[u] = 1; return true; }
+function preEnd(u) { delete preWait[u]; var w = inflight[u]; delete inflight[u]; (w || []).forEach(function (f) { f(); }); }
 function startBw(l) { var b = /[^-]BANDWIDTH=(\d+)/.exec(l); return b ? +b[1] : 0; }
 // La calidad con que va a partir, primero (el reproductor de la TV parte con la primera de la lista)
 function startFirst(master) {
@@ -455,9 +461,11 @@ function getBin(u, h, range, cb) {
   });
 }
 function prePlaylist(gen, u, h, at, cb) {
+  var mine = preStart(u);
   getText(u, h, function (t, final) {
-    if (gen !== preGen || !t) return cb();
+    if (gen !== preGen || !t) { if (mine) preEnd(u); return cb(); }
     preLists[u] = { text: t, final: final, at: now() };
+    if (mine) preEnd(u);
     var lines = t.replace(/\r/g, '').split('\n'), want = [], pos = 0, d = 0, i, l;
     for (i = 0; i < lines.length; i++) {
       l = lines[i];
@@ -474,8 +482,9 @@ function prePlaylist(gen, u, h, at, cb) {
       if (gen !== preGen || !want.length) return cb();
       var bytes = 0; for (var k in cache) if (cache[k].c === 'pre') bytes += cache[k].b.length;
       if (bytes > PRE_MAX) return cb();
-      var s = want.shift(); if (cache[s]) return next();
-      getBin(s, h, null, function (b, r) { if (b && gen === preGen) cachePut(s, b, 'pre', r.headers['content-type'] || 'application/octet-stream'); next(); });
+      var s = want.shift(); if (cache[s] || inflight[s]) return next();
+      preStart(s);
+      getBin(s, h, null, function (b, r) { if (b && gen === preGen) cachePut(s, b, 'pre', r.headers['content-type'] || 'application/octet-stream'); preEnd(s); next(); });
     })();
   });
 }
@@ -485,9 +494,13 @@ function handlePre(p, res) {
   if (!u) return;
   preDrop();
   if (p.hls === '1') {
+    var mineM = preStart(u);
     getText(u, h, function (t, final) {
-      if (gen !== preGen || !t) return;
-      if (t.indexOf('#EXT-X-STREAM-INF:') < 0) { preLists[u] = { text: t, final: final, at: now() }; return prePlaylist(gen, u, h, at, function () {}); }
+      if (gen !== preGen || !t) { if (mineM) preEnd(u); return; }
+      if (t.indexOf('#EXT-X-STREAM-INF:') < 0) { if (mineM) preEnd(u); return prePlaylist(gen, u, h, at, function () {}); }
+      // 30-12: la lista principal también queda para el reproductor (antes la volvía a pedir: un viaje más al servidor)
+      preMasters[u] = { text: t, final: final, at: now() };
+      if (mineM) preEnd(u);
       var m = startFirst(al ? onlyLatino(t, al, true) : t);
       var lines = m.split('\n'), vUrl = null, aUrl = null, group = null;
       for (var i = 0; i < lines.length; i++) if (lines[i].indexOf('#EXT-X-STREAM-INF:') === 0) { vUrl = urlm.resolve(final, lines[i + 1].trim()); group = (/AUDIO="([^"]*)"/.exec(lines[i]) || [])[1]; break; }
@@ -558,16 +571,19 @@ function handleV(req, res, p) {
   if (!u) { res.writeHead(400, cors(res)); return res.end(); }
   if (c) useChan(c);
   if (ra) raSeen(u);
-  // Ese trozo ya lo está bajando el adelanto: se espera (máx. 35 s) en vez de pedirlo otra vez
-  if (ra && inflight[u] && !cache[u]) {
+  // Ese trozo ya lo está bajando el adelanto: se espera (máx. 35 s) en vez de pedirlo otra vez. 30-12: o el comienzo guardado
+  // (lista o trozo; máx. 8 s)
+  if ((ra || preWait[u]) && inflight[u] && !cache[u]) {
     var waited = false, again = function () { if (waited) return; waited = true; handleV(req, res, p); };
-    inflight[u].push(again); setTimeout(again, 35000); return;
+    inflight[u].push(again); setTimeout(again, preWait[u] ? 8000 : 35000); return;
   }
   var hit = cache[u];
   if (process.env.TVCHILE_DEBUG && !/m3u8/.test(u)) console.log('trozo', u.slice(-12), 'rango', req.headers.range || '-', hit ? 'GUARDADO' : 'afuera');
   if (hit) return serveBuffer(req, res, hit.b, hit.t || 'video/mp2t');
   var pl0 = preLists[u];
   if (pl0 && now() - pl0.at < PRE_MS && !c) { delete preLists[u]; return sendList(res, pl0.text, pl0.final, hq, c, u, h, ra); }
+  var pm = preMasters[u];
+  if (pm && now() - pm.at < PRE_MS && !c) { delete preMasters[u]; var tm = pm.text; if (al) tm = onlyLatino(tm, al, aq); if (aq) tm = startFirst(tm); return sendList(res, tm, pm.final, hq, c, u, h, ra); }
   var pf = preFiles[u];
   if (pf && now() - pf.at < PRE_MS && !c && servePreFile(req, res, u, h, pf)) return;
   var m = masters[u];
