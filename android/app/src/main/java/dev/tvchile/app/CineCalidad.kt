@@ -372,6 +372,7 @@ object CineCalidad {
         // Detrás de todo y tapada por un negro: no se ve ni toma el foco del control
         val box = FrameLayout(a).apply { isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         val web = WebView(a).apply { isFocusable = false; isFocusableInTouchMode = false }
+        QuietWeb.mute(web) // nunca suena
         box.addView(web, FrameLayout.LayoutParams(WIN_W, WIN_H))
         box.addView(View(a).apply { setBackgroundColor(Color.BLACK) }, FrameLayout.LayoutParams(WIN_W, WIN_H))
         root.addView(box, 0, FrameLayout.LayoutParams(WIN_W, WIN_H))

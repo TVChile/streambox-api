@@ -1468,6 +1468,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     /** [aside]: se arma de fondo desde ese punto, sin tocar lo que se está viendo (el relevo de la imagen, mixAside). */
     private fun play(l: Link, aside: Long? = null) {
+        if (isFinishing || isDestroyed) return // un enlace que llega con la pantalla ya cerrada: nada se arma ni suena por detrás
         if (aside == null) { sideDrop(null); MixPrep.playerCalm = false }
         val at = aside ?: position
         if (aside == null && deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
