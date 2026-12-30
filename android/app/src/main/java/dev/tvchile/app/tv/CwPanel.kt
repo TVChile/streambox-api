@@ -21,7 +21,9 @@ import dev.tvchile.app.phone.Card
 import dev.tvchile.app.phone.dp
 import dev.tvchile.app.phone.loadFade
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Panel de «Continuar viendo» (13-12, pedidos del usuario: «manteniendo OK en la TV o el dedo en Continuar viendo, poder
@@ -42,7 +44,11 @@ class CwPanel private constructor(
     private val reorder: () -> Unit,
     // 30-12: panel de un título cualquiera (como mantener OK en Netflix); null = el de «Continuar viendo»
     private val info: (() -> Unit)? = null,
+    // 30-12: la ficha del título (si ya estaba en memoria o llegó antes de abrir el panel)
+    private var det: Api.Details? = null,
 ) {
+    private var artImg: ImageView? = null
+    private var meta: LinearLayout? = null
     private val root = FrameLayout(a)
     private val scrim = View(a)
     // El panel desliza su contenido si no cabe (celular chico o letra grande); en la TV cabe entero
@@ -98,12 +104,15 @@ class CwPanel private constructor(
             art.addView(View(a).apply { setBackgroundColor(0xFF1E88E5.toInt()) }, // (ancho del avance)
                 FrameLayout.LayoutParams(((w - 2 * pad) * card.progress.coerceIn(0f, 1f)).toInt(), a.dp(4), Gravity.BOTTOM))
         }
-        val d = if (info != null) Api.detailsCached(card.type, card.id) else null
+        val d = det
         // La imagen no pasa de un 28 % del alto (en la TV todo tiene que caber sin cortar «Quitar» ni «Listo»)
         val artH = minOf((w - 2 * pad) * 9 / 16, (a.resources.displayMetrics.heightPixels * 0.28f).toInt())
         col.addView(art, LinearLayout.LayoutParams(-1, artH))
         // La tarjeta es una carátula vertical: arriba va el fondo ancho del título (el mismo de su ficha)
-        if (info != null) img.loadFade(TvCardsAdapter.wideArt(a, card, d), card.image) else img.loadFade(card.image, card.alt)
+        // 30-12 (el usuario con Frozen 2: «al principio sin descripción y otra imagen; al abrir la ficha carga bien»): el
+        // fondo es el MISMO de la ficha (BackPick) y se pone una sola vez, cuando se sabe; mientras llega, la caja gris
+        artImg = img
+        if (info != null) { if (d != null) showArt(d) } else img.loadFade(card.image, card.alt)
         col.addView(TextView(a).apply {
             text = card.title.substringBefore(" · "); textSize = if (tv) 24f else 20f; setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -140,14 +149,10 @@ class CwPanel private constructor(
 
     // 30-12: datos y opciones de un título: Reproducir (o Continuar), Mi lista e Información
     private fun titleRows(tv: Boolean, d: Api.Details?) {
-        fun line(t: CharSequence, size: Float, color: Int, top: Int) = col.addView(TextView(a).apply { text = t; textSize = size; setTextColor(color); setLineSpacing(0f, 1.15f) },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(top) })
-        val inner = (if (tv) a.dp(460) else minOf(a.dp(380), (a.resources.displayMetrics.widthPixels * 0.88f).toInt())) - 2 * a.dp(if (tv) 32 else 22)
-        if (d != null) {
-            line(CatalogUi.badges(d), 16f, Color.WHITE, 8)
-            val p = android.text.TextPaint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, a.resources.displayMetrics) }
-            OverviewFit.fit(d.overview, p, inner, 4).takeIf { it.isNotEmpty() }?.let { line(it, 16f, 0xFFD6D6DA.toInt(), 10) }
-        } else card.year?.let { line("$it   ·   ${CatalogUi.kind(card.type)}", 16f, 0xFFC2C6D0.toInt(), 8) }
+        val m = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        meta = m
+        col.addView(m, LinearLayout.LayoutParams(-1, -2))
+        fillMeta(d)
         col.addView(View(a), LinearLayout.LayoutParams(-1, a.dp(if (tv) 18 else 14)))
         val cw = ContinueWatching.load(a).firstOrNull { it.optString("id") == card.id }
         val play = when { cw == null -> "Reproducir"; card.type == "series" -> "Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}"; else -> "Continuar" }
@@ -155,7 +160,7 @@ class CwPanel private constructor(
             val act = a
             close()
             act.lifecycleScope.launch {
-                val full = d ?: runCatching { Api.details(card.type, card.id) }.getOrNull()
+                val full = det ?: runCatching { Api.details(card.type, card.id) }.getOrNull()
                 if (act.isFinishing || act.isDestroyed) return@launch
                 if (full == null || !PlayLauncher.playBest(act, full)) info?.invoke()
             }
@@ -164,6 +169,42 @@ class CwPanel private constructor(
             if (MyList.has(a, card.id)) "Quitar de Mi lista" to R.drawable.ic_check else "Agregar a Mi lista" to R.drawable.ic_add
         }) { MyList.toggle(a, Api.Item(card.id, card.type, card.title, card.year, card.alt ?: card.image)); changed(); refresh(); paint() }
         row(R.drawable.ic_info, if (card.type == "series") "Episodios e información" else "Más información") { close(); info?.invoke() }
+    }
+
+    private fun innerW(): Int {
+        val tv = a is TvActivity
+        return (if (tv) a.dp(460) else minOf(a.dp(380), (a.resources.displayMetrics.widthPixels * 0.88f).toInt())) - 2 * a.dp(if (tv) 32 else 22)
+    }
+
+    // Datos del título: con la ficha, la línea de etiquetas (año, edad, duración, IMDb) y la sinopsis; sin ella, año y tipo
+    private fun fillMeta(d: Api.Details?, inner: Int = innerW()) {
+        val m = meta ?: return
+        m.removeAllViews()
+        fun line(t: CharSequence, size: Float, color: Int, top: Int) = m.addView(TextView(a).apply { text = t; textSize = size; setTextColor(color); setLineSpacing(0f, 1.15f) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(top) })
+        if (d != null) {
+            line(CatalogUi.badges(d), 16f, Color.WHITE, 8)
+            val p = android.text.TextPaint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, a.resources.displayMetrics) }
+            OverviewFit.fit(d.overview, p, inner, 4).takeIf { it.isNotEmpty() }?.let { line(it, 16f, 0xFFD6D6DA.toInt(), 10) }
+        } else card.year?.let { line("$it   ·   ${CatalogUi.kind(card.type)}", 16f, 0xFFC2C6D0.toInt(), 8) }
+    }
+
+    // El fondo de la ficha en tamaño de panel (TMDB w780, Cinemeta «small»): el ya elegido o se elige ahora (~0,3 s)
+    private fun showArt(d: Api.Details) {
+        fun put(u: String) { if (!gone) artImg?.loadFade(small(u), card.image) }
+        BackPick.known(a, d)?.let { put(it); return }
+        BackPick.pick(a, d) { put(it) }
+    }
+    private fun small(u: String) = u.replace("/t/p/w1280/", "/t/p/w780/").replace("/t/p/original/", "/t/p/w780/")
+        .replace("metahub.space/background/medium/", "metahub.space/background/small/")
+
+    // La ficha llegó con el panel ya abierto: se completan los datos y se pone el fondo (sin rearmar nada más)
+    private fun arrived(d: Api.Details?) {
+        if (gone) return
+        if (d == null) { artImg?.loadFade(TvCardsAdapter.wideArt(a, card, null), card.image); return }
+        det = d
+        fillMeta(d)
+        showArt(d)
     }
 
     private fun mount(content: ViewGroup, w: Int) {
@@ -282,8 +323,25 @@ class CwPanel private constructor(
         /** 30-12: el panel de un título cualquiera del Catálogo (mantener OK, como en Netflix). 0 peticiones al abrirlo. */
         fun openTitle(a: ComponentActivity, card: Card, info: () -> Unit, closed: () -> Unit = {}) {
             current?.get()?.close()
-            current = java.lang.ref.WeakReference(CwPanel(a, card, {}, closed, {}, info).also { it.build() })
+            val cached = Api.detailsCached(card.type, card.id)
+            if (cached != null) {
+                current = java.lang.ref.WeakReference(CwPanel(a, card, {}, closed, {}, info, cached).also { it.build() })
+                return
+            }
+            // 30-12: sin la ficha en memoria se pide (la misma que se pediría al abrirla) y se espera un momento antes de
+            // abrir, así casi siempre sale completo de una; si tarda más, abre igual y se completa al llegar
+            val gen = ++opening
+            a.lifecycleScope.launch {
+                val job = async { runCatching { Api.details(card.type, card.id) }.getOrNull() }
+                val quick = withTimeoutOrNull(WAIT_MS) { job.await() }
+                if (gen != opening || a.isFinishing || a.isDestroyed) return@launch
+                val p = CwPanel(a, card, {}, closed, {}, info, quick).also { it.build() }
+                current = java.lang.ref.WeakReference(p)
+                if (quick == null) p.arrived(withTimeoutOrNull(8_000) { job.await() })
+            }
         }
+        private var opening = 0
+        private const val WAIT_MS = 450L
 
         /** Para el dispatchKeyEvent de la pantalla: true = la tecla era del panel. */
         fun key(a: Activity, e: KeyEvent): Boolean { val p = current?.get() ?: return false; if (p.a !== a) return false; return p.key(e) }

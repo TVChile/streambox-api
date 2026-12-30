@@ -14,5 +14,6 @@
     <!-- 30-12: fila «Top 10»: el número grande y la carátula dentro de la celda (TopCell) -->
     <item type="id" name="topRank"/>
     <item type="id" name="cardPaint"/>
+    <item type="id" name="cardBg"/>
     <item type="id" name="topPoster"/>
 </resources>

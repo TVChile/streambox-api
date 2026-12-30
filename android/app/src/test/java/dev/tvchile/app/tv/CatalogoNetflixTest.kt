@@ -173,6 +173,25 @@ class CatalogoNetflixTest {
         assertFalse(TvCardsAdapter.holding); assertNotNull(f.foreground); assertEquals(1.1f, f.scaleX, 0.02f)
     }
 
+    // 30-12 (el usuario con Frozen 2: «la info al principio carga mal: sin descripción y otra imagen; luego al abrir la
+    // ficha carga bien»): con la ficha sin pedir todavía, el panel la espera y sale con los datos y la sinopsis
+    @Test fun panelDelTituloConLaFichaSinPedir() = tv(real = true) { a, rows ->
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
+        val foco = a.window.decorView.findFocus()
+        val c = foco.getTag(R.id.poster) as dev.tvchile.app.phone.Card
+        // Se olvida la ficha en memoria (la fila la pudo dejar pedida)
+        Api::class.java.getDeclaredField("detailsMem").apply { isAccessible = true }.get(Api).let { m -> synchronized(m) { (m as MutableMap<*, *>).clear() } }
+        assertNull(Api.detailsCached(c.type, c.id))
+        foco.performLongClick()
+        hasta("no se abrió el panel") { CwPanel.isOpen }
+        hasta("no llegó la ficha") { Api.detailsCached(c.type, c.id) != null }
+        val ov = Api.detailsCached(c.type, c.id)!!.overview.orEmpty().take(18)
+        assertTrue("la ficha de prueba trae sinopsis", ov.isNotEmpty())
+        hasta("el panel sin la sinopsis") { textos(a.window.decorView).any { it.startsWith(ov) } }
+        tecla(a, KeyEvent.KEYCODE_BACK); esperar(700)
+        assertFalse(CwPanel.isOpen)
+    }
+
     @Test fun mantenerOkAbreElPanelDelTitulo() = tv { a, rows ->
         tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
         val foco = a.window.decorView.findFocus()

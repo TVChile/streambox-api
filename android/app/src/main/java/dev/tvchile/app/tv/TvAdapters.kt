@@ -141,6 +141,7 @@ class TvCardsAdapter(
         // android:clipToOutline del XML solo vale desde Android 12: en las TV más viejas el póster quedaba cuadrado bajo el anillo redondeado
         box.clipToOutline = true
         if (radius > 0) box.background = roundCard(ctx, radius)
+        if (viewType == 0 || viewType == 4) keepOutline(box)
         val v = if (viewType == 4) TopCell.wrap(ctx, box, ctx.dp(tall * 2 / 3), ctx.dp(tall)) else box
         v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {
             height = ctx.dp(tall); width = ctx.dp(if (viewType == 1) tall * 16 / 9 else tall * 2 / 3)
@@ -202,6 +203,7 @@ class TvCardsAdapter(
     // Se ve igual: mientras carga, el nombre; con el póster, el póster.
     private fun bindPoster(h: Poster, c: Card, retry: Int = 0) {
         val name = h.name
+        val box = frameOf(h.itemView)
         var ready = false
         val l = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
@@ -217,6 +219,11 @@ class TvCardsAdapter(
             }
             override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
                 ready = true
+                // 30-12 (el usuario: «igual anda medio pegado el catálogo en la tv»): con el póster puesto, la caja gris de
+                // debajo ya no se ve y no se dibuja (una capa menos del tamaño de cada carátula en cada cuadro). Si llegó
+                // por internet, después del fundido
+                if (ds == com.bumptech.glide.load.DataSource.REMOTE) box.postDelayed({ if (h.itemView.getTag(R.id.poster) === c) cardBg(box, false) }, 220)
+                else cardBg(box, false)
                 if (retry == 0 && CatalogPics.inCatalog(h.itemView)) CatalogPics.poster(ds) // 16-12: reporte «imagenes»
                 if (name.visibility == View.VISIBLE) {
                     // Llega por internet con fundido: el nombre se quita cuando el póster ya lo tapa
@@ -226,6 +233,7 @@ class TvCardsAdapter(
                 return false
             }
         }
+        cardBg(box, true) // mientras carga (o si falla), la caja gris de siempre
         if (c.image.isNullOrBlank() && c.alt.isNullOrBlank()) { h.img.loadFade(null); showName(name, c); return }
         val hp = h.itemView.context.dp(tall) // 12-12: póster de TMDB del tamaño justo (posterFit: w342 en vez de w500)
         // Con el tamaño de la tarjeta: Glide la pide al instante (antes esperaba un redibujo para medirla)
@@ -474,6 +482,24 @@ class TvCardsAdapter(
             return box
         }
         private val EASE = android.view.animation.DecelerateInterpolator(1.4f)
+
+        /** 30-12: la forma redondeada de la tarjeta no depende de su fondo (así el fondo se puede quitar con el póster puesto
+         *  sin que las esquinas queden rectas). Guarda el fondo para volver a ponerlo. */
+        fun keepOutline(box: View) {
+            val bg = box.background as? android.graphics.drawable.GradientDrawable ?: return
+            if (android.os.Build.VERSION.SDK_INT < 24) return
+            val r = bg.cornerRadius
+            box.setTag(R.id.cardBg, bg)
+            box.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, r) }
+            }
+            box.clipToOutline = true
+        }
+        fun cardBg(box: View, on: Boolean) {
+            val bg = box.getTag(R.id.cardBg) as? android.graphics.drawable.Drawable ?: return
+            val want = if (on) bg else null
+            if (box.background !== want) box.background = want
+        }
 
         /** Imagen ancha de la tarjeta abierta: el fondo elegido del título (BackPick, el mismo de la portada) en tamaño de
          *  tarjeta (TMDB w780, Cinemeta «small» 480x270 ~25 KB); si no, el de Cinemeta o el de la ficha en memoria. */

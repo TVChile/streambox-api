@@ -522,7 +522,7 @@ var Catalog = (function () {
 
   var cwBox = null, cwRows = [], cwFocus = 0, cwCard = null;
   // 30-12: mantener OK en cualquier título (como en Netflix): Reproducir, Mi lista e Información, sin entrar a la ficha
-  var cwTitle = false, cwListed = false;
+  var cwTitle = false, cwListed = false, cwWait = false;
   function titlePanel(c) {
     var cw = Cat.cwOf(c.id);
     cwRows = [
@@ -532,8 +532,12 @@ var Catalog = (function () {
       { ic: 'info', t: c.type === 'series' ? 'Episodios e información' : 'Más información', on: yes, act: function () { cwClose(); openDetail(c); } }
     ];
     cwCard = c; cwTitle = true; cwListed = false; cwFocus = 0;
+    // 30-12 (como Android 1.9.586; el usuario con Frozen 2: «al principio sin descripción y otra imagen»): sin la ficha en
+    // memoria, el fondo espera a la ficha (el mismo de la ficha, una sola vez) y la caja queda gris mientras tanto
+    cwWait = !Cat.detailsCached(c.type, c.id);
     cwShow();
-    if (!Cat.detailsCached(c.type, c.id)) Cat.getDetail(c.type, c.id).then(function () { if (cwOpen() && cwCard === c) cwPaint(); }, function () {});
+    if (cwWait) Cat.getDetail(c.type, c.id).then(function () { cwWait = false; if (cwOpen() && cwCard === c) cwPaint(); },
+      function () { cwWait = false; if (cwOpen() && cwCard === c) cwPaint(); });
   }
   function yes() { return true; }
   function cwShow() {
@@ -564,7 +568,7 @@ var Catalog = (function () {
   }
   function cwPaint() {
     var c = cwCard, k = cwTitle ? [-1, 0] : cwIdx(c.id), pinned = k[2] && k[2].pin, d = cwTitle && Cat.detailsCached(c.type, c.id);
-    var h = cwTitle ? '<div class="cwpScrim"></div><div class="cwpBody"><div class="cwpArt"><img src="' + Cat.esc((d && Cat.backOf(d)) || Cat.backdropOf(c.id) || c.image || '') + '" alt=""></div>' +
+    var h = cwTitle ? '<div class="cwpScrim"></div><div class="cwpBody"><div class="cwpArt">' + (cwWait ? '' : '<img src="' + Cat.esc((d && Cat.backOf(d)) || Cat.backdropOf(c.id) || c.image || '') + '" alt="">') + '</div>' +
       '<div class="cwpTitle">' + Cat.esc((d && d.title) || c.title || '') + '</div><div class="cwpMeta">' + (d ? Cat.badgesHtml(d) : Cat.metaHtml(c.type, c.year, null)) + '</div>' +
       '<div class="cwpOv">' + Cat.esc(d ? cutText(d.overview, 190) : '') + '</div>'
       : '<div class="cwpScrim"></div><div class="cwpBody">' +
