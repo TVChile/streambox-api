@@ -591,7 +591,7 @@ var Vod = (function () {
     var quiet = now - Math.max(lastMove, lastNet, lastSeek, reo.at);
     var lim = (reo.at && now - reo.at < 120000) || now - lastSeek < 15000 ? STALL_SILENT_AFTER : STALL_SILENT;
     if (quiet < lim) return;
-    if (reo.n < STALL_REOPENS || cur.sourceId === 'mifuente') reopenStalled(); else linkDead();
+    if (reo.n < (cur.sourceId === 'mifuente' ? 3 : STALL_REOPENS)) reopenStalled(); else linkDead();
   }
   // El mismo enlace en el mismo punto, como salir y volver a entrar (la conexión colgada se corta al soltar el video)
   function reopenStalled() {

@@ -121,7 +121,7 @@ class OkDataSource private constructor(
             try {
                 return open0(dataSpec).also { HostGate.ok(sl) }
             } catch (e: IOException) {
-                val rest = if (e is InvalidResponseCodeException && e.responseCode in intArrayOf(403, 429, 503)) { HostGate.refused(sl); HostGate.denied(sl, tries++) } else -1L
+                val rest = if (e is InvalidResponseCodeException && e.responseCode in intArrayOf(403, 429, 503) && !HostGate.firm(dataSpec.uri.host, e.responseCode)) { HostGate.refused(sl); HostGate.denied(sl, tries++) } else -1L
                 free()
                 if (sl.preempted) throw InterruptedIOException("cedió su lugar")
                 if (rest < 0) throw e

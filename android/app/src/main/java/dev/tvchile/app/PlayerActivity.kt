@@ -143,6 +143,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         const val STALL_SILENT_AFTER_MS = 10_000L
         const val STALL_SLOW_MS = 12_000L
         const val STALL_REOPENS = 2
+        // 29-12 («One Piece» T23:E6 de Mi fuente, bucket que no entregaba nada: reabierto cada 8 s durante minutos sin fin, con el
+        // capítulo en otra fuente). Mi fuente sigue siendo la primera (REGLA 5), pero muerta de verdad se pasa a otra (REGLA 6)
+        const val STALL_REOPENS_MINE = 3
         const val STALL_MAX_WAIT_MS = 25_000L // 25-12: lo que se está dispuesto a esperar juntando video tras una trabada
         // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
         // 19-12 (el usuario: «se demora demasiado en pasar a la otra»; reporte: un Vidara guardado que entregó la lista y
@@ -2349,7 +2352,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 if (stallReopens < STALL_REOPENS) stallReopen(p, l, why) else ui.postDelayed(this, 1000)
                 return
             }
-            if (stallReopens < STALL_REOPENS || forcedSource != null || sourceId == "mifuente") stallReopen(p, l, why) else stallSwitch(p, l, why)
+            if (stallReopens < (if (sourceId == "mifuente") STALL_REOPENS_MINE else STALL_REOPENS) || forcedSource != null) stallReopen(p, l, why) else stallSwitch(p, l, why)
         }
     }
 

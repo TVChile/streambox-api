@@ -364,7 +364,7 @@ class ParallelHttpDataSource(
                 hedgePool.execute {
                     val r = runCatching { run { c -> if (over.get()) throw InterruptedIOException(); conns.add(c); slot.onCut { c.disconnect() } } }
                     if (r.isSuccess) HostGate.ok(slot)
-                    if ((r.exceptionOrNull() as? HttpDataSource.InvalidResponseCodeException)?.responseCode in REFUSED) HostGate.refused(slot)
+                    if ((r.exceptionOrNull() as? HttpDataSource.InvalidResponseCodeException)?.responseCode.let { it in REFUSED && !HostGate.firm(slot.host, it ?: 0) }) HostGate.refused(slot)
                     HostGate.release(slot)
                     results.offer(Reply(slot, r))
                 }
@@ -401,7 +401,7 @@ class ParallelHttpDataSource(
                     // Le cedió su lugar a lo que el reproductor necesita ya: vuelve a la fila
                     if (got.slot.preempted) { launched--; launch(HostGate.acquire(nextHost(), prio)); t0 = android.os.SystemClock.elapsedRealtime(); continue }
                     if (e is HttpDataSource.InvalidResponseCodeException) {
-                        val rest = if (e.responseCode in REFUSED) HostGate.denied(got.slot, denials) else -1L
+                        val rest = if (e.responseCode in REFUSED && !HostGate.firm(s.uri.host, e.responseCode)) HostGate.denied(got.slot, denials) else -1L
                         if (rest < 0) throw e // 403/404 de verdad: repetirlo no sirve
                         denials++; alone = false; launched--
                         if (launched - failed > 0) continue // otro pedido de esta misma parte sigue en camino

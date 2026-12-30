@@ -176,6 +176,9 @@ object HostGate {
         release(s)
     }
 
+    /** 29-12: un 403 de Backblaze no es por muchas conexiones: es su tope diario de descarga (o el enlace vencido). Insistir no sirve. */
+    fun firm(host: String?, code: Int): Boolean = code == 403 && host.orEmpty().endsWith("backblazeb2.com")
+
     /** Después de refused(): cuánto esperar antes de pedirlo otra vez, o -1 si el rechazo es de verdad. */
     fun denied(s: Slot, tries: Int): Long {
         val h = hosts[s.host] ?: return -1

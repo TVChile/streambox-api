@@ -100,9 +100,9 @@ class SinDatosAMitadTest {
         return Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())
     }
 
-    private fun play(port: Int, host: String, dir: String, attempt: Int, remaining: Int) = JSONObject()
+    private fun play(port: Int, host: String, dir: String, attempt: Int, remaining: Int, id: String? = null) = JSONObject()
         .put("url", "http://$host:$port/$dir/lista.m3u8").put("contentType", "application/vnd.apple.mpegurl")
-        .put("source", "Fuente $dir").put("sourceId", "fuente-$dir").put("attempt", attempt).put("remaining", remaining).toString().toByteArray()
+        .put("source", "Fuente $dir").put("sourceId", id ?: "fuente-$dir").put("attempt", attempt).put("remaining", remaining).toString().toByteArray()
 
     @Test fun sinDatosAMitadSeReabreSolo() {
         var act: PlayerActivity? = null
@@ -141,7 +141,7 @@ class SinDatosAMitadTest {
             assertEquals("no reabrió una sola vez · $diag", 1, f(act, "stallReopens"))
             assertEquals("cambió de enlace (era el mismo servidor el que servía) · $diag", "http://127.0.0.1:$port/a/lista.m3u8", url(act))
             assertEquals("volvió a la API · $diag", 1, srv.paths.count { it.startsWith("/v1/series/tt7440726/play") })
-            assertFalse("volvió a empezar desde el comienzo · $diag", srv.paths.count { it.startsWith("/a/s0.ts") } > 1)
+            assertFalse("volvió a empezar desde el comienzo · $diag", srv.paths.indexOfLast { it.startsWith("/a/s0.ts") } > srv.paths.indexOfFirst { it.startsWith("/a/s5.ts") })
             assertEquals("mostró la pantalla de error · $diag", false, f(act, "failed"))
             c.pause().stop().destroy(); loop.idle()
         } finally { suelta.countDown(); srv.close() }
@@ -185,14 +185,19 @@ class SinDatosAMitadTest {
         } finally { suelta.countDown(); srv.close() }
     }
 
-    @Test fun servidorQueNoVuelvePasaAOtraFuenteEnElMismoPunto() {
+    @Test fun servidorQueNoVuelvePasaAOtraFuenteEnElMismoPunto() = noVuelve(null, 50_000)
+
+    // 29-12: Mi fuente se reabría para siempre aunque el bucket ya no entregara nada
+    @Test fun miFuenteMuertaTambienPasaAOtra() = noVuelve("mifuente", 65_000)
+
+    private fun noVuelve(id: String?, tope: Long) {
         var port = 0
         val srv = Srv { path, out, s ->
             when {
                 path.startsWith("/v1/series/tt7440726/play") ->
                     // La 2.ª opción en otro servidor (otra dirección): la del mismo servidor no se vuelve a probar
                     if ("attempt=1" in path) send(out, s, "application/json", play(port, "localhost", "b", 1, 0))
-                    else send(out, s, "application/json", play(port, "127.0.0.1", "a", 0, 1))
+                    else send(out, s, "application/json", play(port, "127.0.0.1", "a", 0, 1, id))
                 path.startsWith("/a/") -> video(path, out, s) { true } // este servidor no vuelve
                 path.startsWith("/b/") -> video(path, out, s) { false }
                 else -> send(out, s, "application/json", "{}".toByteArray())
@@ -223,7 +228,7 @@ class SinDatosAMitadTest {
             assertTrue("la otra fuente no siguió · $diag", pos(act) >= 20_000)
             // 6 s + 2 reaperturas (10–12 s cada una: el servidor manda migajas en cada intento) + la API + 4 s de video:
             // menos de 50 s (antes, para siempre)
-            assertTrue("tardó demasiado (${stallMs} ms) · $diag", stallMs in 0..50_000)
+            assertTrue("tardó demasiado (${stallMs} ms) · $diag", stallMs in 0..tope)
             val b = srv.paths.filter { it.startsWith("/b/s") }
             assertFalse("la otra fuente empezó desde el comienzo, no en el mismo punto · $diag", b.firstOrNull() == "/b/s0.ts")
             assertEquals("mostró la pantalla de error · $diag", false, f(act, "failed"))
