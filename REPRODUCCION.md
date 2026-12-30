@@ -36,7 +36,22 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   está listo (con wifi o cable, nunca en equipos débiles o lentos para dibujar); al salir de la ficha se cierra.
 - **Comienzo guardado** (`VideoStart.precache`): ~10 s del video (desde donde quedó) al disco; en archivos, además el
   índice (`moov` al final del MP4, `Cues` del MKV).
-- **Último enlace bueno** (3 h) y **plan** (24 h): volver a un título no pregunta a la API.
+- **Último enlace bueno** (3 h) y **plan** (24 h): volver a un título no pregunta a la API. Desde el 30-12 (1.9.575) una
+  película que se vio bien hace poco tampoco vuelve a esperar la carrera por CineCalidad (`ccMayOutrank` no vale para
+  «guardado»: cuando se vio, ya ganó).
+- **Lo guardado se usa SIEMPRE** (30-12, 1.9.575; medido con `ArranqueRapidoTest`, un servidor lejano simulado): el
+  reproductor parte en la calidad cuyo comienzo quedó guardado (`VideoStart.startVariant` → `MasterTrim`; `FastAbr` toma la
+  que MasterTrim dejó primera, Media3 la numera «0»). Antes, si entre la ficha y Reproducir cambiaba lo que se sabía de la
+  velocidad del servidor (o Media3 elegía por su cuenta), partía en OTRA calidad y lo guardado no servía: 3,7 s en vez de
+  0,2 s. Desde el 2.º trozo, lo de siempre (sube si alcanza, nunca baja).
+- **Nada se pide dos veces ni se tira** (30-12, 1.9.575): lo que el comienzo guardado o el arranque en paralelo están bajando
+  queda anotado (`VideoStart.inflight`): el reproductor lo espera (máx. 6 s) y lo lee del disco. Al tocar Reproducir no se
+  corta lo esencial para partir (listas, clave, primer trozo de video y audio); lo demás sí. El arranque en paralelo reserva
+  cada lista antes de que el reproductor la pida y lo de la lista siguiente antes de avisar que la anterior llegó (antes los
+  dos pedían a la vez la principal y la del video, cada uno por su conexión nueva). En la LG lo mismo en el servicio.
+- **Mejor imagen sin hacer esperar** (30-12): el comienzo latino esencial se guarda de una (antes esperaba hasta 10 s a la
+  búsqueda de mejor imagen) y al tocar Reproducir solo se espera a la mejor imagen si ya calzó (máx. 3 s; antes hasta 6 s
+  aunque no hubiera calzado). Si no, parte la latina al instante y no cambia a mitad.
 
 ### 2. Al partir
 - **Carrera** (`PlayerActivity.runRace`): todas las fuentes a la vez; gana la de más arriba lista. CineCalidad con la
@@ -184,6 +199,11 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   elige el reproductor de la TV.
 - **Rechazos** (29-12, LG 1.11.86): si el servidor rechaza el trozo que el reproductor necesita, se cortan los del adelanto y
   se pide otra vez (antes el reproductor recibía el error); el adelanto sigue con una conexión menos por 3 min.
+- **Comienzo guardado sin pedidos repetidos** (30-12, LG y Samsung 1.11.98): lo que `/pre` está bajando queda en `inflight` y
+  el reproductor lo espera (máx. 8 s) en vez de pedirlo otra vez; la lista principal también queda guardada (antes el
+  reproductor la volvía a pedir: un viaje más al servidor). Medido con un servidor simulado (250 ms por pedido): tocando
+  Reproducir mientras se guarda, el primer trozo a los 796 ms (antes 941, con la lista principal, la del video y dos trozos
+  pedidos dos veces); con todo guardado, 5 ms (antes 257).
 - **Fuente que esta TV no puede ver** (29-12, `SrcBad` en `prep.js`): queda al final en ese título por 7 días («Miraculous»:
   esperaba 4–22 s a StreamWish en cada capítulo).
 - Lo que no se puede: el salto al comienzo de trozo (lo decide el reproductor de la TV) y archivos directos por varias

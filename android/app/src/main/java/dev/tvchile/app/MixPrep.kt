@@ -38,6 +38,9 @@ object MixPrep {
     private const val NO = "no2: "
     private const val FRESH_MS = 20 * 60_000L
     private val jobs = ConcurrentHashMap<String, Job>()
+    // 30-12: títulos cuya copia mejor ya CALZÓ (solo falta medir el internet y dejarla lista): al tocar Reproducir, solo con estos
+    // vale la pena esperar un poco
+    private val near = ConcurrentHashMap.newKeySet<String>()
     private val hosts = ConcurrentHashMap<String, Pair<java.lang.ref.WeakReference<Activity>, JSONObject>>()
     /** El reproductor dice si le sobra lo guardado; con la ficha a la vista no hay nada sonando. */
     @Volatile var playerCalm = false
@@ -75,6 +78,7 @@ object MixPrep {
             finally { if (!dead.get()) report(a, ok, why, steps, t0, true, req, lat) }
         }), dead)
         jobs[item] = job
+        near.remove(item)
         Bg.thread("mejor-imagen") {
             job.task.run()
             // Lo primero que va a bajar el reproductor, ya en el disco
@@ -88,13 +92,16 @@ object MixPrep {
     /** Al tocar Reproducir: la copia mejor ya calzada, o null. */
     fun ready(item: String): Got? = jobs[item]?.let { fresh(it) }
     /** Al tocar Reproducir antes de que termine: se la espera un poco para partir de una con ella (30-12, el usuario: «que ya se abra con
-     *  la calidad buena, no que después cambie»). Bloquea. */
+     *  la calidad buena, no que después cambie»). Bloquea.
+     *  30-12, más tarde (el usuario: «que parta lo más rápido posible, idealmente instantánea»): solo si la copia mejor YA CALZÓ (falta
+     *  poco); si todavía se está buscando o calzando, no se espera nada: parte la latina al instante y la mejor queda para la próxima
+     *  vez (no cambia a mitad). Antes se esperaba hasta 6 s con la pantalla de carga */
     fun await(item: String, ms: Long): Got? {
-        val end = SystemClock.elapsedRealtime() + ms
-        while (jobs[item] == null && hosts.containsKey(item) && end - SystemClock.elapsedRealtime() > ms - 200) Thread.sleep(20)
         val j = jobs[item] ?: return null
+        fresh(j)?.let { return it }
+        if (j.task.isDone || item !in near) return null
         waiting = true
-        try { j.task.get((end - SystemClock.elapsedRealtime()).coerceAtLeast(1), java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { if (e is InterruptedException) throw e } finally { waiting = false }
+        try { j.task.get(ms, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { if (e is InterruptedException) throw e } finally { waiting = false }
         return fresh(j)
     }
     /** El comienzo de la latina no le quita el internet mientras se decide. true = ya hay copia mejor (la latina no hace falta). */
@@ -103,8 +110,8 @@ object MixPrep {
         while (jobs[item]?.task?.isDone == false && SystemClock.elapsedRealtime() < end && !stop()) Thread.sleep(50)
         return ready(item) != null
     }
-    internal fun put(item: String, g: Got, afterMs: Long = 0) { jobs[item] = Job(g.latin.url, FutureTask(Callable { if (afterMs > 0) Thread.sleep(afterMs); g }).also { t -> if (afterMs > 0) Bg.thread("mejor-imagen") { t.run() } else t.run() }) } // [afterMs]: pruebas
-    fun forget(item: String) { jobs.remove(item)?.let { it.dead.set(true); it.task.cancel(true) } }
+    internal fun put(item: String, g: Got, afterMs: Long = 0, calzada: Boolean = true) { if (calzada) near.add(item) else near.remove(item); jobs[item] = Job(g.latin.url, FutureTask(Callable { if (afterMs > 0) Thread.sleep(afterMs); g }).also { t -> if (afterMs > 0) Bg.thread("mejor-imagen") { t.run() } else t.run() }) } // [afterMs], [calzada]: pruebas
+    fun forget(item: String) { near.remove(item); jobs.remove(item)?.let { it.dead.set(true); it.task.cancel(true) } }
     /** Lo que se está buscando (o ya se supo) para esta misma copia latina; null si nadie la buscó. Bloquea. Lanza lo que dijo. */
     fun join(item: String, latinUrl: String): Got? {
         val j = jobs[item]?.takeIf { it.latinUrl == latinUrl } ?: return null
@@ -166,6 +173,7 @@ object MixPrep {
             try {
                 val x = opened.out(); val y = LatinMix.open(en)
                 val off = shift(a, req, lat, x, y, c.name, key, weak, steps) { shared.out() }
+                near.add(item)
                 // Después de calzar, no a la vez: compitiendo con esas bajadas daba 3 Mb/s en un internet que alcanza (La Bella y la Bestia)
                 val mbps = HostSpeed.known(c.url)?.let { it / 1e6 }?.takeIf { it >= need } ?: LatinMix.speed(en, need); steps += "${mbps.toInt()} Mb/s"
                 if (mbps < need) throw LatinMix.No("el internet no alcanza (${mbps.toInt()} Mb/s)")

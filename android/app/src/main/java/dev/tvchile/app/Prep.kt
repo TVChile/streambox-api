@@ -385,9 +385,13 @@ object Prep {
     private fun startOf(req: JSONObject, item: String) = wantPrecache.remove(item) ?: req.optDouble("start", 0.0)
 
     // Si se cortó por otra ficha, queda sin marcar: al volver a esta ficha se sigue (lo ya bajado está en el disco)
+    // 30-12 (el usuario: «que parta lo más rápido posible»): lo ESENCIAL de la copia latina (listas y primer trozo) se baja de una,
+    // sin esperar a la búsqueda de mejor imagen; antes esperaba hasta 10 s a que esa terminara y, si se tocaba Reproducir antes,
+    // no había nada guardado de ninguna de las dos. Lo demás (~10 s) sí espera: si la mejor imagen sale, no hace falta
     private fun doPrecache(ctx: Context, item: String, r: Ready, start: Double, g: Int) {
-        if (MixPrep.settle(item, 10_000L) { stale(g) }) return // va a partir con la copia de mejor imagen, que ya dejó su comienzo
-        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }) }
+        if (MixPrep.ready(item) != null) return // va a partir con la copia de mejor imagen, que ya dejó su comienzo
+        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) },
+            afterFirst = { !MixPrep.settle(item, 10_000L) { stale(g) } }) }
         finally { if (stale(g)) precached.remove(item) }
     }
 
