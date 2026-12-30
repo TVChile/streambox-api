@@ -209,9 +209,12 @@ object MixPrep {
         val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
         val e = copy(en, true); val other = FutureTask(Callable { LatinMix.open(e) }).also { t -> Bg.thread("mejor-imagen") { t.run() } }
         val x = LatinMix.open(copy(lat, false)); val y = try { other.get() } catch (z: ExecutionException) { throw z.cause ?: z }
+        // Se miden mientras se calzan, no después: al elegir el idioma se espera poco (30-12)
+        val had = FutureTask(Callable { LatinMix.real(copy(lat, false), 2160, if (weak) 1 else 3) }); val its = FutureTask(Callable { LatinMix.real(e, 1080, if (weak) 1 else 3) })
+        if (!weak) for (t in listOf(had, its)) Bg.thread("mejor-imagen") { t.run() }
         val off = shift(a, req, lat, x, y, en.sourceId ?: en.source ?: "otra", key, weak, ArrayList()) { runCatching { call(req, "/v1/mixfit?k=" + URLEncoder.encode(shareKey(req, lat, x), "UTF-8") + key, null)?.optJSONObject("fits") }.getOrNull() }
-        val l = copy(lat, false); val had = FutureTask(Callable { LatinMix.real(l, 2160, if (weak) 1 else 3) }).also { t -> Bg.thread("mejor-imagen") { t.run() } }
-        val best = LatinMix.real(e, 1080, if (weak) 1 else 3); val mine = runCatching { had.get() }.getOrNull()
+        if (weak) { had.run(); its.run() }
+        val best = runCatching { its.get() }.getOrNull(); val mine = runCatching { had.get() }.getOrNull()
         val win = best != null && mine != null && LatinMix.better(mine, best)
         if (win) startHigh(en.url, LatinMix.sizes(LatinMix.master(e)))
         return off to win
@@ -219,6 +222,8 @@ object MixPrep {
 
     /** Parte en 1080p aunque la lista declare de más (El Exorcista decía 6,0 Mb/s y partía en 720p). */
     private fun startHigh(url: String, declared: List<Pair<Int, Int>>) { MasterTrim.startAt[url] = maxOf(6_500_000L, (declared.filter { it.first <= 1088 }.maxOfOrNull { it.second } ?: 0) + 1L) }
+    /** La copia en inglés entera también parte en 1080p, salvo que su servidor aquí ya se haya visto lento (30-12: partía en 360p). */
+    fun high(url: String) { if ((HostSpeed.known(url) ?: Long.MAX_VALUE) >= 5_000_000L) startHigh(url, emptyList()) }
     private fun mb(bps: Int) = "%.1f Mb/s".format(java.util.Locale.ROOT, bps / 1e6)
     private fun shareKey(req: JSONObject, lat: Latin, x: LatinMix.Opened) = "${if (req.has("season")) "series" else "movie"}/${req.optString("path").substringAfterLast('/')}${if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else ""}|${lat.sourceId ?: Uri.parse(lat.url).host}|${x.dur.toInt()}"
     private fun keep(p: android.content.SharedPreferences, req: JSONObject, lat: Latin, x: LatinMix.Opened, local: String, id: String, v: String, key: String) {

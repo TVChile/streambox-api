@@ -318,7 +318,12 @@ object LatinMix {
                 g.fullSegmentEncryptionKeyUri?.let { u -> val k = keys.getOrPut(UriUtil.resolve(p.baseUri, u)) { bytes(c, DataSpec.Builder().setUri(UriUtil.resolve(p.baseUri, u)).build()) }
                     b = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding").apply { init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(k, "AES"), javax.crypto.spec.IvParameterSpec(g.encryptionIV?.let { iv(it) } ?: ByteArray(16))) }.doFinal(b, 0, b.size / 16 * 16) }
                 sps(b, true) } }
-        val sizes = picks.map { g -> g to go { if (g.byteRangeLength > 0) g.byteRangeLength else insist { val s = c.sources.createDataSource(); try { s.open(spec(g)) } finally { runCatching { s.close() } } } } }
+        // 30-12 (La Bella y la Bestia: «VidRock no se pudo medir»): a ratos su servidor no dice cuánto pesa el trozo (ni con rango ni con
+        // HEAD). Entonces se baja y se cuenta, pero solo uno de cada dos (~6 MB en vez de 12)
+        val sizes = picks.mapIndexed { n, g -> g to go { if (g.byteRangeLength > 0) g.byteRangeLength else insist { val s = c.sources.createDataSource(); try {
+            val len = s.open(spec(g))
+            if (len >= 0) len else if (n % 2 == 1) 0L else { val o = ByteArray(64 * 1024); var sum = 0L; while (true) { val r = s.read(o, 0, o.size); if (r < 0) break; sum += r }; sum }
+        } finally { runCatching { s.close() } } } } }
             .mapNotNull { (g, t) -> t.get()?.takeIf { it > 0 }?.let { it to g.durationUs } }
         if (sizes.size < 4) return null
         val h = high.get() ?: said; if (h <= 0) return null

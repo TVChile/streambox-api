@@ -1658,7 +1658,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
             // 16-12 (como YouTube): si este servidor ya se midió, se parte con lo que de verdad entregó (HostSpeed; nunca
             // más de 4 Mb/s): la calidad con que parte es una que alcanza (antes 1080p y se pegaba a los 2 s)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (l.mix?.reversed == false) maxOf(MIX_START_BPS, (MasterTrim.startAt[l.url] ?: 0L) * 3 / 2).also { startEstimate = it } else if (vod) (if (again && keptBps > 0) (keptBps / 0.7 * 1.03).toLong() else HostSpeed.startBps(l.url, START_BPS)).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (l.mix?.reversed == false) maxOf(MIX_START_BPS, (MasterTrim.startAt[l.url] ?: 0L) * 3 / 2).also { startEstimate = it } else if (vod) (if (again && keptBps > 0) (keptBps / 0.7 * 1.03).toLong() else MasterTrim.startAt[l.url]?.let { it * 3 / 2 } ?: HostSpeed.startBps(l.url, START_BPS)).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
             // 26-12: películas y series con FastAbr: la calidad sube, nunca baja mientras se ve
             .setTrackSelector(DefaultTrackSelector(this, if (vod) FastAbr.Factory(abrState)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
@@ -4635,7 +4635,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
         timingReset()
-        alt = null; altBack = null; altOn = false; altAsked = null; hidePill()
+        alt = null; altBack = null; langWhy = null; altOn = false; altAsked = null; hidePill()
         knownSources.clear(); forcedSource = null; mixOriginal = false; mixWhy = null; autoEn = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
@@ -4852,7 +4852,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             !VideoStart.unmetered(this) -> "solo con wifi o cable"
             !mixOn() -> "en pausa hasta mañana (falló ${x.getInt("fallas", 0)} veces hoy)"
             l == null || p == null -> "todavía carga"
-            altOn -> "no: suena la copia en inglés entera"
+            altOn -> langWhy ?: "no: suena la copia en inglés entera"
             !mixWanted() -> "no: está guardado otro idioma de audio"
             l.nuve != null || l.torrent != null || l.telegram != null -> "no con esta fuente"
             !l.hls || l.drm != null -> "no: esta fuente es un archivo suelto"
@@ -4936,7 +4936,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // película llega a ese punto, una pasa la pantalla y el sonido a la otra. Si no alcanza a estar lista se corre el punto; si falla,
     // se bota y la película sigue como si nada. Los subtítulos de afuera siguen puestos, en la hora de la copia nueva.
     private class Side(val l: Link, val from: Link, val item: String?, val old: ExoPlayer, val p: ExoPlayer, val hooks: List<Player.Listener>, val watchers: List<androidx.media3.exoplayer.analytics.AnalyticsListener>,
-        val gear: Gear, val tap: VoiceTap?, val held: HeldVideoRenderer?, var at: Long, var warm: Boolean, val lang: Alt?, val english: Boolean, val altWas: Boolean, val quick: Boolean) { val off = l.mix?.shift ?: 0L; val lead = if (quick) 1_500L else SIDE_LEAD_MS; val enough = if (quick) 1_500L else SIDE_FULL_MS; val t0 = SystemClock.elapsedRealtime(); var snapped = false; var moves = 0; var guard: Player.Listener? = null }
+        val gear: Gear, val tap: VoiceTap?, val held: HeldVideoRenderer?, var at: Long, var warm: Boolean, val lang: Alt?, val english: Boolean, val altWas: Boolean, val quick: Boolean, val off: Long) { val lead = if (quick) 1_500L else SIDE_LEAD_MS; val enough = if (quick) 1_500L else SIDE_FULL_MS; val t0 = SystemClock.elapsedRealtime(); var snapped = false; var moves = 0; var guard: Player.Listener? = null }
     private class Gear(val pf: HlsPrefetcher, val mixPf: HlsPrefetcher?, val ra: ReadAhead?, val ctl: RebufferLoadControl?, val bw: DefaultBandwidthMeter?, val abr: FastAbr.State, val est: Long, val url: String?)
     private var side: Side? = null
     private var swapLate: Long? = null
@@ -4948,17 +4948,17 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun gear() = Gear(prefetcher, mixPrefetcher, readAhead, loadCtl, bwMeter, abrState, startEstimate, speedUrl)
     private fun wear(g: Gear) { prefetcher = g.pf; mixPrefetcher = g.mixPf; readAhead = g.ra; loadCtl = g.ctl; bwMeter = g.bw; abrState = g.abr; startEstimate = g.est; speedUrl = g.url }
 
-    private fun mixAside(m: Link, lang: Alt? = null, english: Boolean = false, quick: Boolean = lang != null) {
+    private fun mixAside(m: Link, lang: Alt? = null, english: Boolean = false, quick: Boolean = lang != null, shift: Long = m.mix?.shift ?: 0L) {
         val old = player ?: return; val from = link ?: return
         sideDrop(null)
-        val at = (old.currentPosition + (m.mix?.shift ?: 0L) + if (quick) 1_500L else SIDE_LEAD_MS).coerceAtLeast(0)
+        val at = (old.currentPosition + shift + if (quick) 1_500L else SIDE_LEAD_MS).coerceAtLeast(0)
         val mine = gear(); mixPrefetcher = null; readAhead = null; sideTap = null; sideHold = null; sideBuilt = null
         val got = runCatching { play(m, at) }; val theirs = gear(); wear(mine)
         val b = sideBuilt; sideBuilt = null
         if (got.isFailure || b == null) { theirs.pf.takeIf { it !== mine.pf }?.shutdown(); theirs.mixPf?.shutdown(); theirs.ra?.stop(); b?.first?.release(); return }
         val s = Side(m, from, itemKey(), old, b.first, b.second, b.third, theirs, sideTap, sideHold, at,
             // Con equipo de sobra el decodificador se abre un poco antes (el cambio no se nota); en los débiles o con túnel, al cambiar
-            warm = !dev.tvchile.app.tv.LiveLight.weakDevice(this) && !dev.tvchile.app.tv.Tunnel.active(b.first), lang, english, altOn, quick)
+            warm = !dev.tvchile.app.tv.LiveLight.weakDevice(this) && !dev.tvchile.app.tv.Tunnel.active(b.first), lang, english, altOn, quick, shift)
         s.guard = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (side !== s) return
@@ -4976,7 +4976,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         side = null; ui.removeCallbacks(sideTick)
         if (s.quick && player === s.old) s.old.volume = 1f // no se pudo: vuelve a sonar el de antes
         s.p.release(); s.gear.pf.shutdown(); s.gear.mixPf?.shutdown(); s.gear.ra?.stop(); s.tap?.release()
-        if (why != null) { TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("relevo", true).put("audio", s.quick).put("de", s.l.mix?.name).put("porque", why.take(160)).put("ms", TimingReport.since(s.t0)).put("corridas", s.moves)); if (!s.quick) { mixWhy = "sigue la latina ($why)"; mixSay("Mejor imagen: $mixWhy".take(160)) } else if (player === s.old && !isFinishing) switchAudioLang(s.english, hard = true) }
+        if (why != null) { TimingReport.add(this, "mezcla", JSONObject().put("ok", false).put("relevo", true).put("audio", s.quick).put("de", s.l.mix?.name).put("porque", why.take(160)).put("ms", TimingReport.since(s.t0)).put("corridas", s.moves)); if (altOn && !s.quick) langWhy = "no se pudo poner la imagen latina ($why)" else if (!s.quick) { mixWhy = "sigue la latina ($why)"; mixSay("Mejor imagen: $mixWhy".take(160)) } else if (player === s.old && !isFinishing) switchAudioLang(s.english, hard = true) }
     }
 
     // El punto del cambio: el comienzo de un trozo (empieza con imagen completa: no hay nada que decodificar a escondidas)
@@ -5204,6 +5204,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // 30-12 (el usuario: «tarda mucho en cambiar de idioma, se escucha el idioma anterior por un tiempo»): se calzan desde que se abre el
     // panel (no recién al elegir), el idioma anterior se calla en el acto y se espera como mucho 2,5 s más
     private var langAsking = false
+    private var langWhy: String? = null // con la copia en inglés entera: por qué no se usa la imagen latina
     private var pairJob: Triple<Alt, Link, kotlinx.coroutines.Deferred<Pair<Long, Boolean>?>>? = null
     private fun pairAhead(): kotlinx.coroutines.Deferred<Pair<Long, Boolean>?>? {
         val to = alt?.takeIf { it.item == itemKey() && !altOn } ?: return null; val l = link ?: return null
@@ -5215,8 +5216,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
     private fun langAsk(to: Alt, p: ExoPlayer) {
         if (langAsking) return
-        val l = link ?: return; val item = itemKey(); val job = pairAhead()
-        langAsking = true
+        val l = link ?: return; val item = itemKey(); val job = pairAhead(); val was = Alt(item, l, source, sourceId)
+        langAsking = true; langWhy = null
         lifecycleScope.launch {
             val got = kotlinx.coroutines.withTimeoutOrNull(2_500) { job?.await() }
             langAsking = false
@@ -5225,9 +5226,33 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val m = if (got == null) null else if (got.second) to.link.copy(mix = Mix(l, got.first, name, 1080, english = true))
                 else l.copy(mix = Mix(to.link, -got.first, name, 0, reversed = true, english = true))
             if (m != null) { mixAside(m, english = true, quick = true); if (side != null) return@launch }
-            mixAside(to.link, to, true); if (side != null) return@launch
-            switchAudioLang(true, hard = true)
+            MixPrep.high(to.link.url)
+            mixAside(to.link, to, true); if (side == null) switchAudioLang(true, hard = true)
+            if (m == null && job != null) langBetter(to, was, job)
         }
+    }
+    /** 30-12 (el usuario con La Bella y la Bestia: «usa toda la fuente en inglés siendo que la calidad es de 360p»): si calzar las copias
+     *  tardaba más de 2,5 s, ese trabajo se botaba y quedaba la inglesa entera. Ahora se sigue esperando y, si la imagen latina es la
+     *  buena, vuelve con el sonido en inglés: directo si la inglesa aún no entraba; si ya suena, con el relevo sin corte. */
+    private suspend fun langBetter(to: Alt, was: Alt, job: kotlinx.coroutines.Deferred<Pair<Long, Boolean>?>) {
+        langWhy = "comparando la copia en inglés con la latina…"
+        val got = job.await()
+        if (isFinishing || itemKey() != was.item) return
+        if (got == null) { langWhy = "no: las dos copias no calzan, suena la inglesa entera"; return }
+        if (got.second) { langWhy = "la copia en inglés se ve mejor que la latina"; return }
+        val m = was.link.copy(mix = Mix(to.link, -got.first, to.source ?: "otra", 0, reversed = true, english = true))
+        if (side?.lang === to && link === was.link) {
+            mixAside(m, english = true, quick = true)
+            if (side != null) player?.volume = 0f else switchAudioLang(true, hard = true)
+            return
+        }
+        langWhy = "la latina se ve mejor: se pone apenas haya video guardado"
+        val end = SystemClock.elapsedRealtime() + 120_000
+        while (!(altOn && link === to.link && side == null && loaded && extSome && player?.isPlaying == true)) {
+            if (isFinishing || itemKey() != was.item || SystemClock.elapsedRealtime() > end || (!altOn && side == null)) return
+            delay(300)
+        }
+        mixAside(m, was, english = false, quick = false, shift = -got.first)
     }
 
     private fun switchAudioLang(english: Boolean, hard: Boolean = false) {

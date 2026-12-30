@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -157,7 +158,7 @@ class LatinMixTest {
                 val old = f(act, "player") as androidx.media3.exoplayer.ExoPlayer; val t0 = pos(act)
                 // En la prueba la película corre a saltos de ~3 s entre una revisión y otra (el sonido de mentira no espera)
                 PlayerActivity::class.java.getDeclaredField("sideLateMs").apply { isAccessible = true }.set(act, 4_000L)
-                PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 4 }.apply { isAccessible = true }.invoke(act, link, null, false, false)
+                PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 5 }.apply { isAccessible = true }.invoke(act, link, null, false, false, offMs)
                 assertTrue("no se armó de fondo", f(act, "side") != null); assertTrue("cortó al empezar", f(act, "player") === old)
                 val logo = f(act, "buffering") as android.view.View; var carga = false; var last = t0; var salto = 0L; var en = -1L
                 val ok = run(60_000) {
@@ -200,6 +201,58 @@ class LatinMixTest {
         try {
             val (h, bps) = LatinMix.real(LatinMix.Copy("http://127.0.0.1:${srv.port}/todo.m3u8", OkDataSource.Factory().setAllowCrossProtocolRedirects(true)), 2160, 3)!!
             assertEquals(36, h); val real = segs.sumOf { it.size } * 8 / 60; assertTrue("peso $bps, real $real", bps in real / 2..real * 2)
+        } finally { srv.close() }
+    }
+    /** VidRock con La Bella y la Bestia: los trozos llegan sin decir cuánto pesan. */
+    @Test fun mideAunqueNoDigaCuantoPesa() {
+        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else { out.write("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nConnection: close\r\n\r\n".toByteArray()); out.write(segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]); out.flush(); s.close() } }
+        try {
+            val (h, bps) = LatinMix.real(LatinMix.Copy("http://127.0.0.1:${srv.port}/lista.m3u8", OkDataSource.Factory()), 2160, 3)!!
+            assertEquals(36, h); val real = segs.sumOf { it.size } * 8 / 60; assertTrue("peso $bps, real $real", bps in real / 2..real * 2)
+        } finally { srv.close() }
+    }
+    /** Se pide el inglés y calzar las copias tarda más de lo que se espera: igual termina la imagen latina con el sonido en inglés. */
+    @Test fun inglesConLaImagenLatinaAunqueTardeEnCalzar() = tardaEnCalzar(400) // el reloj de la prueba corre ~10 veces más rápido
+    @Test fun inglesConLaImagenLatinaCuandoLaInglesaYaSuena() = tardaEnCalzar(0)
+    private fun tardaEnCalzar(lista1: Long) {
+        val sola = java.util.concurrent.atomic.AtomicBoolean()
+        val srv = Srv { path, out, s ->
+            if (path.endsWith(".m3u8")) { if (path.startsWith("/en/") && lista1 > 0) Thread.sleep(lista1); send(out, s, "application/vnd.apple.mpegurl", lista) }
+            else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
+        val port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
+            ctx.getSharedPreferences("mezcla", Context.MODE_PRIVATE).edit().putString("3|movie/tt0133093|latina|60|vidrock:60", "900").commit()
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix").put("directUrl", "http://127.0.0.1:$port/lat/lista.m3u8")
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            fun run(ms: Long, until: () -> Boolean): Boolean { val t = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < t && !until()) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; if (f(act, "altOn") == true) sola.set(true); loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }; return until() }
+            fun set(n: String, v: Any?) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.set(act, v)
+            assertTrue("no partió", run(20_000) { pos(act) > 2_000 })
+            val lat = f(act, "link")!!; set("sourceId", "latina"); set("source", "Latina"); set("sideLateMs", 4_000L)
+            val en = lat.javaClass.declaredConstructors.filter { k -> k.parameterTypes.none { it.simpleName == "DefaultConstructorMarker" } }.maxBy { it.parameterCount }.apply { isAccessible = true }
+                .newInstance("http://127.0.0.1:$port/en/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, "en", null)
+            val item = PlayerActivity::class.java.getDeclaredMethod("itemKey").apply { isAccessible = true }.invoke(act)
+            val alt = PlayerActivity::class.java.declaredClasses.first { it.simpleName == "Alt" }.declaredConstructors.first { it.parameterCount == 4 }.apply { isAccessible = true }.newInstance(item, en, "VidRock", "vidrock")
+            set("alt", alt)
+            fun call(n: String, vararg a: Any?) = PlayerActivity::class.java.declaredMethods.first { it.name == n && it.parameterCount == a.size }.apply { isAccessible = true }.invoke(act, *a)
+            if (lista1 > 0) call("switchAudioLang", true, false)
+            else { // la inglesa entera ya suena y recién ahora se sabe que la latina se ve mejor
+                val was = alt.javaClass.declaredConstructors.first { it.parameterCount == 4 }.apply { isAccessible = true }.newInstance(item, lat, "Latina", "latina")
+                call("mixAside", en, alt, true, true, 0L)
+                assertTrue("la inglesa no entró", run(30_000) { f(act, "altOn") == true && pos(act) > 0 })
+                val done = kotlinx.coroutines.CompletableDeferred<Pair<Long, Boolean>?>(900L to false)
+                val go: suspend () -> Unit = { kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { k -> call("langBetter", alt, was, done, k) } }
+                kotlinx.coroutines.MainScope().launch { go() }
+            }
+            val ok = run(60_000) { g(f(act, "link")!!, "mix") != null }
+            val d = "pos=${pos(act)} altOn=${f(act, "altOn")} langWhy=${f(act, "langWhy")} side=${f(act, "side")} errores=${f(act, "playErrors")}"
+            assertTrue("quedó la inglesa entera · $d", ok); assertEquals(d, true, g(g(f(act, "link")!!, "mix")!!, "reversed")); assertEquals(d, false, f(act, "altOn")); assertEquals(d, "latina", f(act, "sourceId")); assertEquals(true, f(act, "mixOriginal"))
+            if (lista1 == 0L) assertTrue(sola.get())
+            val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
+            assertTrue("no siguió · $d", run(20_000) { p.currentTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSelected } && p.volume == 1f })
+            assertEquals("sonido en inglés", listOf("1:"), p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSelected }.map { it.mediaTrackGroup.id.take(2) })
+            c.pause().stop().destroy()
         } finally { srv.close() }
     }
     @Test fun insisteConLos502() {
@@ -263,7 +316,7 @@ class LatinMixTest {
             val mix = mixC.declaredConstructors.first { it.parameterCount == 6 }.apply { isAccessible = true }.newInstance(en, -900L, "VidRock", 720, true, true)
             val both = make.newInstance("http://127.0.0.1:$port/lat/lista.m3u8", true, emptyMap<String, String>(), "UA", null, null, null, null, null, null, null, mix)
             PlayerActivity::class.java.getDeclaredField("sideLateMs").apply { isAccessible = true }.set(act, 4_000L)
-            PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 4 }.apply { isAccessible = true }.invoke(act, both, null, true, true)
+            PlayerActivity::class.java.declaredMethods.first { it.name == "mixAside" && it.parameterCount == 5 }.apply { isAccessible = true }.invoke(act, both, null, true, true, 0L)
             assertTrue("no tomó el relevo", run(30_000) { g(f(act, "link")!!, "mix") != null })
             val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
             fun on(t: Int) = p.currentTracks.groups.filter { it.type == t && it.isSelected }.map { it.mediaTrackGroup.id.take(2) }
