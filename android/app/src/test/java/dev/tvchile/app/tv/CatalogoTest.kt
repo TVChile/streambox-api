@@ -234,6 +234,15 @@ class CatalogoTest {
 
     // 13-12 (pedido del usuario): en el banner, izquierda desliza al anterior (también en el primero) y dos toques
     // seguidos o la tecla mantenida abren el menú lateral
+    /** 30-12: el banner enfocado pintaba de negro el ▶ que comparten todas las pantallas («Continuar viendo» quedaba con el triángulo negro). */
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun tvBannerNoOscureceElPlayDeLosDemas() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        a.findViewById<View>(R.id.tvBanner).requestFocus(); loop.idleFor(java.time.Duration.ofMillis(900))
+        val b = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
+        a.getDrawable(R.drawable.ic_play)!!.apply { setBounds(0, 0, 48, 48) }.draw(android.graphics.Canvas(b))
+        assertEquals("▶ oscuro", 0xFFFFFFFF.toInt(), b.getPixel(24, 24))
+    }
+
     @Test fun tvBannerIzquierdaDeslizaYDosVecesAbreElMenu() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
         val banner = a.findViewById<View>(R.id.tvBanner)
         banner.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300))
@@ -243,12 +252,12 @@ class CatalogoTest {
         izq(); loop.idleFor(java.time.Duration.ofMillis(900))
         assertTrue("izquierda en el primero abrió el menú", banner.hasFocus())
         assertTrue("no deslizó al anterior", bannerMeta(a) != antes)
-        // 1.9.515: derecha pasa a «Más información» sin deslizar, izquierda vuelve; dos derechas = el siguiente
+        // 1.9.515: → 30-12: un solo botón, derecha desliza al siguiente e izquierda vuelve
         fun der() { a.dispatchKeyEvent(android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT, 0)); loop.idleFor(java.time.Duration.ofMillis(900)) }
         val aqui = bannerMeta(a)
-        der(); assertEquals(aqui, bannerMeta(a))
+        der(); assertTrue("derecha no deslizó", bannerMeta(a) != aqui)
         izq(); loop.idleFor(java.time.Duration.ofMillis(900)); assertEquals(aqui, bannerMeta(a))
-        der(); der(); assertTrue("derecha dos veces no deslizó", bannerMeta(a) != aqui)
+        der()
         // Dos toques seguidos: al menú, sin mover el banner (14-12: antes deslizaba y volvía)
         val quieto = bannerMeta(a)
         izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600))

@@ -32,8 +32,6 @@ object FrameWatch {
     // redibuja la pantalla sin parar mientras no se toca nada
     @Volatile private var lastKeyAt = 0L
     fun key() { lastKeyAt = android.os.SystemClock.uptimeMillis() }
-    /** Hace cuánto (ms) fue la última tecla del control. */
-    fun sinceKey() = android.os.SystemClock.uptimeMillis() - lastKeyAt
 
     // 16-12 (el usuario: «optimiza al máximo la navbar»): los cuadros dibujados mientras el menú lateral se abre, está
     // abierto o se cierra van además aparte (`menu` en el reporte: cuántos, lentos, mediana y 90 %). Se comparan por la hora

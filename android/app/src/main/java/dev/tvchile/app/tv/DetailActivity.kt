@@ -82,8 +82,8 @@ class DetailActivity : FragmentActivity() {
         findViewById<View>(R.id.backdrop).apply { layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start } }
         // 1.9.226 (pedido del usuario: el final del degradado se veía brusco): curva suave y más larga (hasta el 95 %)
         findViewById<View>(R.id.scrimLeft).apply {
-            layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start; width = (0.95f * w).toInt() - start }
-            background = SoftScrim.create(top = 0.68, edge = 0.0) // 14-12 (pedidos del usuario): el negro con transparencia (68 %) desde el borde: sin franja negra ni línea
+            layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start; width = (DetailBackLayer.LEFT * w).toInt() - start }
+            background = DetailBackLayer.leftScrim() // 14-12 (pedidos del usuario): el negro con transparencia (68 %) desde el borde: sin franja negra ni línea
         }
         page1 = findViewById(R.id.page1); page2 = findViewById(R.id.page2)
         actions = findViewById(R.id.actions); strip = findViewById(R.id.strip)
@@ -196,6 +196,7 @@ class DetailActivity : FragmentActivity() {
         val iv = findViewById<ImageView>(R.id.backdrop)
         CatalogUi.handBack(url)?.let { iv.setImageBitmap(it) }
         val handed = iv.drawable != null
+        if (!handed) backLayer.clear()
         if (handed) backDepth()
         if (tBack < 0) { tBackAsked = android.os.SystemClock.elapsedRealtime(); tBackUrl = CatalogUi.sized(url) }
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
@@ -224,6 +225,7 @@ class DetailActivity : FragmentActivity() {
                         window.decorView.post { fichaTiming() }
                     }
                     backReady = url
+                    bakeBack((resource as? android.graphics.drawable.BitmapDrawable)?.bitmap, if (handed || dataSource == DataSource.MEMORY_CACHE) 0L else 200L)
                     dev.tvchile.app.VideoStart.imagesDone()
                     window.decorView.post { backDepth() } // la profundidad parte cuando el fondo de verdad aparece
                     return false
@@ -235,6 +237,21 @@ class DetailActivity : FragmentActivity() {
             if (isFinishing || isDestroyed || shownBack != url || backReady == url || backFailed || backRetries >= 2) return@postDelayed
             backRetries++; showBackdrop(url)
         }, BACK_RETRY_MS)
+    }
+
+    // 30-12: el fondo y sus degradados pasan a ser una sola imagen (DetailBackLayer); se pone cuando terminó el fundido
+    private val backLayer: DetailBackLayer get() = findViewById(R.id.backLayer)
+    private var bakeJob: kotlinx.coroutines.Job? = null
+    private fun bakeBack(src: android.graphics.Bitmap?, fadeMs: Long) {
+        bakeJob?.cancel()
+        if (src == null) { window.decorView.post { backLayer.clear() }; return }
+        val dm = resources.displayMetrics; val at = android.os.SystemClock.uptimeMillis() + fadeMs
+        bakeJob = lifecycleScope.launch {
+            val w = backLayer.width.takeIf { it > 0 } ?: dm.widthPixels; val h = backLayer.height.takeIf { it > 0 } ?: dm.heightPixels
+            val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { DetailBackLayer.bake(applicationContext, src, w, h) }
+            kotlinx.coroutines.delay((at - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0))
+            if (b != null) backLayer.show(b) else backLayer.clear()
+        }
     }
 
     private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
@@ -382,7 +399,7 @@ class DetailActivity : FragmentActivity() {
         paintButtons()
     }
 
-    private class Pill(val label: TextView, val icon: ImageView?, val iconOnly: Boolean = false)
+    private class Pill(val label: TextView, val icon: ImageView?, val iconOnly: Boolean = false) { var white: Boolean? = null }
 
     private fun paintButtons() {
         val focused = (0 until actions.childCount).map { actions.getChildAt(it) }.firstOrNull { it.isFocused }
@@ -393,6 +410,7 @@ class DetailActivity : FragmentActivity() {
         for (i in 0 until actions.childCount) {
             val b = actions.getChildAt(i); val p = b.tag as? Pill ?: continue
             val white = if (focused != null) b === focused else !elsewhere && i == 0
+            if (p.white == white) continue; p.white = white // 30-12: solo se repintan los que cambian
             b.setBackgroundResource(if (white) R.drawable.nv_btn_primary else if (p.iconOnly) R.drawable.pm_btn_tv_icon else R.drawable.pm_btn_tv_ghost)
             p.label.setTextColor(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
             p.icon?.setColorFilter(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
@@ -639,8 +657,8 @@ class DetailActivity : FragmentActivity() {
             val on = if (focused != null) t == focused else t == tab
             (v as TextView).setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFA8A8AE.toInt())
             // La raya solo si la pestaña está enfocada o abierta (pedido del usuario: con el foco en los botones, ninguna)
-            (v.background as TabLine).on = on && (focused != null || level != 0)
-            v.invalidate()
+            val line = v.background as TabLine; val show = on && (focused != null || level != 0)
+            if (line.on != show) { line.on = show; v.invalidate() }
         }
     }
 
@@ -784,7 +802,7 @@ class DetailActivity : FragmentActivity() {
     // «Disney+ hace como un parallax de profundidad al abrir la ficha»): al abrir, el fondo entra un poco acercado y se
     // asienta despacio, mientras el logo y los datos llegan más rápido por delante: cada capa a su velocidad = profundidad.
     // Una sola vez por ficha. Lo que se mueve son capas ya armadas (el fondo es UNA capa de la tarjeta gráfica,
-    // composeLayer; la portada se anima con withLayer): no se redibuja nada por cuadro, y después no corre nada.
+    // composeLayer; la portada se funde pieza por pieza, DetailColumn): no se redibuja nada por cuadro, y después no corre nada.
     private var backEntered = false
     private var pageEntered = false
 
@@ -812,9 +830,10 @@ class DetailActivity : FragmentActivity() {
         page1.alpha = 0f; page1.translationY = dp(DEPTH_RISE_DP) * k
         page1.animate().alpha(1f).translationY(0f).setStartDelay((DEPTH_PAGE_DELAY_MS * k).toLong())
             .setDuration((DEPTH_PAGE_MS * (0.4f + 0.6f * k)).toLong())
-            .setInterpolator(DEPTH_EASE).withLayer().withEndAction { page1.animate().setStartDelay(0) }.start()
+            .setInterpolator(DEPTH_EASE).withEndAction { page1.animate().setStartDelay(0) }.start()
     }
 
+    private var darkAnim: android.animation.ValueAnimator? = null
     private fun go(to: Int, force: Boolean = false) {
         if (!hasPage2 || (to == level && !force)) return
         level = to; paintTabs()
@@ -825,7 +844,7 @@ class DetailActivity : FragmentActivity() {
         show.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         if (to == 1) level2Target()?.requestFocus() else (tabView(tab) ?: actions.getChildAt(0))?.requestFocus()
         hide.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        page1.animate().translationY(if (to == 1) -root.height * 0.22f else 0f).alpha(if (to == 1) 0f else 1f).setDuration(SLIDE_MS).withLayer().setInterpolator(EASE).start()
+        page1.animate().translationY(if (to == 1) -root.height * 0.22f else 0f).alpha(if (to == 1) 0f else 1f).setDuration(SLIDE_MS).setInterpolator(EASE).start()
         // En el nivel 2, el bloque (temporadas + tarjetas) queda centrado en el alto de la pantalla
         val content = (0 until page2.childCount).sumOf { page2.getChildAt(it).height }
         val top = ((root.height - content) / 2).coerceAtLeast(dp(24)).toFloat()
@@ -834,11 +853,14 @@ class DetailActivity : FragmentActivity() {
             val t = ((root.height - h) / 2).coerceAtLeast(dp(24)).toFloat()
             page2.animate().translationY(if (level == 1) t else peekY()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
             page2.getChildAt(0).animate().alpha(if (level == 1) 1f else 0f).setDuration(SLIDE_MS).withLayer().start()
-            strip.animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).withLayer().start()
-            findViewById<View>(R.id.detailsPanel).animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).withLayer().start()
+            // 30-12: solo si de verdad cambia (hoy lo que se asoma no va apagado): antes se armaba igual una capa del ancho
+            // de la pantalla para fundir de 1 a 1
+            for (v in arrayOf(strip, findViewById<View>(R.id.detailsPanel))) (if (level == 1) 1f else PEEK_ALPHA).let { a -> if (v.alpha != a) v.animate().alpha(a).setDuration(SLIDE_MS).withLayer().start() }
         }
-        findViewById<View>(R.id.dim).apply { if (android.os.Build.VERSION.SDK_INT >= 24) forceHasOverlappingRendering(false) } // un solo color: sin capa aparte (1.9.273)
-        findViewById<View>(R.id.dim).animate().alpha(if (to == 1) 0.78f else 0f).setDuration(SLIDE_MS).start()
+        darkAnim?.cancel()
+        darkAnim = android.animation.ValueAnimator.ofFloat(backLayer.dark, if (to == 1) 0.78f else 0f).apply {
+            duration = SLIDE_MS; val b = backLayer; addUpdateListener { b.dark = it.animatedValue as Float }; start()
+        }
     }
 
     // Cuánto se asoma lo de la pestaña bajo la portada
@@ -903,6 +925,9 @@ class DetailActivity : FragmentActivity() {
             val num: TextView = v.findViewById(R.id.epNum); val track: View = v.findViewById(R.id.epTrack); val bar: View = v.findViewById(R.id.epBar)
             val title: TextView = v.findViewById(R.id.epTitle); val overview: TextView = v.findViewById(R.id.epOverview)
             val kick: View = v.findViewById(R.id.epKick)
+            fun textLayers(on: Boolean) { val t = if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE; title.setLayerType(t, null); overview.setLayerType(t, null) }
+            // La tarjeta gris de debajo no se pinta cuando la imagen ya la tapa entera
+            val cover = coverListener(v, frame)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -923,7 +948,8 @@ class DetailActivity : FragmentActivity() {
                 if (has && e != null) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
                     .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
                 h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
-                v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).withLayer().start()
+                v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).withEndAction { h.textLayers(false) }.start()
+                h.textLayers(true) // 30-12: solo los textos en capa mientras crece (la imagen se dibuja directo): 1/3 de lo de antes
             }
             v.setOnClickListener {
                 if (level == 0) { go(1); return@setOnClickListener } // con el dedo sobre lo que se asoma: primero se abre
@@ -939,7 +965,7 @@ class DetailActivity : FragmentActivity() {
             h.kick.visibility = if (s != null) View.VISIBLE else View.GONE; h.num.visibility = if (s != null) View.GONE else View.VISIBLE
             if (s != null) {
                 h.title.text = s.title; h.overview.text = s.day; h.track.visibility = View.GONE
-                h.thumb.loadFade(epFallback, null); h.itemView.setTag(R.id.epTitle, null)
+                frameOn(h); h.thumb.loadFade(epFallback, null, h.cover); h.itemView.setTag(R.id.epTitle, null)
                 return
             }
             val e = list[position]
@@ -947,14 +973,17 @@ class DetailActivity : FragmentActivity() {
             h.title.text = e.title
             // 1.9.293 (pedido del usuario): la nota de IMDb del capítulo al comienzo de la sinopsis
             h.overview.text = CatalogUi.imdb(e.rating)?.apply { if (!e.overview.isNullOrEmpty()) append("   ").append(e.overview) } ?: e.overview ?: ""
-            h.thumb.loadFade(e.thumbnail, epFallback) // 29-11: sin foto del capítulo, el fondo de la serie
+            frameOn(h); h.thumb.loadFade(e.thumbnail, epFallback, h.cover) // 29-11: sin foto del capítulo, el fondo de la serie
             val on = e.episode == current
             h.track.visibility = if (on) View.VISIBLE else View.GONE
             if (on) { h.bar.pivotX = 0f; h.bar.scaleX = progress.coerceIn(0.03f, 1f) }
             h.itemView.setTag(R.id.epTitle, e) // el episodio que muestra ahora (lo leen las escuchas de onCreateViewHolder)
         }
 
+        private fun frameOn(h: VH) { h.itemView.setTag(R.id.epFrame, Any()); h.frame.background.alpha = 255 }
+
         override fun onViewRecycled(h: VH) {
+            h.textLayers(false)
             h.itemView.animate().cancel(); h.itemView.scaleX = 1f; h.itemView.scaleY = 1f; h.frame.foreground = null
             h.itemView.removeCallbacks(h.itemView.getTag(R.id.prepTag) as? Runnable) // 07-12: un episodio que ya no está no se prepara
         }
@@ -962,6 +991,16 @@ class DetailActivity : FragmentActivity() {
         override fun getItemCount() = list.size + if (soon != null) 1 else 0
     }
 
+
+    // Avisa cuando la imagen de un episodio ya tapa su tarjeta gris (con fundido, al terminar): deja de pintarse debajo
+    private fun coverListener(card: View, frame: View) = object : RequestListener<Drawable> {
+        override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean) = false
+        override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+            val token = card.getTag(R.id.epFrame)
+            card.postDelayed({ if (card.getTag(R.id.epFrame) === token) frame.background.alpha = 0 }, 260)
+            return false
+        }
+    }
 
     private companion object {
         const val SLIDE_MS = 280L

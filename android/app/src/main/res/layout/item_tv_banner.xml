@@ -33,8 +33,6 @@
             <TextView android:id="@+id/bnPlay" android:layout_width="wrap_content" android:layout_height="46dp" android:paddingStart="22dp" android:paddingEnd="28dp"
                 android:drawableStart="@drawable/ic_play" android:drawablePadding="10dp"
                 android:gravity="center_vertical" android:text="Reproducir" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:includeFontPadding="false"/>
-            <TextView android:id="@+id/bnMore" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="12dp" android:paddingStart="25dp" android:paddingEnd="25dp"
-                android:gravity="center_vertical" android:text="Más información" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:includeFontPadding="false"/>
         </LinearLayout>
     </LinearLayout>
 

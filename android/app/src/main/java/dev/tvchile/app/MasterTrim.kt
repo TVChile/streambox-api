@@ -26,7 +26,7 @@ import java.net.URL
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
  */
 object MasterTrim {
-    /** Listas que parten en una calidad fija (bits por segundo): la copia de mejor imagen, en 1080p (MixPrep). */
+    /** Listas que parten en una calidad fija (bits por segundo): la copia en inglés, en 1080p (MixPrep). */
     val startAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     // El reproductor parte suponiendo 4 Mb/s × 0,7 (PlayerActivity.START_BPS): la calidad ≤ 2,8 Mb/s (como VideoStart).
     // 16-12: si el servidor ya se midió (HostSpeed), lo que de verdad entregó × 0,7: la misma que elige el reproductor

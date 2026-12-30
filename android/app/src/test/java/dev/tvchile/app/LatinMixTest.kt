@@ -265,62 +265,6 @@ class LatinMixTest {
         val was = LatinMix.pauseMs; LatinMix.pauseMs = 5
         try { assertTrue(LatinMix.speed(LatinMix.Copy("http://127.0.0.1:${srv.port}/master.m3u8", OkDataSource.Factory()), 0.1) > 0) } finally { LatinMix.pauseMs = was; srv.close() }
     }
-    /** Encontrada mientras se miraba la ficha: al tocar Reproducir se parte de una con ella (sin pedir nada a la API). */
-    @Test fun parteDeUnaConLaMejorImagen() = deUna(0)
-    /** Se tocó Reproducir con la copia ya calzada pero sin terminar de dejarla lista: se la espera y parte igual de una con ella (30-12). */
-    @Test fun seEsperaALaMejorImagen() = deUna(1_500)
-    /** 30-12 (el usuario: «que parta lo más rápido posible, idealmente instantánea»): si la mejor imagen todavía se está buscando
-     *  o calzando, NO se espera: parte la latina al instante (antes, hasta 6 s con la pantalla de carga) y no cambia a mitad. */
-    @Test fun sinCalzarNoSeEspera() {
-        var port = 0
-        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else if (path.contains("/play")) send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/lat/lista.m3u8").put("contentType", "application/vnd.apple.mpegurl").put("source", "Latina").put("sourceId", "latina").put("attempt", 0).put("remaining", 0).toString().toByteArray()) else send(out, s, "application/json", "{}".toByteArray()) }
-        port = srv.port
-        try {
-            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
-            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
-            val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
-            // La copia mejor «se sigue buscando» (termina recién en 20 s y todavía no calzó)
-            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""), 20_000, calzada = false)
-            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
-            val t0 = System.currentTimeMillis()
-            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()
-            val loop = shadowOf(Looper.getMainLooper()); val t = System.currentTimeMillis() + 15_000
-            while (System.currentTimeMillis() < t && f(act, "link") == null) { loop.idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(20) }
-            val ms = System.currentTimeMillis() - t0
-            assertTrue("no tuvo enlace", f(act, "link") != null)
-            assertTrue("esperó a la mejor imagen que aún no calzaba ($ms ms)", ms < 4_000)
-            assertTrue("partió con la mejor imagen sin calzar", g(f(act, "link")!!, "mix") == null)
-            c.pause().stop().destroy()
-        } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
-    }
-    private fun deUna(tarda: Long) {
-        var port = 0
-        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }
-        port = srv.port
-        try {
-            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
-            org.robolectric.shadows.ShadowLog.reset()
-            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
-            val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
-            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""), tarda)
-            assertTrue("sin wifi en la prueba", MixPrep.on(ctx))
-            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
-            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()
-            val loop = shadowOf(Looper.getMainLooper()); val t = System.currentTimeMillis() + 30_000
-            while (System.currentTimeMillis() < t && pos(act) < 3_000) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
-            val d = "pos=${pos(act)} errores=${f(act, "playErrors")} pedidos=${srv.paths}"
-            assertTrue("no partió · $d", pos(act) >= 3_000); assertTrue("no es la mejor imagen · $d", g(f(act, "link")!!, "mix") != null)
-            val p = f(act, "player") as androidx.media3.exoplayer.ExoPlayer
-            fun audio() = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
-            assertEquals("las dos pistas", 2, audio().size); assertTrue("suena la latina", audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("1:"))
-            val en = audio().first { it.mediaTrackGroup.id.startsWith("0:") }; val before = pos(act)
-            PlayerActivity::class.java.declaredMethods.first { it.name == "select" }.apply { isAccessible = true }.invoke(act, en, 0)
-            val t2 = System.currentTimeMillis() + 15_000; while (System.currentTimeMillis() < t2 && pos(act) < before + 4_000) { loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }
-            assertTrue("no siguió · ${pos(act)}", pos(act) >= before + 4_000); assertTrue("se abrió de nuevo", f(act, "player") === p); assertTrue(audio().first { it.isSelected }.mediaTrackGroup.id.startsWith("0:"))
-            assertTrue("preguntó a la API · $d", srv.paths.none { it.contains("/play") }); assertEquals("latina", f(act, "sourceId"))
-            c.pause().stop().destroy()
-        } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
-    }
     @Test fun claveDeLosTrozos() {
         assertEquals(16, LatinMix.iv("2a").size); assertEquals(0x2a.toByte(), LatinMix.iv("2a")[15]); assertEquals(0x01.toByte(), LatinMix.iv("0x01000000000000000000000000000002")[0])
     }

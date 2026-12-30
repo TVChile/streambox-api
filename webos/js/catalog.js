@@ -25,7 +25,7 @@ var Catalog = (function () {
   var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
   var sideFrom = 'rows', lastHeroAt = 0, lastStep = 0, heroTimer = null, prefetchTimer = null;
-  var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0, bSel = 0; // bSel: 0 Reproducir, 1 Más información (1.11.68)
+  var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0; // un solo botón, Reproducir (1.11.98)
   var bLeftAt = 0, bLeftFrom = -1; // 13-12: último toque de izquierda en el banner y dónde estaba
   var bCards = [], bMovedAt = 0, bMs = 420; // 12-12: las 4 tarjetas de la tira (bBuild) y cuándo empezó el último paso
 
@@ -213,7 +213,6 @@ var Catalog = (function () {
     if (liveTrack !== r.track) { if (liveTrack) liveTrack.classList.remove('live'); liveTrack = r.track; liveTrack.classList.add('live'); }
     if (!c) return;
     if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
-    bSelect(0);
     placeRow(r, rapid || instant);
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
@@ -266,7 +265,7 @@ var Catalog = (function () {
       var el = document.createElement('div');
       el.innerHTML = '<img class="bBack" alt=""><div class="bScrimL"></div><div class="bScrimB"></div>' +
         '<div class="bInfo"><img class="bLogo hidden" alt=""><div class="bTitle"></div><div class="bMeta"></div><div class="bOv"></div>' +
-        '<div class="bBtns"><div class="bPlay"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg>Reproducir</div><div class="bMore">Más información</div></div></div><div class="bDim"></div>';
+        '<div class="bBtns"><div class="bPlay"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg>Reproducir</div></div></div><div class="bDim"></div>';
       track.appendChild(el);
       bCards.push({ el: el, back: el.querySelector('.bBack'), info: el.querySelector('.bInfo'), ov: el.querySelector('.bOv'),
         logo: el.querySelector('.bLogo'), title: el.querySelector('.bTitle'), meta: el.querySelector('.bMeta'), k: i - 1, id: '', filled: false, backUrl: null, t: null });
@@ -361,8 +360,6 @@ var Catalog = (function () {
     if (!/^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\s/i.test(full)) for (var n = 230; n > 60; n -= 6) { var c = Cat.shorten(full, n); if (c && fits(c)) return; }
     el.textContent = '';
   }
-  // Reproducir / Más información: el marcado en blanco
-  function bSelect(i) { bSel = i; hero.classList.toggle('more', i === 1); }
   // Fondo de la tarjeta (aparece suave al llegar); si falla, el de la ficha
   function bBack(bc, url, fallback) {
     if (!url || url === bc.backUrl) return;
@@ -515,9 +512,7 @@ var Catalog = (function () {
       var held = !!(e && e.repeat), busy = Date.now() - bMovedAt < bMs;
       // 13-12 (Android 1.9.439): izquierda desliza al anterior también en el primero (da la vuelta); dos toques seguidos
       // o la tecla mantenida abren el menú (y el banner vuelve a donde estaba antes del primer toque)
-      if (k === 'left' && bSel === 1) bSelect(0); // de «Más información» a «Reproducir»
-      else if (k === 'right' && bSel === 0 && !held) bSelect(1); // y de ahí, al siguiente título
-      else if (k === 'left') {
+      if (k === 'left') {
         var now = Date.now();
         if (bItems.length < 2 || held || now - bLeftAt < 400) {
           if (bLeftFrom >= 0 && bLeftFrom !== bIdx && bItems.length > 1) bMove(bLeftFrom === (bIdx + 1) % bItems.length ? 1 : -1, 240);
@@ -525,10 +520,10 @@ var Catalog = (function () {
           zone = 'side'; sideFrom = 'banner'; Sidebar.enter();
         } else { bLeftAt = now; bLeftFrom = bIdx; bMove(-1, 420); }
       }
-      else if (k === 'right') { bSelect(0); if (!(held && busy)) bMove(1, held ? 240 : 420); }
+      else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 240 : 420); }
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
-      else if (k === 'ok') { if (bSel === 1 && bItems[bIdx]) openDetail(bItems[bIdx]); else bPlay(); }
+      else if (k === 'ok') bPlay();
       else if (k === 'back') App.backHome();
       else return false;
       return true;

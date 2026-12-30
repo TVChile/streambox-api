@@ -1029,8 +1029,7 @@ class CapturasTest {
         guardar(a, "tv-banner-mitad")
         // Y el paso entero con la tecla (termina en la siguiente)
         l.scrollBy(-step * 45 / 100, 0)
-        // Derecha: «Más información»; otra vez: el siguiente título
-        repeat(2) { b.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)); if (it == 0) { esperar(1); guardar(a, "tv-banner-info") } }
+        b.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
         esperar(2)
         guardar(a, "tv-banner-siguiente")
     }

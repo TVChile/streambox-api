@@ -12,7 +12,7 @@
          (capa, DetailActivity) y después pega en cada cuadro: 1 capa de pantalla completa en vez de 3. Se rehace solo
          cuando cambia el fondo -->
     <!-- El negro de la ficha va aquí (antes en la raíz: una pasada de pantalla completa menos) -->
-    <FrameLayout android:id="@+id/backLayer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
+    <dev.tvchile.app.tv.DetailBackLayer android:id="@+id/backLayer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
     <ImageView android:id="@+id/backdrop" android:layout_width="match_parent" android:layout_height="match_parent"
         android:layout_marginStart="0dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
     <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
@@ -20,16 +20,14 @@
         android:layout_marginStart="0dp" android:background="@drawable/pm_scrim_left_detail"/>
     <View android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
         android:background="@drawable/pm_scrim_bottom_detail"/>
-    </FrameLayout>
-    <!-- Se oscurece el fondo al pasar a los episodios -->
-    <View android:id="@+id/dim" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
-        android:background="#000000" android:alpha="0"/>
+    </dev.tvchile.app.tv.DetailBackLayer>
+    <!-- 30-12: el oscurecido al pasar a los episodios lo hace el mismo fondo (DetailBackLayer.dark), sin otra capa encima -->
 
     <ProgressBar android:id="@+id/loading" android:layout_width="54dp" android:layout_height="54dp"
         android:layout_gravity="center" android:indeterminateTint="#FFFFFF" android:visibility="gone"/>
 
     <!-- Nivel 1: la portada (el espacio de abajo lo pone el código, según cuánto se asoma el nivel 2) -->
-    <LinearLayout android:id="@+id/page1" android:layout_width="match_parent" android:layout_height="match_parent"
+    <dev.tvchile.app.tv.DetailColumn android:id="@+id/page1" android:layout_width="match_parent" android:layout_height="match_parent"
         android:layout_marginStart="0dp" android:orientation="vertical" android:gravity="top" android:visibility="invisible"
         android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="20dp" android:paddingBottom="40dp"
         android:clipChildren="false" android:clipToPadding="false">
@@ -73,7 +71,7 @@
         <LinearLayout android:id="@+id/tabs" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:orientation="horizontal"/>
         <View android:id="@+id/tabsLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="#45FFFFFF"/>
-    </LinearLayout>
+    </dev.tvchile.app.tv.DetailColumn>
 
     <!-- Nivel 2: episodios (series) o "También te puede gustar" (películas). En el nivel 1 se asoman sus tarjetas -->
     <LinearLayout android:id="@+id/page2" android:layout_width="match_parent" android:layout_height="match_parent"

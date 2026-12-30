@@ -325,7 +325,6 @@ object Prep {
         if (req.optBoolean("window") && ctx is android.app.Activity && !dev.tvchile.app.tv.LiveLight.weakDevice(ctx))
             windowHosts[item] = java.lang.ref.WeakReference(ctx)
         if (req.optBoolean("ficha")) registerFicha(ctx, item)
-        if (ctx is android.app.Activity && (req.optBoolean("ficha") || req.has("season"))) MixPrep.host(ctx, item, req)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
@@ -340,7 +339,7 @@ object Prep {
             pendingWindow.remove(item)?.takeIf { r == null || (it.optJSONObject("cinecalidad") != null && r.sourceId != MIFUENTE && r.sourceId != "netmirror") }
                 ?.let { windowNow(ctx.applicationContext, item, it, req); return }
         }
-        ready[item]?.let { r -> if (now - r.at < FRESH_MS) { MixPrep.kick(item, r); if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
+        ready[item]?.let { r -> if (now - r.at < FRESH_MS) { if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
         started[item]?.let { if (now - it < FRESH_MS) { if (wants && item in running) wantPrecache[item] = req.optDouble("start", 0.0); return } }
         precached.remove(item)
         // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preguntar a la API ni a las fuentes.
@@ -368,7 +367,6 @@ object Prep {
                 val warm = if (good) lastGood(app, item) else null
                 if (warm != null) {
                     ready[item] = warm
-                    MixPrep.kick(item, warm)
                     if (!stale(g) && wantsBytes(req, item)) doPrecache(app, item, warm, startOf(req, item), g)
                 } else run(app, req, item, g)
             } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
@@ -385,13 +383,8 @@ object Prep {
     private fun startOf(req: JSONObject, item: String) = wantPrecache.remove(item) ?: req.optDouble("start", 0.0)
 
     // Si se cortó por otra ficha, queda sin marcar: al volver a esta ficha se sigue (lo ya bajado está en el disco)
-    // 30-12 (el usuario: «que parta lo más rápido posible»): lo ESENCIAL de la copia latina (listas y primer trozo) se baja de una,
-    // sin esperar a la búsqueda de mejor imagen; antes esperaba hasta 10 s a que esa terminara y, si se tocaba Reproducir antes,
-    // no había nada guardado de ninguna de las dos. Lo demás (~10 s) sí espera: si la mejor imagen sale, no hace falta
     private fun doPrecache(ctx: Context, item: String, r: Ready, start: Double, g: Int) {
-        if (MixPrep.ready(item) != null) return // va a partir con la copia de mejor imagen, que ya dejó su comienzo
-        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) },
-            afterFirst = { !MixPrep.settle(item, 10_000L) { stale(g) } }) }
+        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }) }
         finally { if (stale(g)) precached.remove(item) }
     }
 
@@ -423,7 +416,6 @@ object Prep {
         val seen = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it).optLong("t") }.getOrNull() } ?: 0L
         if (seen >= since) return
         ready[item] = win
-        MixPrep.kick(item, win)
     }
 
     private fun run(ctx: Context, req: JSONObject, item: String, g: Int = gen.get()) {
