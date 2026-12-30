@@ -73,7 +73,9 @@ class CatalogoNetflixTest {
         v!!.performClick(); esperar(500)
     }
 
-    private fun tv(ver: (TvActivity, RecyclerView) -> Unit) {
+    // [real]: un inicio de verdad (home-real.json), que trae la fila «Top 10»
+    private fun tv(real: Boolean = false, ver: (TvActivity, RecyclerView) -> Unit) {
+        if (real) { api.stop(); api = ApiDeMentira(true, real = true).also { it.start() } }
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup()
         val a = c.get(); val rows = a.findViewById<RecyclerView>(R.id.tvRows)
@@ -82,31 +84,93 @@ class CatalogoNetflixTest {
         c.pause().stop().destroy()
     }
 
-    @Test fun datosDelTituloEnfocadoBajoSuFila() = tv { a, rows ->
+    private fun fila(rows: RecyclerView, p: Int) = rows.findViewHolderForAdapterPosition(p) as TvRowsAdapter.VH
+    private fun top(rows: RecyclerView) = (0 until rows.adapter!!.itemCount).first { (rows.adapter as TvRowsAdapter).ranked(it) }
+
+    // 30-12 (el usuario: «no sé si me gusta que cada vez que enfocas un título aparezca… quizá está bien para el top»)
+    @Test fun datosDelTituloSoloEnElTop10() = tv(real = true) { a, rows ->
         val info = a.findViewById<View>(R.id.tvInfo); val nombre = a.findViewById<TextView>(R.id.tvInfoTitle)
-        fun fila(p: Int) = rows.findViewHolderForAdapterPosition(p) as TvRowsAdapter.VH
-        assertFalse("con el banner a la vista no van", info.visibility == View.VISIBLE && info.alpha > 0f)
-        // «Continuar viendo» ya lleva todo escrito en la tarjeta: sin datos debajo y la fila siguiente en su lugar
-        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(700)
-        assertEquals(0f, fila(1).itemView.translationY, 0.5f)
-        assertFalse("sale en Continuar viendo", info.visibility == View.VISIBLE && info.alpha > 0f)
+        fun aLaVista() = info.visibility == View.VISIBLE && info.alpha > 0f
+        val t = top(rows); assertTrue("la fila Top 10 de prueba", t in 1 until rows.adapter!!.itemCount - 1)
+        assertFalse("con el banner a la vista no van", aLaVista())
+        for (p in 0 until t) {
+            tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
+            assertFalse("datos en la fila $p", aLaVista()); assertEquals(0f, fila(rows, p + 1).itemView.translationY, 0.5f)
+        }
         tecla(a, KeyEvent.KEYCODE_DPAD_DOWN)
         hasta("no salieron los datos") { info.visibility == View.VISIBLE && info.alpha == 1f }
         val c = (a.window.decorView.findFocus().getTag(R.id.poster) as dev.tvchile.app.phone.Card)
         hasta("no llegó la ficha") { a.findViewById<TextView>(R.id.tvInfoText).text.isNotEmpty() }
         assertEquals("el nombre latino de la ficha", Api.detailsCached(c.type, c.id)!!.title, nombre.text.toString())
         assertFalse("nunca con puntos suspensivos", a.findViewById<TextView>(R.id.tvInfoText).text.contains("…"))
-        // La fila de abajo se corrió lo justo: los datos no la tapan; la enfocada no se movió
         esperar(500)
-        assertEquals(0f, fila(1).itemView.translationY, 0.5f)
-        val abajo = fila(2).itemView
-        assertTrue("tapa la fila de abajo: ${info.bottom} ${abajo.top + abajo.translationY + rows.top}", info.bottom <= abajo.top + abajo.translationY + fila(2).title.top)
-        assertTrue("el título de la otra fila va más tenue", fila(2).title.alpha < fila(1).title.alpha)
-        // Arriba del todo vuelve el banner: sin datos y las filas en su lugar
-        tecla(a, KeyEvent.KEYCODE_DPAD_UP); tecla(a, KeyEvent.KEYCODE_DPAD_UP); esperar(900)
-        assertEquals(R.id.tvBanner, a.window.decorView.findFocus().id)
-        assertFalse(info.visibility == View.VISIBLE && info.alpha > 0f)
+        val abajo = fila(rows, t + 1).itemView
+        assertTrue("tapa la fila de abajo", info.bottom <= abajo.top + abajo.translationY + fila(rows, t + 1).title.top)
+        assertTrue("el título de la otra fila va más tenue", fila(rows, t + 1).title.alpha < fila(rows, t).title.alpha)
+        // Al pasar a la siguiente, los datos se van y nada queda corrido
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
+        assertFalse(aLaVista())
         for (i in 0 until rows.childCount) assertEquals(0f, rows.getChildAt(i).translationY, 0.5f)
+        a.onBackPressedDispatcher.onBackPressed(); esperar(900)
+        assertEquals(R.id.tvBanner, a.window.decorView.findFocus().id)
+        assertEquals("arriba del todo", 0, (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition())
+    }
+
+    /** Cuadro a cuadro (16 ms) con la flecha mantenida como un control de verdad (cada 50 ms desde los 400): cuánto se movió en cada uno. */
+    private fun mantener(a: Activity, code: Int, ms: Int, mirar: () -> Unit) {
+        // Un cuadro cada 16 ms del reloj (de fábrica Robolectric adelanta el reloj en cada cuadro que dibuja)
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+        val t0 = android.os.SystemClock.uptimeMillis(); var rep = 0
+        a.dispatchKeyEvent(KeyEvent(t0, t0, KeyEvent.ACTION_DOWN, code, 0)).let { if (!it) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus() }
+        while (true) {
+            val at = (android.os.SystemClock.uptimeMillis() - t0).toInt()
+            if (at > ms) break
+            while (400 + rep * 50 <= at) { rep++; if (!a.dispatchKeyEvent(KeyEvent(t0, t0 + 350 + rep * 50, KeyEvent.ACTION_DOWN, code, rep))) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus() }
+            loop.idleFor(java.time.Duration.ofMillis(16)); mirar()
+        }
+        a.dispatchKeyEvent(KeyEvent(t0, t0 + ms, KeyEvent.ACTION_UP, code, 0))
+        repeat(60) { loop.idleFor(java.time.Duration.ofMillis(16)) }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+    }
+
+    // 30-12 (el usuario: «imagina intentar navegar hacia abajo superrápido, seguro se pegaría o se vería feo»): las filas
+    // corren parejo (ni saltos de una fila ni frenadas), bajo un marco fijo, y al soltar el foco queda en su lugar
+    @Test fun flechaMantenidaCorreParejo() = tv(real = true) { a, rows ->
+        repeat(2) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(500) }
+        val alto = fila(rows, 1).itemView.height; val pasos = ArrayList<Int>(); var y = 0; var t = 0
+        val l = object : RecyclerView.OnScrollListener() { override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { y += dy } }
+        rows.addOnScrollListener(l); var antes = 0; var marcos = 0
+        mantener(a, KeyEvent.KEYCODE_DPAD_DOWN, 1300) { t += 16; if (t > 750) pasos += y - antes; antes = y; if (TvCardsAdapter.holding) marcos++ }
+        assertTrue("sin marco fijo ($marcos): $pasos", marcos > 20)
+        val max = pasos.max(); val min = pasos.min()
+        assertTrue("salta: $max px en un cuadro (fila de $alto): $pasos", max < alto / 2)
+        assertTrue("se detiene entre un paso y otro: $pasos", min > max / 4)
+        esperar(1200)
+        val f = a.window.decorView.findFocus()!!; val vh = rows.findContainingItemView(f)!!
+        assertEquals("la fila quedó fuera de su lugar", rows.paddingTop, vh.top)
+        assertTrue("bajó poco: ${rows.getChildAdapterPosition(vh)}", rows.getChildAdapterPosition(vh) >= 6 || rows.getChildAdapterPosition(vh) == rows.adapter!!.itemCount - 1)
+        assertFalse(TvCardsAdapter.holding); assertEquals("la tarjeta enfocada no creció", 1.1f, f.scaleX, 0.02f); assertNotNull(f.foreground)
+        rows.removeOnScrollListener(l)
+        // Una tecla al lado mientras aún se desliza vale en la fila a la que se iba
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)); loop.idleFor(java.time.Duration.ofMillis(16))
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)); loop.idleFor(java.time.Duration.ofMillis(16))
+        val aqui = rows.getChildAdapterPosition(vh) - 2
+        if (!a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus()
+        esperar(900)
+        assertEquals(aqui, rows.findContainingViewHolder(a.window.decorView.findFocus()!!)!!.bindingAdapterPosition)
+        assertFalse(TvCardsAdapter.holding)
+    }
+
+    @Test fun derechaMantenidaBajoUnMarcoFijo() = tv(real = true) { a, rows ->
+        repeat(2) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(500) }
+        var marcos = 0; var crecidas = 0
+        mantener(a, KeyEvent.KEYCODE_DPAD_RIGHT, 800) { if (TvCardsAdapter.holding) { marcos++; val f = a.window.decorView.findFocus(); if (f?.foreground != null) crecidas++ } }
+        esperar(1000)
+        val f = a.window.decorView.findFocus()!!
+        assertEquals("cambió de fila", 1, rows.findContainingViewHolder(f)!!.bindingAdapterPosition)
+        if (fila(rows, 1).list.adapter!!.itemCount > 12) assertTrue("sin marco fijo", marcos > 5)
+        assertEquals("anillos sueltos bajo el marco", 0, crecidas)
+        assertFalse(TvCardsAdapter.holding); assertNotNull(f.foreground); assertEquals(1.1f, f.scaleX, 0.02f)
     }
 
     @Test fun mantenerOkAbreElPanelDelTitulo() = tv { a, rows ->
@@ -128,8 +192,6 @@ class CatalogoNetflixTest {
         assertEquals(1, (rows.adapter as TvRowsAdapter).indexOf("Mi lista"))
         val fila = rows.findContainingItemView(a.window.decorView.findFocus())!!
         assertEquals("la fila enfocada no se movió", rows.paddingTop, fila.top); assertEquals(0f, fila.translationY, 0.5f)
-        val abajo = rows.findViewHolderForAdapterPosition(rows.getChildAdapterPosition(fila) + 1)!!.itemView
-        assertTrue("la de abajo sigue corrida", abajo.translationY > 0f)
     }
 
     @Test fun ultimaFilaTambienQuedaArriba() = tv { a, rows ->

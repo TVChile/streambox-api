@@ -5,14 +5,13 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="600dp" android:layout_height="300dp">
 
-    <!-- 16-12: el fondo, la imagen y los dos degradados juntos (bnArt): mientras la tira se desliza van en UNA capa de la
-         tarjeta gráfica por tarjeta (TvBanner.artLayers), así cada cuadro pega una imagen en vez de pintar cuatro a pantalla -->
-    <FrameLayout android:id="@+id/bnArt" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+    <!-- 30-12: apenas llega la imagen se arma UNA sola con sus dos degradados (BannerArt.bake) y se deja de dibujar lo de adentro -->
+    <dev.tvchile.app.tv.BannerArt android:id="@+id/bnArt" android:layout_width="match_parent" android:layout_height="match_parent">
         <dev.tvchile.app.tv.BiasImageView android:id="@+id/bnBack" android:layout_width="match_parent" android:layout_height="match_parent"
             android:contentDescription="@null"/>
         <View android:id="@+id/bnScrimL" android:layout_width="975dp" android:layout_height="match_parent"/>
         <View android:id="@+id/bnScrimB" android:layout_width="match_parent" android:layout_height="300dp" android:layout_gravity="bottom"/>
-    </FrameLayout>
+    </dev.tvchile.app.tv.BannerArt>
 
     <LinearLayout android:id="@+id/bnInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="top|start" android:gravity="center_vertical" android:orientation="vertical" android:layout_marginStart="30dp">
@@ -35,7 +34,4 @@
                 android:gravity="center_vertical" android:text="Reproducir" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:includeFontPadding="false"/>
         </LinearLayout>
     </LinearLayout>
-
-    <!-- Apagado de la tarjeta: la que se asoma a la derecha a medias; la que se va por la izquierda hasta el negro -->
-    <View android:id="@+id/bnDim" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:alpha="0"/>
 </FrameLayout>

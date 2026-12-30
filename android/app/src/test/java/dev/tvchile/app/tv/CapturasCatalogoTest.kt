@@ -142,4 +142,36 @@ class CapturasCatalogoTest {
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFicha() { guardar(abrir(dev.tvchile.app.phone.PhoneDetailActivity::class.java, Intent().putExtra("type", "movie").putExtra("id", "tt0170016"), dedo = true, seg = 7.0), "cel-6-ficha") }
+
+    // Video del Catálogo de la TV cuadro a cuadro (60 por segundo del reloj de la app, no del computador): muestra cómo es
+    // el movimiento. NO mide la velocidad en un equipo. Teclas como un control de verdad (mantenida: cada 50 ms desde los 400)
+    private fun video(name: String, segundos: Double, bajar: Int, teclas: List<Triple<Int, Int, Int>>) { // (cuándo ms, tecla, cuánto se mantiene ms)
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), dedo = false, seg = 7.0)
+        repeat(bajar) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, 1.2) }
+        val loop = shadowOf(Looper.getMainLooper()); val v = a.window.decorView
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+        val dir = File(out, name).apply { mkdirs() }; val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        fun manda(k: Int, rep: Int, at: Long) { if (!a.dispatchKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_DOWN, k, rep)))
+            (when (k) { KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT; KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT; else -> 0 }).takeIf { it != 0 }?.let { d -> v.findFocus()?.focusSearch(d)?.requestFocus(d) } }
+        val t0 = android.os.SystemClock.uptimeMillis(); val cola = teclas.flatMap { (t, k, m) -> listOf(Triple(t, k, 0)) + (0..((m - 400) / 50)).filter { m >= 400 }.map { Triple(t + 400 + it * 50, k, it + 1) } }.sortedBy { it.first }.toMutableList()
+        for (i in 0 until (segundos * 60).toInt()) {
+            val t = i * 1000 / 60
+            while (cola.isNotEmpty() && cola[0].first <= t) cola.removeAt(0).let { manda(it.second, it.third, t0 + it.first) }
+            loop.idleFor(java.time.Duration.ofMillis((t0 + (i + 1) * 1000L / 60 - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1)))
+            v.viewTreeObserver.dispatchOnPreDraw()
+            var done = false
+            PixelCopy.request(a.window, bmp, { done = true }, Handler(Looper.getMainLooper().let { android.os.HandlerThread("pc").apply { start() }.looper }))
+            val until = System.currentTimeMillis() + 4000
+            while (!done && System.currentTimeMillis() < until) Thread.sleep(2)
+            File(dir, "%05d.jpg".format(i)).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        }
+    }
+    private val abajo = KeyEvent.KEYCODE_DPAD_DOWN; private val arriba = KeyEvent.KEYCODE_DPAD_UP
+    private val der = KeyEvent.KEYCODE_DPAD_RIGHT; private val izq = KeyEvent.KEYCODE_DPAD_LEFT
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-tvdpi")
+    @Test fun videoCarrusel() = video("v1", 6.5, 0, listOf(Triple(500, der, 0), Triple(1700, der, 0), Triple(2900, der, 1500), Triple(5400, abajo, 0)))
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-tvdpi")
+    @Test fun videoAbajo() = video("v2", 6.5, 1, listOf(Triple(300, abajo, 0), Triple(1000, abajo, 0), Triple(1900, abajo, 1700), Triple(4600, arriba, 1300)))
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-tvdpi")
+    @Test fun videoDerecha() = video("v3", 6.0, 2, listOf(Triple(300, der, 0), Triple(800, der, 0), Triple(1300, der, 1500), Triple(3700, abajo, 0), Triple(4700, der, 0), Triple(5200, der, 0)))
 }

@@ -13,5 +13,6 @@
     <item name="posterBadge" type="id" /> <!-- 11-12: etiqueta «TOP 10» sobre un póster (buscador estilo Netflix) -->
     <!-- 30-12: fila «Top 10»: el número grande y la carátula dentro de la celda (TopCell) -->
     <item type="id" name="topRank"/>
+    <item type="id" name="cardPaint"/>
     <item type="id" name="topPoster"/>
 </resources>

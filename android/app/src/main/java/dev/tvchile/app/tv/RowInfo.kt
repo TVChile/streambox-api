@@ -14,6 +14,7 @@ import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.launch
 
 /**
+ * SOLO en la fila «Top 10» (30-12, pedido del usuario; no volver a ponerlo en las demás).
  * Los datos del título enfocado en el Catálogo de la TV, como Netflix (30-12, pedido del usuario: «haz lo más parecido a
  * Netflix, no solo en diseño sino de experiencia»): al recorrer las filas solo se veían carátulas (muchas en inglés) y había
  * que entrar a la ficha para saber qué era. Ahora, debajo de la fila enfocada, salen el nombre, «2026 [+13] 2 h 25 min
@@ -25,7 +26,7 @@ import kotlinx.coroutines.launch
  * instante; con la flecha mantenida no se arma nada. Consumo: 0 peticiones nuevas: usa las fichas que el Catálogo ya pide
  * juntas al enfocar una fila (Api.prefetchDetails).
  */
-class RowInfo(private val act: FragmentActivity, private val rows: RecyclerView) {
+class RowInfo(private val act: FragmentActivity, private val rows: RecyclerView, private val moving: () -> Boolean = { false }) {
     private val box: View = act.findViewById(R.id.tvInfo)
     private val title: TextView = act.findViewById(R.id.tvInfoTitle)
     private val meta: TextView = act.findViewById(R.id.tvInfoMeta)
@@ -87,10 +88,11 @@ class RowInfo(private val act: FragmentActivity, private val rows: RecyclerView)
     }
 
     /** El foco llegó a la tarjeta [c] de la fila [r]. */
-    fun focus(r: Int, c: Card) {
+    fun focus(r: Int, c: Card, top: Boolean) {
         val now = SystemClock.uptimeMillis(); val rapid = now - lastAt < RAPID_MS; lastAt = now
-        // «Continuar viendo» ya lleva escrito en la tarjeta el nombre y por dónde va
-        val g = if (c.wide || c.id.isEmpty()) 0 else tall
+        // 30-12 (el usuario: «no sé si me gusta que cada vez que enfocas un título aparezca el título y una descripción abajo…
+        // quizá está bien para el top»): solo en el «Top 10»; en las demás filas, las carátulas solas
+        val g = if (!top || c.id.isEmpty()) 0 else tall
         if (r != row || g != gap) { row = r; gap = g; placeAll(!rapid) }
         want = c.takeIf { g > 0 }
         if (g > 0) rows.findViewHolderForAdapterPosition(r)?.itemView?.height?.takeIf { it > 0 && it != rowH }?.let { rowH = it; settle() }
@@ -124,6 +126,7 @@ class RowInfo(private val act: FragmentActivity, private val rows: RecyclerView)
 
     private fun fill(c: Card, retry: Boolean = false) {
         if (want !== c || gone()) return
+        if (moving()) { ui.postDelayed({ fill(c, retry) }, 40); return } // la fila aún viene llegando: se montarían sobre las carátulas
         val d = Api.detailsCached(c.type, c.id)
         shownId = c.id; full = d != null
         title.text = d?.title?.takeIf { it.isNotBlank() } ?: c.title

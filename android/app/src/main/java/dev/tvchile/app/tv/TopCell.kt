@@ -74,6 +74,9 @@ object TopCell {
         cell.layoutParams?.let { lp -> if (lp.width != total) { lp.width = total; cell.layoutParams = lp } }
     }
 
+    /** Ancho de la celda entera (número + carátula de [w]x[h]). */
+    fun cellWidth(ctx: Context, rank: Int, w: Int, h: Int): Int { val nw = number(ctx, rank, (h * NUM_H).toInt()).width; return w + nw - (nw * OVER).toInt() }
+
     @Synchronized fun number(ctx: Context, n: Int, h: Int): Bitmap {
         val key = n.toLong() shl 32 or h.toLong()
         shared[key]?.get()?.let { return it }

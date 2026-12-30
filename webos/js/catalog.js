@@ -212,7 +212,6 @@ var Catalog = (function () {
   var focusedEl = null, liveTrack = null;
   function focusCard(first, instant) {
     var r = curRow(); if (!r) return;
-    var now = Date.now(), rapid = !first && now - lastStep < 150; lastStep = now;
     fillRow(r);
     var c = r.cards[r.idx];
     if (focusedEl) focusedEl.classList.remove('focus');
@@ -221,14 +220,42 @@ var Catalog = (function () {
     if (liveTrack !== r.track) { if (liveTrack) liveTrack.classList.remove('live'); liveTrack = r.track; liveTrack.classList.add('live'); }
     if (!c) return;
     if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
-    placeRow(r, rapid || instant);
+    placeRow(r, instant);
+    if (holdOn && !atSlot(r)) hold(false); // al final de la fila ya no hay más que correr: se mueve la tarjeta enfocada
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
-    placeRows(rapid || instant);
+    placeRows(instant);
+    placeFrame(r, c);
     infoFocus(r, c);
     loadNear();
     moreNear();
     clearTimeout(farT); farT = setTimeout(farNext, 1200);
     onCardFocus(c, first);
+  }
+
+  // ---------- moverse rápido (30-12, Android HoldFrame.kt; el usuario: «imagina navegar hacia abajo superrápido, seguro se
+  // pegaría o se vería feo») ----------
+  // Con pasos seguidos o la flecha mantenida las filas ya no saltan: corren parejo (cada paso redirige el movimiento desde
+  // donde va) bajo UN marco fijo; al detenerse, la tarjeta que quedó debajo toma el anillo y crece
+  var holdOn = false, holdT = null, repAt = 0, frame = $('catFrame');
+  function step(e, ms) { // false: esta repetición de la tecla se salta (el control manda ~20 por segundo)
+    var now = Date.now(), rapid = now - lastStep < 200;
+    if (e && e.repeat && now - repAt < ms) return false;
+    repAt = lastStep = now;
+    if (rapid) hold(true);
+    return true;
+  }
+  function hold(on) {
+    clearTimeout(holdT);
+    if (on) holdT = setTimeout(function () { hold(false); }, 230);
+    if (on !== holdOn) { holdOn = on; rowsBox.classList.toggle('hold', on); frame.className = ''; }
+  }
+  // ¿La tarjeta enfocada queda en el lugar fijo?
+  function atSlot(r) { var x = 0; for (var j = 0; j < r.idx; j++) x += widthOf(r, r.cards[j]) + GAP; return r.x === x; }
+  function placeFrame(r, c) {
+    if (!holdOn) return;
+    var w = c.wide ? WIDE_W : POSTER_W;
+    frame.style.width = w + 'px'; frame.style.left = (114 + (c.w || w) - w) + 'px';
+    frame.className = 'on' + (c.wide ? ' wide' : '');
   }
 
   // ---------- datos del título enfocado (30-12, como Netflix; Android RowInfo.kt) ----------
@@ -237,7 +264,7 @@ var Catalog = (function () {
   // fichas que ya se piden juntas al enfocar una fila. «Continuar viendo» ya lleva todo escrito en la tarjeta
   var ciBox = $('catInfo'), ciT = null, ciCard = null, ciFits = {}, ciCur = null, ciDown = [];
   function infoFocus(r, c) {
-    var on = zone === 'rows', gap = on && !c.wide && !!c.id;
+    var on = zone === 'rows', gap = on && !!r.ranked && !!c.id && !holdOn; // 30-12: solo en el «Top 10» (pedido del usuario)
     rowsIn.classList.toggle('nav', on);
     if (ciCur !== r.el) { if (ciCur) ciCur.classList.remove('cur'); ciCur = r.el; ciCur.classList.add('cur'); }
     var down = gap ? rows.slice(rowIdx + 1, rowIdx + 4).map(function (x) { return x.el; }) : [];
@@ -246,7 +273,8 @@ var Catalog = (function () {
     clearTimeout(ciT);
     if (gap && ciCard === c && ciBox.className === 'on full') return;
     ciBox.className = ''; ciCard = gap ? c : null;
-    if (gap) ciT = setTimeout(function () { infoFill(c, false); }, 130);
+    if (gap) ciT = setTimeout(function () { infoFill(c, false); }, 260); // con la fila ya en su lugar
+    else if (on && r.ranked && holdOn) ciT = setTimeout(function () { if (curCard() === c) infoFocus(r, c); }, 260);
   }
   function infoFill(c, retry) {
     if (ciCard !== c || zone !== 'rows') return;
@@ -353,7 +381,7 @@ var Catalog = (function () {
   function place(bc, instant) {
     var el = bc.el;
     el.className = 'bCard k' + bc.k + (instant ? ' instant' : '') + (bItems.length < 2 && bc.k !== 0 ? ' solo' : '') +
-      (bMs >= 700 ? ' slow' : bMs <= 240 ? ' held' : '');
+      (bMs >= 700 ? ' slow' : bMs <= 280 ? ' held' : '');
     if (instant) { void el.offsetWidth; el.classList.remove('instant'); }
   }
   function bMove(step, ms) {
@@ -605,7 +633,7 @@ var Catalog = (function () {
           zone = 'side'; sideFrom = 'banner'; Sidebar.enter();
         } else { bLeftAt = now; bLeftFrom = bIdx; bMove(-1, 420); }
       }
-      else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 240 : 420); }
+      else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 280 : 420); }
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
       else if (k === 'ok') bPlay();
@@ -617,10 +645,10 @@ var Catalog = (function () {
     if (!r) { if (k === 'left') { zone = 'side'; Sidebar.enter(); } else if (k === 'back') App.backHome(); return true; }
     if (k === 'left') {
       if (r.idx === 0) { zone = 'side'; sideFrom = 'rows'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
-      else { r.idx--; focusCard(); }
-    } else if (k === 'right') { if (r.idx < r.cards.length - 1) { r.idx++; focusCard(); } }
-    else if (k === 'down') { if (rowIdx < rows.length - 1) { rowIdx++; focusCard(); } }
-    else if (k === 'up') { if (rowIdx > 0) { rowIdx--; focusCard(); } else toBanner(); }
+      else if (step(e, 65)) { r.idx--; focusCard(); }
+    } else if (k === 'right') { if (r.idx < r.cards.length - 1) { if (step(e, 65)) { r.idx++; focusCard(); } } else if (!e.repeat) nudge(r.track.parentNode, 'nudgeX'); }
+    else if (k === 'down') { if (rowIdx < rows.length - 1) { if (step(e, 100)) { rowIdx++; focusCard(); } } else if (!e.repeat) nudge(rowsBox, 'nudgeY'); }
+    else if (k === 'up') { if (rowIdx > 0) { if (step(e, 100)) { rowIdx--; focusCard(); } } else toBanner(); }
     else if (k === 'ok') {
       var c = curCard(); if (!c || !c.id) return true;
       // 13-12 (Android 1.9.439): en «Continuar viendo», mantener OK abre el cuadro para quitar o cambiar de lugar
@@ -632,10 +660,13 @@ var Catalog = (function () {
     return true;
   }
 
+  // Golpecito contra el tope: se nota que no hay más
+  function nudge(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(function () { el.classList.remove(cls); }, 320); }
+
   // 11-12: arriba de la 1.ª fila, el banner (la fila queda en su lugar, sin tarjeta enfocada)
   function toBanner() {
     if (!bItems.length) return focusCard(false, true);
-    zone = 'banner'; rowIdx = 0; bTouch = Date.now();
+    zone = 'banner'; rowIdx = 0; bTouch = Date.now(); hold(false);
     focusCard(false); bSchedule();
   }
   function openDetail(c) { App.go('detail', { type: c.type, id: c.id }); }

@@ -413,6 +413,8 @@ anota aquí abajo y se avisa al usuario.
 
 ### Catálogo «como Netflix» (30-12, código listo, SIN publicar: falta que el usuario lo apruebe)
 
+30-12, 2.ª vuelta (sin publicar): los datos del título solo en el Top 10; con la flecha mantenida las filas corren parejo bajo un marco fijo (`hold`, `#catFrame` en `catalog.js`); banner con curva más suave y sin corte entre tarjetas; golpecito en los topes.
+
 Como Android (`TopCell.kt`, `RowInfo.kt`, `CwPanel.openTitle`): fila «Top 10» con números gigantes (`js/ranks.js`), datos del
 título enfocado debajo de su fila (`#catInfo`, `infoFocus`/`infoFill` en `js/catalog.js`; las 3 filas de abajo se corren 112 px
 con `.down`), mantener OK en cualquier título abre su panel (`titlePanel`; por eso la ficha se abre al SOLTAR OK, o a los

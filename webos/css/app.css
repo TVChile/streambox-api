@@ -295,7 +295,8 @@ body:not([data-section="live"]) #liveClock { display: none; }
 /* 1.11.69 (Android 1.9.516, demo «2»): la imagen sigue por detrás del título y del comienzo de las carátulas y ahí se apaga */
 #catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 562px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
 .bCard { position: absolute; left: 0; top: 0; width: 1116px; height: 562px; overflow: hidden; background: #000;
-  -webkit-transition: -webkit-transform .42s cubic-bezier(.25,.1,.25,1); transition: transform .42s cubic-bezier(.25,.1,.25,1); }
+  -webkit-transition: -webkit-transform .42s cubic-bezier(.2,.7,.2,1); transition: transform .5s cubic-bezier(.2,.7,.2,1);
+  -webkit-transition-duration: .5s; }
 .bCard.k-1 { -webkit-transform: translate3d(-1116px,0,0); transform: translate3d(-1116px,0,0); }
 .bCard.k0 { -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0); }
 .bCard.k1 { -webkit-transform: translate3d(1116px,0,0); transform: translate3d(1116px,0,0); }
@@ -306,14 +307,17 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .bScrimL { position: absolute; left: -1px; top: 0; bottom: 0; width: 971px; background: linear-gradient(to right, rgba(0,0,0,1.000) 0%, rgba(0,0,0,0.990) 5%, rgba(0,0,0,0.959) 10%, rgba(0,0,0,0.909) 15%, rgba(0,0,0,0.843) 20%, rgba(0,0,0,0.764) 25%, rgba(0,0,0,0.675) 30%, rgba(0,0,0,0.582) 35%, rgba(0,0,0,0.486) 40%, rgba(0,0,0,0.394) 45%, rgba(0,0,0,0.308) 50%, rgba(0,0,0,0.230) 55%, rgba(0,0,0,0.164) 60%, rgba(0,0,0,0.110) 65%, rgba(0,0,0,0.068) 70%, rgba(0,0,0,0.038) 75%, rgba(0,0,0,0.018) 80%, rgba(0,0,0,0.007) 85%, rgba(0,0,0,0.002) 90%, rgba(0,0,0,0.000) 95%, rgba(0,0,0,0.000) 100%); }
 .bScrimB { position: absolute; left: 0; right: 0; bottom: -1px; height: 294px; background: linear-gradient(to top, rgba(0,0,0,1.000) 0%, rgba(0,0,0,0.994) 5%, rgba(0,0,0,0.976) 10%, rgba(0,0,0,0.946) 15%, rgba(0,0,0,0.905) 20%, rgba(0,0,0,0.854) 25%, rgba(0,0,0,0.794) 30%, rgba(0,0,0,0.727) 35%, rgba(0,0,0,0.655) 40%, rgba(0,0,0,0.578) 45%, rgba(0,0,0,0.500) 50%, rgba(0,0,0,0.422) 55%, rgba(0,0,0,0.345) 60%, rgba(0,0,0,0.273) 65%, rgba(0,0,0,0.206) 70%, rgba(0,0,0,0.146) 75%, rgba(0,0,0,0.095) 80%, rgba(0,0,0,0.054) 85%, rgba(0,0,0,0.024) 90%, rgba(0,0,0,0.006) 95%, rgba(0,0,0,0.000) 100%); }
 .bDim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; opacity: 0;
-  -webkit-transition: opacity .42s cubic-bezier(.25,.1,.25,1); transition: opacity .42s cubic-bezier(.25,.1,.25,1); }
+  -webkit-transition: opacity .5s cubic-bezier(.2,.7,.2,1); transition: opacity .5s cubic-bezier(.2,.7,.2,1); }
+/* la que se va termina en negro suave por la derecha (sin corte recto contra la que entra) */
+.bCard::after { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 220px; opacity: 0; background: linear-gradient(to left, #000 0%, rgba(0,0,0,.85) 25%, rgba(0,0,0,.5) 50%, rgba(0,0,0,.15) 78%, transparent 100%); -webkit-transition: opacity .12s; transition: opacity .12s; }
+.bCard.k-1::after { opacity: 1; }
 .bCard.k-1 .bDim { opacity: 1; }
 .bCard.k1 .bDim, .bCard.k2 .bDim { opacity: .5; }
 .bInfo { position: absolute; left: 30px; top: 200px; width: 470px; -webkit-transform: translateY(-50%); transform: translateY(-50%); opacity: 0; -webkit-transition: opacity .2s; transition: opacity .2s; }
 .bCard.k0 .bInfo.ready, .bCard.k-1 .bInfo.ready { opacity: 1; }
 .bCard.k0 .bInfo.ready { -webkit-transition: opacity .25s .15s; transition: opacity .25s .15s; } /* aparece al llegar */
 .bCard.slow, .bCard.slow .bDim { -webkit-transition-duration: .7s; transition-duration: .7s; } /* el paso solo, cada 8 s */
-.bCard.held, .bCard.held .bDim { -webkit-transition-duration: .24s; transition-duration: .24s; } /* con la tecla mantenida */
+.bCard.held, .bCard.held .bDim { -webkit-transition-duration: .32s; transition-duration: .32s; } /* con la tecla mantenida */
 .bCard.instant, .bCard.instant .bDim, .bCard.instant .bInfo { -webkit-transition: none !important; transition: none !important; }
 .bLogo { display: block; max-width: 375px; max-height: 106px; }
 .bTitle { max-width: 460px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.17;
@@ -331,14 +335,25 @@ body:not([data-section="live"]) #liveClock { display: none; }
 
 #catRows { position: absolute; left: 84px; right: 0; top: 28px; bottom: 0; overflow: hidden;
   -webkit-transition: -webkit-transform .24s cubic-bezier(.2,.8,.3,1); transition: transform .24s cubic-bezier(.2,.8,.3,1); }
-#catRowsIn { -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
+#catRowsIn { -webkit-transition: -webkit-transform .3s cubic-bezier(.2,.75,.25,1); transition: transform .3s cubic-bezier(.2,.75,.25,1); }
 .cRow { position: relative; height: 343px; }
+/* 30-12: con la flecha mantenida las filas corren parejo bajo un marco fijo (catalog.js, hold) */
+.hold #catRowsIn, .hold .cTrack { -webkit-transition-duration: .34s; transition-duration: .34s; -webkit-transition-timing-function: cubic-bezier(.25,.45,.45,1); transition-timing-function: cubic-bezier(.25,.45,.45,1); }
+.hold .card.focus, .hold .card.top.focus .cBox { -webkit-transform: none !important; transform: none !important; }
+.hold .card.focus::after, .hold .card.top.focus .cBox::after { display: none !important; }
+#catFrame { position: absolute; left: 114px; top: 100px; width: 167px; height: 251px; box-sizing: border-box; border: 4px solid #fff; border-radius: 8px; -webkit-transform: scale(1.1); transform: scale(1.1); display: none; z-index: 6; }
+#catFrame.on { display: block; }
+#catFrame.wide { -webkit-transform: scale(1.06); transform: scale(1.06); }
+.nudgeX { -webkit-animation: nudgeX .3s ease-out; animation: nudgeX .3s ease-out; }
+.nudgeY { -webkit-animation: nudgeY .3s ease-out; animation: nudgeY .3s ease-out; }
+@-webkit-keyframes nudgeX { 28% { -webkit-transform: translateX(-14px); } } @keyframes nudgeX { 28% { transform: translateX(-14px); } }
+@-webkit-keyframes nudgeY { 28% { -webkit-transform: translateY(-14px); } } @keyframes nudgeY { 28% { transform: translateY(-14px); } }
 .cRowT { padding: 18px 28px 0; height: 48px; font-size: 25px; font-weight: 700; line-height: 30px; white-space: nowrap; }
 /* 13-12 (el usuario con foto: la tarjeta enfocada de «Continuar viendo» salía cortada a la izquierda): la ancha crece
    ~13 px por lado y el recorte quedaba a 8 px; ahora la franja parte 6 px antes (la tarjeta queda donde estaba) y deja
    14 px de aire; la tarjeta anterior termina 16 px antes, así que sigue sin asomarse */
 .cStrip { position: absolute; left: 16px; right: 0; top: 56px; height: 287px; padding: 16px 0 0 6px; overflow: hidden; }
-.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
+.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .28s cubic-bezier(.2,.75,.25,1); transition: transform .28s cubic-bezier(.2,.75,.25,1); }
 .cTrack.live { will-change: transform; } /* solo la fila enfocada en su propia capa */
 .card { position: relative; -webkit-box-flex: 0; flex: none; height: 251px; margin: 0 8px; border-radius: 8px; background: #15181c; overflow: hidden; }
 /* 09-12 (opción «A»): pósters de ancho fijo; la enfocada crece 10 % (transform: lo hace la tarjeta gráfica, la fila no se rearma) */

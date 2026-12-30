@@ -19,21 +19,64 @@ import dev.tvchile.app.phone.loadFade
 // Lista en la que lo enfocado queda siempre en el mismo lugar (al inicio), como en las plataformas de pago: la fila
 // se desliza por debajo del foco en vez de que el foco recorra la pantalla. Vale para las filas (vertical: la fila
 // enfocada siempre arriba, la siguiente asomándose) y para las tarjetas de cada fila (horizontal).
-// Con la tecla mantenida o toques muy seguidos, el movimiento es instantáneo (sin animación que se quede atrás).
+// 30-12: se mueve con un resorte que se puede redirigir (Spring): toques seguidos o la tecla mantenida siguen desde la
+// velocidad que traía, sin saltos ni frenadas entre un paso y otro.
 class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : LinearLayoutManager(ctx, orientation, false) {
     private var last = 0L
+    private var target = -1
+    private var spring: Spring? = null
+    private var dist = 0
+    private var startedAt = 0L
+    private val omega = if (orientation == VERTICAL) 17f else 19f
     /** 07-12: la fila del Catálogo con tarjetas que se abren se mueve sola (TvCardsAdapter.open): aquí no se desliza. */
     var manual = false
-    private companion object { val EASE = android.view.animation.DecelerateInterpolator(1.6f) }
+    var gliding = false
+        private set
+    /** Terminó de deslizarse. */
+    var onIdle: (() -> Unit)? = null
+
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         if (manual) return true
         val now = SystemClock.uptimeMillis(); val fast = now - last < 150; last = now
-        val lp = child.layoutParams as ViewGroup.MarginLayoutParams
-        val dx = if (orientation == HORIZONTAL) getDecoratedLeft(child) - lp.leftMargin - parent.paddingLeft else 0
-        val dy = if (orientation == VERTICAL) getDecoratedTop(child) - lp.topMargin - parent.paddingTop else 0
-        if (dx == 0 && dy == 0) return false
-        if (immediate || fast) { parent.stopScroll(); parent.scrollBy(dx, dy) } else parent.smoothScrollBy(dx, dy, EASE, 190)
-        return true
+        val pos = getPosition(child)
+        if (immediate) { val d = offsetOf(pos) ?: return false; parent.stopScroll(); move(d) { x, y -> parent.scrollBy(x, y) }; return d != 0 }
+        return glideTo(parent, pos, fast)
+    }
+
+    private inline fun move(d: Int, f: (Int, Int) -> Unit) = if (orientation == VERTICAL) f(0, d) else f(d, 0)
+
+    /** Cuánto falta para que [pos] quede en el lugar fijo (si aún no está armada, según el tamaño de las que se ven). */
+    fun offsetOf(pos: Int): Int? {
+        fun edge(v: View): Int { val m = v.layoutParams as ViewGroup.MarginLayoutParams; return if (orientation == VERTICAL) getDecoratedTop(v) - m.topMargin - paddingTop else getDecoratedLeft(v) - m.leftMargin - paddingLeft }
+        findViewByPosition(pos)?.let { return edge(it) }
+        val ref = getChildAt(0) ?: return null
+        val m = ref.layoutParams as ViewGroup.MarginLayoutParams
+        val size = if (orientation == VERTICAL) ref.height + m.topMargin + m.bottomMargin else ref.width + m.leftMargin + m.rightMargin
+        return edge(ref) + (pos - getPosition(ref)) * size
+    }
+
+    /** Desliza hasta que [pos] quede en el lugar fijo. [flow]: viene de una seguidilla de pasos (conserva la velocidad). */
+    fun glideTo(rv: RecyclerView, pos: Int, flow: Boolean): Boolean {
+        if (gliding && target == pos) return true
+        val d = offsetOf(pos) ?: return false
+        val dir = if (d > 0) 1 else -1
+        if (d == 0 || !(if (orientation == VERTICAL) rv.canScrollVertically(dir) else rv.canScrollHorizontally(dir))) { if (gliding) rv.stopScroll(); return false }
+        val now = SystemClock.uptimeMillis()
+        var u = spring?.takeIf { gliding }?.let { it.speed((now - startedAt) / 1000f) * dist / d } ?: 0f
+        if (!flow || !gliding) u = maxOf(u, Spring.KICK * omega)
+        val s = Spring(omega, u)
+        spring = s; dist = d; startedAt = now; target = pos
+        move(d) { x, y -> rv.smoothScrollBy(x, y, s, s.ms) }
+        gliding = rv.scrollState == RecyclerView.SCROLL_STATE_SETTLING
+        return gliding
+    }
+
+    override fun onScrollStateChanged(state: Int) {
+        super.onScrollStateChanged(state)
+        if (state == RecyclerView.SCROLL_STATE_SETTLING) return
+        val was = gliding
+        gliding = false; spring = null; target = -1
+        if (was) onIdle?.invoke()
     }
 }
 
@@ -108,6 +151,17 @@ class TvCardsAdapter(
         // 1.9.287 (optimización extrema): las escuchas de foco y de clic se arman UNA vez por tarjeta (antes, dos objetos
         // nuevos cada vez que una tarjeta aparecía al deslizar); leen la tarjeta que se le pintó (guardada en la vista, como antes la capturaba cada escucha)
         val lift = ctx.dp(lift).toFloat()
+        // El realce de la tarjeta: crece y toma el anillo blanco
+        val paint: (Boolean) -> Unit = { has ->
+            // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
+            val sc = if (viewType == 1 && focusScale > FOCUS_SCALE) 1.06f else focusScale
+            // 10-12: sin capa aparte (withLayer): para un póster (una imagen y el anillo) armar y soltar una capa de la
+            // tarjeta gráfica en cada flecha (dos tarjetas por paso) cuesta más que dibujarlo directo agrandado
+            box.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
+            box.foreground = if (has) (if (radius > 0) ringOf(ctx, radius) else focusRing(ctx)) else null
+            box.elevation = if (has) lift else 0f
+        }
+        v.setTag(R.id.cardPaint, paint)
         v.setOnFocusChangeListener { _, has ->
             val c = v.getTag(R.id.poster) as? Card ?: return@setOnFocusChangeListener
             if (viewType == 2 && vh is Poster) {
@@ -117,16 +171,14 @@ class TvCardsAdapter(
                 if (has) { a.open(vh); onFocus(c) } else v.post { if (a.openId == c.id && !v.hasFocus()) a.closeNow() }
                 return@setOnFocusChangeListener
             }
-            // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
-            val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
-            // 10-12: sin capa aparte (withLayer): para un póster (una imagen y el anillo) armar y soltar una capa de la
-            // tarjeta gráfica en cada flecha (dos tarjetas por paso) cuesta más que dibujarlo directo agrandado
-            box.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
-            box.foreground = if (has) (if (radius > 0) ringOf(ctx, radius) else focusRing(ctx)) else null
-            box.elevation = if (has) lift else 0f
+            if (!holding) paint(has) // con la flecha mantenida el marco va fijo (HoldFrame)
             if (has) onFocus(c)
         }
-        v.setOnClickListener { if (moving == null) (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
+        v.setOnClickListener { if (moving == null) (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) {
+            // 30-12: el OK se siente: la tarjeta se hunde un instante
+            if (viewType != 2) box.animate().scaleX(0.97f).scaleY(0.97f).setDuration(70).withEndAction { if (!holding) paint(v.hasFocus()) }.start()
+            onClick(c)
+        } } }
         // Mantener OK en la TV también llega aquí (Android lo convierte en «toque largo»); soltar después no abre la ficha
         onLong?.let { f -> v.setOnLongClickListener { if (moving != null) return@setOnLongClickListener true; (v.getTag(R.id.poster) as? Card)?.takeIf { it.id.isNotEmpty() }?.let { c -> f(c); true } ?: false } }
         return vh
@@ -398,6 +450,8 @@ class TvCardsAdapter(
 
     companion object {
         const val FOCUS_SCALE = 1.08f
+        /** Corriendo con la flecha mantenida: ninguna tarjeta crece ni lleva anillo (HoldFrame). */
+        @JvmStatic var holding = false
 
         /** Lo mismo que res/layout/item_poster.xml, armado por código (10-12: varias veces más rápido que leer el XML
          *  en una TV box lenta). El tamaño y los márgenes los pone onCreateViewHolder, como con el XML. */
@@ -492,6 +546,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     fun titleAt(pos: Int): String? = rows.getOrNull(pos)?.title
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }
     fun cardIndex(row: Int, id: String): Int = rows.getOrNull(row)?.cards?.indexOfFirst { it.id == id } ?: -1
+    fun ranked(row: Int) = rows.getOrNull(row)?.ranked == true
     fun cardCount(row: Int): Int = rows.getOrNull(row)?.cards?.size ?: 0
     fun cardsAt(row: Int): List<Card> = rows.getOrNull(row)?.cards ?: emptyList()
     // 08-12: la tarjeta en que quedó cada fila (por su título): al volver a esa fila con arriba/abajo se va a esa
@@ -558,7 +613,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // sin animación). Cambiar el ancho de dos tarjetas en cada paso obligaba a rearmar la fila entera; ahora un paso es
     // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
     private fun cardsAdapter(cards: List<Card>, long: ((Card) -> Unit)? = null, ranked: Boolean = false) =
-        TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
+        TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = GAP_H, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
             radius = CATALOG_RADIUS, onLong = long, ranked = ranked) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
 
     override fun onViewRecycled(holder: VH) {
@@ -583,6 +638,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         const val CATALOG_RADIUS = 8
         val cardTall get() = when (look) { "A" -> 150; "B" -> 165; else -> base }
         const val ROW_TOP = 22
+        const val GAP_H = 8
         const val TITLE_GAP = 8
         const val LIST_TOP = 16
         const val LIST_BOTTOM = 20
