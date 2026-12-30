@@ -189,7 +189,8 @@ visto, lo empezado (está en Continuar viendo) ni lo descartado**, solo lo que s
   gustos, lo del día en un orden propio (lo ya mostrado, atrás).
 - **Elegidos para <nombre>** («para ti» en Casa y sin familia; con variedad: repetir fuente o tema resta un poco; cada 5.º lugar algo popular que no choca con
   sus gustos, para descubrir, otro cada día), **Porque viste <título>** (3), **<Tema> para ti** (2), **<Tema> y <tema>
-  para ti**, **Sigue la saga**, **Nuevos para ti**, **Más de <persona>**, **Volver a ver** (lo que le encantó hace más
+  para ti**, **Sigue la saga** (las partes que le faltan de lo que vio; si son menos de 8 se llena con sagas enteras de su gusto y se
+  llama «Sagas para maratonear»; con menos de 8 en total no sale), **Nuevos para ti**, **Más de <persona>**, **Volver a ver** (lo que le encantó hace más
   de un mes), **Porque agregaste <título> a Mi lista**.
 - **Las filas de siempre en su orden**: sus temas suben, los que no le gustan bajan; **dentro de cada fila lo suyo
   primero, lo ya mostrado más atrás y lo ya visto al final**. El Top 10 queda en su orden.

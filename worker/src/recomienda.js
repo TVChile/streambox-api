@@ -47,10 +47,11 @@ import { withEdits } from './edits.js';
 const DAY = 24 * 3600 * 1000;
 const decay = (ageDays, half) => Math.pow(0.5, Math.max(0, ageDays) / half);
 const ROW = 30; // títulos por fila personal
-const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Sigue la saga» y «Volver a ver»)
+const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Volver a ver»)
+const SAGA_MAX = 8; // partes de una misma saga en «Sigue la saga»
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 6; // (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 7; // (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const IMP_MAX = 320; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
@@ -560,17 +561,48 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     if (items.length >= MIN_PERSONAL) porque.push({ id: `porque~${src.k}`, type: '', title: `Porque viste ${src.h.n}`, items });
   }
 
-  // «Sigue la saga»: la parte siguiente de lo que terminó (películas)
+  // «Sigue la saga» (30-12, el usuario con foto: salía con UN solo título): las partes que le faltan de las sagas que ha
+  // visto (primero las que siguen a la que vio, después las anteriores) y, si no alcanzan a llenar la fila, sagas enteras
+  // de lo que le gusta, en orden de estreno. Con menos de 8 títulos la fila no sale
   const saga = [];
   const seenSaga = new Set();
-  for (const src of sources) {
-    if (src.k.startsWith('series:') || (src.h.mc || 0) < 0.85) continue;
-    const n0 = norm(src.h.n || '');
-    for (const it of relOf(src.k)) {
-      const sameName = n0.length >= 3 && norm(it.title).startsWith(n0.split(' ').slice(0, 2).join(' '));
-      if ((it.saga || sameName) && notOut(it) && (!src.h.y || !it.year || it.year >= src.h.y) && !seenSaga.has(keyOf(it))) {
-        seenSaga.add(keyOf(it));
-        saga.push(okMap.get(keyOf(it)));
+  const putSaga = (it) => { if (it && !seenSaga.has(keyOf(it))) { seenSaga.add(keyOf(it)); saga.push(it); } };
+  const isMovie = (k) => k.startsWith('movie:');
+  const follow = (k, h, list, get) => {
+    const n0 = norm(h.n || '');
+    const words = n0.split(' ');
+    const head = words.slice(0, /^(el|la|los|las|un|una|the)$/.test(words[0]) ? 3 : 2).join(' ');
+    const parts = list
+      .filter((it) => it.type === 'movie' && (it.saga || (n0.length >= 3 && (h.mc || 0) >= 0.85 && norm(it.title).startsWith(head))))
+      .map(get).filter(Boolean)
+      .sort((x, y) => (x.year || 9999) - (y.year || 9999));
+    const after = parts.filter((it) => !h.y || !it.year || it.year >= h.y);
+    for (const it of [...after, ...parts.filter((x) => !after.includes(x))].slice(0, SAGA_MAX)) putSaga(it);
+  };
+  const known = (it) => (notOut(it) ? okMap.get(keyOf(it)) : null);
+  for (const src of sources) if (isMovie(src.k)) follow(src.k, src.h, relOf(src.k), known);
+  let sagaTitle = 'Sigue la saga';
+  if (personal && saga.length < ROW) {
+    // 1 lectura: las sugerencias guardadas de otras películas que vio (hasta 30) y de las que mejor le calzan (hasta 60)
+    const older = t.scored.filter((x) => x.a > 0 && isMovie(x.k) && !sources.includes(x)).sort((x, y) => y.recent - x.recent).slice(0, 30);
+    const liked = ranked.filter((e) => e.item.type === 'movie').slice(0, 60);
+    // D1 entrega solo las partes de la saga de cada una (la lista entera serían ~600 KB de JSON que leer aquí)
+    const keys = [...new Set([...older.map((x) => x.k), ...liked.map((e) => keyOf(e.item))])];
+    const { results = [] } = keys.length ? await c.db
+      .prepare(`SELECT key, (SELECT json_group_array(json(j.value)) FROM json_each(kv.value, '$.cands') j WHERE json_extract(j.value, '$.saga') = 1) AS parts FROM kv WHERE key IN (${keys.map(() => '?').join(',')})`)
+      .bind(...keys.map((k) => `related3:${k}`)).all()
+      .catch((e) => { console.error('[recomienda] saga', e.message); return { results: [] }; }) : {};
+    const lists = new Map(results.map((r) => [r.key.slice(9), JSON.parse(r.parts || '[]').filter((it) => it.type === 'movie' && it.poster && !out.has(keyOf(it)))]));
+    const okMore = new Map((await playable(c, uniq([...lists.values()].flat()).map(pick), disabled)).map((i) => [keyOf(i), i]));
+    const get = (it) => okMore.get(keyOf(it)) || null;
+    for (const x of older) follow(x.k, x.h, lists.get(x.k) || [], get);
+    if (saga.length < MIN_PERSONAL) {
+      for (const e of liked) {
+        if (saga.length >= ROW) break;
+        const parts = (lists.get(keyOf(e.item)) || []).map(get).filter(Boolean);
+        if (!parts.length || seenSaga.has(keyOf(e.item))) continue;
+        for (const it of [e.item, ...parts].sort((x, y) => (x.year || 9999) - (y.year || 9999)).slice(0, SAGA_MAX)) putSaga(it);
+        sagaTitle = 'Sagas para maratonear';
       }
     }
   }
@@ -696,7 +728,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   if (porque[0]) rows.push(porque[0]);
   const inserts = [];
   if (gustos[0]) inserts.push(gustos[0]);
-  if (saga.length >= 1) inserts.push({ id: 'saga~parati', type: '', title: 'Sigue la saga', items: saga.slice(0, ROW) });
+  if (saga.length >= MIN_PERSONAL) inserts.push({ id: 'saga~parati', type: '', title: sagaTitle, items: saga.slice(0, ROW) });
   if (porque[1]) inserts.push(porque[1]);
   if (nuevos.length >= MIN_PERSONAL) inserts.push({ id: 'nuevos~parati', type: '', title: 'Estrenos que te van a gustar', items: nuevos });
   if (gustos[1]) inserts.push(gustos[1]);
@@ -720,14 +752,15 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   // al comienzo de otra. En las filas personales se quita (si la fila sigue con lo suficiente); en las de siempre se
   // pasa al final. El Top 10 y Mi fuente quedan como están. 0 lecturas: solo reordena lo ya armado
   const seenTop = new Set();
-  const own = /^(parati|porque|porquelista|saga|nuevos~parati|masde|volver)/;
+  const own = /^(parati|porque|porquelista|nuevos~parati|masde|volver)/;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (!r?.items?.length || /^mifuente~/.test(r.id)) continue;
-    if (r.id !== 'top10~hoy' && r.id !== 'destacados~hoy' && seenTop.size) {
+    // Las sagas tampoco se tocan: quitarles una parte ya vista arriba las dejaba cojas (30-12: quedaba UN título)
+    if (r.id !== 'top10~hoy' && r.id !== 'destacados~hoy' && r.id !== 'saga~parati' && seenTop.size) {
       const fresh = r.items.filter((it) => !seenTop.has(keyOf(it)));
       const dup = r.items.filter((it) => seenTop.has(keyOf(it)));
-      const min = /^(saga|volver)/.test(r.id) ? 1 : MIN_PERSONAL;
+      const min = /^volver/.test(r.id) ? 1 : MIN_PERSONAL;
       if (own.test(r.id) && fresh.length >= min) rows[i] = { ...r, items: fresh };
       else if (dup.length) rows[i] = { ...r, items: [...fresh, ...dup] };
     }
