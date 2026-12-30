@@ -267,8 +267,32 @@ class LatinMixTest {
     }
     /** Encontrada mientras se miraba la ficha: al tocar Reproducir se parte de una con ella (sin pedir nada a la API). */
     @Test fun parteDeUnaConLaMejorImagen() = deUna(0)
-    /** Se tocó Reproducir antes de que terminara de calzarla: se la espera y parte igual de una con ella (30-12). */
+    /** Se tocó Reproducir con la copia ya calzada pero sin terminar de dejarla lista: se la espera y parte igual de una con ella (30-12). */
     @Test fun seEsperaALaMejorImagen() = deUna(1_500)
+    /** 30-12 (el usuario: «que parta lo más rápido posible, idealmente instantánea»): si la mejor imagen todavía se está buscando
+     *  o calzando, NO se espera: parte la latina al instante (antes, hasta 6 s con la pantalla de carga) y no cambia a mitad. */
+    @Test fun sinCalzarNoSeEspera() {
+        var port = 0
+        val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else if (path.contains("/play")) send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/lat/lista.m3u8").put("contentType", "application/vnd.apple.mpegurl").put("source", "Latina").put("sourceId", "latina").put("attempt", 0).put("remaining", 0).toString().toByteArray()) else send(out, s, "application/json", "{}".toByteArray()) }
+        port = srv.port
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders()
+            shadowOf(ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, true))
+            val lat = MixPrep.Latin("http://127.0.0.1:$port/lat/lista.m3u8", emptyMap(), "UA", null, "Latina", "latina")
+            // La copia mejor «se sigue buscando» (termina recién en 20 s y todavía no calzó)
+            MixPrep.put("/movies/tt0133093", MixPrep.Got(lat, "http://127.0.0.1:$port/en/lista.m3u8", emptyMap(), "UA", "VidNest", 1080, 900, ""), 20_000, calzada = false)
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/movies/tt0133093").put("title", "Matrix")
+            val t0 = System.currentTimeMillis()
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper()); val t = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < t && f(act, "link") == null) { loop.idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(20) }
+            val ms = System.currentTimeMillis() - t0
+            assertTrue("no tuvo enlace", f(act, "link") != null)
+            assertTrue("esperó a la mejor imagen que aún no calzaba ($ms ms)", ms < 4_000)
+            assertTrue("partió con la mejor imagen sin calzar", g(f(act, "link")!!, "mix") == null)
+            c.pause().stop().destroy()
+        } finally { MixPrep.forget("/movies/tt0133093"); srv.close() }
+    }
     private fun deUna(tarda: Long) {
         var port = 0
         val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }

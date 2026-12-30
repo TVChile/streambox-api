@@ -167,7 +167,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
-        private const val MIX_WAIT_MS = 6_000L // al tocar Reproducir, cuánto se espera a la mejor imagen que se viene buscando desde la ficha
+        private const val MIX_WAIT_MS = 3_000L // al tocar Reproducir, cuánto se espera a la mejor imagen ya calzada (30-12: antes 6 s y aunque no hubiera calzado)
         private const val SIDE_LEAD_MS = 10_000L // a cuánto de aquí se hace el relevo de la imagen
         private const val SIDE_FULL_MS = 8_000L // lo que debe tener guardado la copia nueva para tomarlo
         private const val SIDE_MAX_MS = 150_000L
@@ -693,8 +693,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (mixOk) MixPrep.ready(itemKey())?.let { return withMix(it) }
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
-            // 30-12 (el usuario: «yo esperaba que ya se abra con la calidad buena, no que después cambie»): si la mejor imagen se está
-            // buscando, se la espera un poco con la pantalla de carga; si no alcanza, parte la latina y NO se cambia a mitad
+            // 30-12 (el usuario: «yo esperaba que ya se abra con la calidad buena, no que después cambie»): si la mejor imagen ya calzó,
+            // se la espera un poco con la pantalla de carga; si no (o no alcanza), parte la latina al instante y NO se cambia a mitad
             if (mixOk) MixPrep.await(itemKey(), MIX_WAIT_MS)?.let { return withMix(it) }
             // 1.9.189: si no hay uno recién preparado, el último enlace que se vio bien (salir y volver a entrar: al instante)
             val ready = Prep.take(itemKey())?.also { tVia = "preparado" } ?: Prep.lastGood(this, itemKey())?.also { tVia = "guardado" }
@@ -703,7 +703,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // resto (solo debajo de Mi fuente y NetMirror). Si lo preparado es de MENOR prioridad y es una PELÍCULA que no
             // está fijada a mano, NO se usa directo: se corre la carrera (que SÍ incluye CineCalidad) y el enlace ya
             // preparado se inyecta en ella (runRaceInner): gana al instante solo si CineCalidad no tiene la película
-            val ccMayOutrank = ready != null && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
+            // 30-12 (el usuario: «que parta lo más rápido posible»): lo que ya se VIO bien hace poco (salir y volver a entrar) no
+            // vuelve a esperar la carrera por CineCalidad: cuando se vio, ya ganó (1.9.333: «lo que se vio bien manda»). Antes cada
+            // vuelta a una película pasaba por la API y la carrera (1,5–8 s) aunque el enlace estuviera listo
+            val ccMayOutrank = ready != null && tVia != "guardado" && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
                 ready.sourceId != "mifuente" && ready.sourceId != "netmirror" && ready.sourceId != "cinecalidad" &&
                 !CineCalidad.windowUnlikely() && // 25-12: en este equipo Filemoon no viene entregando el video: no se la espera
                 "cinecalidad" !in SourceMemory.skipped(this, itemKey()) && // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
@@ -1509,7 +1512,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
         speedUrl = if (vod && l.url.startsWith("http")) l.url else null
-        abrState = FastAbr.State()
+        abrState = FastAbr.State().also { it.startFirst = !(again && keptBps > 0) }
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         if (aside == null) { readAhead?.stop(); FileParts.clearAll() } // lo que venía en camino del video anterior no le quita internet a este
         if (aside == null) VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet

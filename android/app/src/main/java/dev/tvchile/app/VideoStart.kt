@@ -43,6 +43,10 @@ object VideoStart {
     @Volatile private var cache: SimpleCache? = null
     // Listas m3u8 ya guardadas, para avisarle al adelantador de trozos del reproductor (HlsPrefetcher)
     private val lists = ConcurrentHashMap<String, MutableMap<String, String>>()
+    // 30-12: la calidad (lista de trozos) que se dejó guardada de cada enlace: el reproductor parte en esa (MasterTrim), aunque
+    // entretanto haya cambiado lo que se sabe de la velocidad del servidor
+    private val startVariants = ConcurrentHashMap<String, String>()
+    fun startVariant(url: String): String? = startVariants[url]
 
     // 1.9.207 (pedido del usuario 18-11: «como YouTube… incluso puede cargar todo el video»): el tamaño del caché
     // depende del espacio libre del equipo: 600 MB siempre y, si hay lugar, la mitad de lo libre que pase de 2 GB,
@@ -92,10 +96,9 @@ object VideoStart {
         override fun open(dataSpec: DataSpec): Long {
             // 1.9.274: si el adelanto ya está bajando este trozo, se espera (máx. 30 s) y se lee del disco
             dataSpec.uri.toString().let { u -> dev.tvchile.app.ReadAhead.awaitIfFetching(u, 30_000) { got(u) } }
-            // 1.9.278: si el comienzo guardado está bajando esta misma lista, se espera (máx. 8 s) en vez de pedirla aparte
-            awaitPrecacheList(dataSpec.uri.toString(), 8_000)
-            // 22-11: si el arranque en paralelo (kickstart) está bajando esto mismo, se espera y se lee del disco
-            kick[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+            // 22-11 / 30-12: si el comienzo guardado (al abrir la ficha) o el arranque en paralelo está bajando esto mismo (lista,
+            // clave o trozo), se espera (máx. 6 s) y se lee del disco, en vez de pedirlo aparte por otra conexión
+            if (dataSpec.position == 0L) inflight[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
             return inner.open(dataSpec)
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
@@ -136,16 +139,23 @@ object VideoStart {
     private val precacheGen = java.util.concurrent.atomic.AtomicInteger()
     @Volatile private var activeWriter: CacheWriter? = null
     // 1.9.278: una LISTA (m3u8) que se está bajando NO se corta: es chica y el reproductor la necesita igual (antes se cortaba y
-    // el reproductor volvía a pedirla desde cero: un viaje más a un servidor lento). Los trozos de video sí se cortan
-    @Volatile private var activeUri: String? = null
-    @Volatile private var activeIsList = false
-    private val listLock = Object()
-    fun stopPrecache() { precacheGen.incrementAndGet(); if (!activeIsList) activeWriter?.cancel() }
-    private fun awaitPrecacheList(uri: String, maxMs: Long) {
-        if (!activeIsList || activeUri != uri) return
-        val until = System.currentTimeMillis() + maxMs
-        synchronized(listLock) { while (activeIsList && activeUri == uri && System.currentTimeMillis() < until) runCatching { listLock.wait(100) } }
-    }
+    // el reproductor volvía a pedirla desde cero: un viaje más a un servidor lento).
+    // 30-12 (el usuario: «que parta lo más rápido posible, idealmente instantánea»): tampoco lo ESENCIAL para partir (las listas,
+    // la clave y el PRIMER trozo del video y del audio): si se tocaba Reproducir con el primer trozo a medio bajar, se tiraba y
+    // el reproductor lo pedía de nuevo desde cero. Ahora el reproductor lo espera y lo lee del disco (`inflight`). Lo que sigue
+    // (completar ~10 s) sí se corta: el reproductor tiene todo el internet
+    @Volatile private var activeEssential = false
+    fun stopPrecache() { precacheGen.incrementAndGet(); if (!activeEssential) activeWriter?.cancel() }
+
+    // Lo que se está bajando AHORA al disco desde el comienzo guardado o el arranque en paralelo (dirección → aviso de que
+    // terminó). El reproductor, si llega a algo de aquí, lo espera y lo lee del disco; y ninguno de los dos pide lo que el otro
+    // ya está bajando (30-12: antes el arranque y el reproductor pedían a la vez la lista principal y la del video, cada uno
+    // por su conexión nueva: medio segundo a un segundo más con un servidor de Europa)
+    private val inflight = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+    private fun reserve(uri: String): java.util.concurrent.CountDownLatch? =
+        java.util.concurrent.CountDownLatch(1).takeIf { inflight.putIfAbsent(uri, it) == null }
+    private fun release(uri: String, latch: java.util.concurrent.CountDownLatch?) { if (latch != null) { inflight.remove(uri, latch); latch.countDown() } }
+    private fun awaitInflight(uri: String, ms: Long) { inflight[uri]?.let { runCatching { it.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS) } } }
 
     // ---------- Arranque en paralelo (22-11, el usuario: «optimización EXTREMA, sin afectar el funcionamiento»; eligió
     // «pedidos en paralelo») ----------
@@ -159,7 +169,7 @@ object VideoStart {
     // 1.9.287: el reproductor espera lo que viene en camino como mucho 6 s (antes 10): con «Niña Viuda» (videoapi.la) esperó
     // 10 s a una conexión que goteaba y recién ahí pidió el trozo él mismo (19 s hasta la imagen)
     private const val KICK_WAIT_MS = 6_000L
-    private val kick = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+    private const val FIRST_PART = 256L * 1024 // el primer pedazo de un trozo (como ParallelHttpDataSource.FIRST_CHUNK)
     private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("arranque-video", android.os.Process.THREAD_PRIORITY_DEFAULT))
     // 1.9.287: las partes de cada trozo (las baja ParallelHttpDataSource, con pedido de respaldo si una se cuelga)
     private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6, Bg.factory("arranque-parte", android.os.Process.THREAD_PRIORITY_DEFAULT))
@@ -181,25 +191,26 @@ object VideoStart {
         // UNA conexión sin respaldo y el reproductor quedaba esperando ese trozo lento. Las listas van por la conexión normal
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(
             androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource()) })
-        // Registra el pedido ANTES de lanzarlo (así el reproductor sabe que viene) y lo baja en otro hilo
-        // 12-12: las LISTAS van comprimidas (gzip), como las pide el reproductor (listSpec)
-        fun fetch(uri: String, list: Boolean = false): java.util.concurrent.Future<*>? {
-            if (fullyCached(ctx, uri) || kick.containsKey(uri)) return null
-            val latch = java.util.concurrent.CountDownLatch(1)
-            if (kick.putIfAbsent(uri, latch) != null) return null
-            return runCatching { kickPool.submit {
-                try { CacheWriter(ds.createDataSource(), if (list) listSpec(uri) else DataSpec(Uri.parse(uri)), null, null).cache() }
-                catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
-                finally { kick.remove(uri, latch); latch.countDown() }
-            } }.onFailure { kick.remove(uri, latch); latch.countDown() }.getOrNull()
+        // Baja [uri] al disco (ya reservada por quien llama) y avisa al terminar. 12-12: las LISTAS van comprimidas (gzip),
+        // como las pide el reproductor (listSpec). [len]: solo el comienzo (el primer pedazo de un trozo)
+        fun download(uri: String, latch: java.util.concurrent.CountDownLatch?, list: Boolean = false, len: Long = -1) {
+            if (latch == null) return
+            try { CacheWriter(ds.createDataSource(), if (list) listSpec(uri) else DataSpec.Builder().setUri(Uri.parse(uri)).setLength(len).build(), null, null).cache() }
+            catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
+            finally { release(uri, latch) }
+        }
+        // 30-12: lo reservado se baja en otro hilo. Nadie en estos hilos espera a otro de ellos (con 4 hilos, esperar adentro
+        // podía trabarlos a todos y dejar al reproductor esperando 6 s algo que nunca partía)
+        fun submit(uri: String, latch: java.util.concurrent.CountDownLatch?, list: Boolean = false, len: Long = -1) {
+            if (latch == null) return
+            runCatching { kickPool.execute { download(uri, latch, list, len) } }.onFailure { release(uri, latch) }
         }
         fun read(uri: String): String? = runCatching {
             DataSourceInputStream(ds.createDataSource(), listSpec(uri)).use { it.readBytes() }.toString(Charsets.UTF_8)
         }.getOrNull()
-        fun join(vararg fs: java.util.concurrent.Future<*>?) = fs.forEach { f -> runCatching { f?.get(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
-        // El primer trozo desde startSec (y la clave / el trozo de inicio que use)
-        fun firstOf(base: String, playlist: String): List<String> {
-            if (playlist.contains("#EXT-X-BYTERANGE")) return emptyList()
+        // La clave / el trozo de inicio (#EXT-X-MAP) del trozo desde startSec y la dirección de ese trozo
+        fun firstOf(base: String, playlist: String): Pair<List<String>, String?> {
+            if (playlist.contains("#EXT-X-BYTERANGE")) return emptyList<String>() to null
             val out = ArrayList<String>()
             var t = 0.0; var dur = 0.0
             for (l in playlist.lines()) {
@@ -209,35 +220,52 @@ object VideoStart {
                     line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP") ->
                         Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)?.let { out += URL(URL(base), it).toString() }
                     line.isNotEmpty() && !line.startsWith("#") -> {
-                        // 1.9.289: el TROZO de video ya no se baja aquí (el reproductor lo esperaba ENTERO antes de recibir
-                        // nada); lo baja el reproductor, que va recibiendo los datos a medida que llegan (1.ª parte de
-                        // 256 KB: la imagen sale antes). Aquí solo la clave y el comienzo (#EXT-X-MAP), que son chicos
-                        if (t + dur > startSec) return out.takeLast(2)
+                        if (t + dur > startSec) return out.takeLast(2) to URL(URL(base), line).toString()
                         t += dur; dur = 0.0
                     }
                 }
             }
-            return emptyList()
+            return emptyList<String>() to null
         }
-        kickPool.execute {
-            runCatching {
-                // 1) La principal (si la carrera ya la leyó, de memoria: MasterMemo / la del comienzo guardado)
-                val master = lists[url]?.get(url) ?: MasterMemo.peek(url) ?: run { join(fetch(url, list = true)); read(url) } ?: return@runCatching
-                if (!master.contains("#EXT-X-STREAM-INF")) {
-                    firstOf(url, master).map { fetch(it) }.let { join(*it.toTypedArray()) }
-                    return@runCatching
-                }
+        // Lista ya en el disco: reserva su clave / comienzo (y, si los hay, el 1.er pedazo del trozo, que el reproductor pediría
+        // recién DESPUÉS de la clave: así va a la vez) y los manda a bajar. Lo reservado queda reservado ANTES de que quien
+        // llama avise que la lista está: así el reproductor los espera en vez de pedirlos aparte
+        fun afterList(uri: String, text: String?) {
+            val (extra, seg) = text?.let { firstOf(uri, it) } ?: (emptyList<String>() to null)
+            // 1.9.289: el TROZO entero no se baja aquí (el reproductor lo esperaba ENTERO antes de recibir nada); con clave o
+            // comienzo aparte, solo su primer pedazo (256 KB): lo demás lo pide el reproductor a medida que lo necesita
+            val want = extra.distinct() + listOfNotNull(seg?.takeIf { extra.isNotEmpty() })
+            for ((u, l) in want.filter { !fullyCached(ctx, it) }.associateWith { reserve(it) }) submit(u, l, len = if (u == seg) FIRST_PART else -1)
+        }
+        // 1) La lista principal se reserva YA (antes de que el reproductor la pida): así la espera en vez de pedirla aparte
+        val known = lists[url]?.get(url) ?: MasterMemo.peek(url)
+        val masterLatch = if (known == null && !fullyCached(ctx, url)) reserve(url) else null
+        runCatching { kickPool.execute {
+            var mLatch = masterLatch
+            try {
+                if (known == null && mLatch == null) awaitInflight(url, KICK_WAIT_MS) // ya la baja el comienzo guardado
+                if (mLatch != null) try { CacheWriter(ds.createDataSource(), listSpec(url), null, null).cache() } catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
+                val master = known ?: read(url) ?: return@execute
+                if (!master.contains("#EXT-X-STREAM-INF")) { afterList(url, master); return@execute }
                 // 05-12: la misma calidad y los mismos audios que bajará el reproductor al prepararse (MasterTrim)
                 val pl = MasterTrim.plan(master, url, latino, maxq)
-                val vUri = pl.variant ?: return@runCatching
-                // 2) Las listas del video y de los audios, juntas
-                join(fetch(vUri, list = true), *pl.audios.map { fetch(it, list = true) }.toTypedArray())
-                val vText = read(vUri)
-                // 3) Clave y comienzo del video y de los audios, juntos
-                val firsts = (vText?.let { firstOf(vUri, it) }.orEmpty()) + pl.audios.flatMap { a -> read(a)?.let { firstOf(a, it) }.orEmpty() }
-                join(*firsts.distinct().map { fetch(it) }.toTypedArray())
-            }.onFailure { Log.w(TAG, "arranque: ${it.message}") }
-        }
+                val vUri = pl.variant ?: return@execute
+                // 2) Las listas del video y de los audios, juntas: reservadas antes de avisar que la principal está. Lo que ya
+                // está en el disco (bajado al abrir la ficha): su clave y comienzo igual. Lo que ya baja el comienzo guardado, nada
+                val all = (listOf(vUri) + pl.audios).distinct()
+                val mine = all.filter { !fullyCached(ctx, it) }.associateWith { reserve(it) }
+                for (u in all.filter { it !in mine.keys }) afterList(u, read(u))
+                release(url, mLatch); mLatch = null
+                // 3) Cada lista, al llegar, reserva su clave y comienzo antes de avisar que está
+                for ((u, l) in mine) if (l != null) runCatching { kickPool.execute {
+                    try {
+                        try { CacheWriter(ds.createDataSource(), listSpec(u), null, null).cache() } catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
+                        afterList(u, read(u))
+                    } finally { release(u, l) }
+                } }.onFailure { release(u, l) }
+            } catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
+            finally { release(url, mLatch) }
+        } }.onFailure { release(url, masterLatch) }
     }
 
     // 12-12 (el usuario: «las imágenes y los pósters del catálogo tardan un exceso»): [stop] = la preparación ya no es la
@@ -253,7 +281,8 @@ object VideoStart {
     fun holdForImages() { imagesUntil = System.currentTimeMillis() + 3000 }
     fun imagesDone() { imagesUntil = 0L }
 
-    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }) {
+    /** [afterFirst]: se llama con lo esencial para partir ya en el disco (listas, clave y primer trozo); false = no bajar más. */
+    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }, afterFirst: () -> Boolean = { true }) {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
@@ -268,22 +297,29 @@ object VideoStart {
             androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource(), prio = 1) })
         var budget = MAX_PER_TITLE
         val myGen = precacheGen.get()
+        var essential = true // 30-12: lo de partir (listas, clave y primer trozo): no se corta al tocar Reproducir
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong(), list: Boolean = false): Long {
             if (budget <= 0 || myGen != precacheGen.get() || stop()) return 0
+            // 30-12: lo mismo ya viene en camino (el arranque en paralelo): se espera y se sigue con lo que quedó en el disco
+            val latch = if (pos == 0L) reserve(uri) else null
+            if (pos == 0L && latch == null) { awaitInflight(uri, KICK_WAIT_MS); return cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).coerceAtLeast(0L) }
             var got = 0L
-            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len)
-                .setFlags(if (list) DataSpec.FLAG_ALLOW_GZIP else 0).build(), null) { _, cached, _ -> got = cached }
-            activeWriter = w; activeUri = uri; activeIsList = list
-            try { w.cache() } catch (e: java.io.InterruptedIOException) { budget = 0; return got } finally {
-                if (activeWriter === w) { activeWriter = null; activeUri = null; activeIsList = false }
-                synchronized(listLock) { listLock.notifyAll() }
-            }
+            try {
+                val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len)
+                    .setFlags(if (list) DataSpec.FLAG_ALLOW_GZIP else 0).build(), null) { _, cached, _ -> got = cached }
+                activeWriter = w; activeEssential = list || essential
+                try { w.cache() } catch (e: java.io.InterruptedIOException) { budget = 0; return got } finally {
+                    if (activeWriter === w) { activeWriter = null; activeEssential = false }
+                }
+            } finally { release(uri, latch) }
             if (myGen != precacheGen.get() || stop()) budget = 0 // se tocó Reproducir (o se enfocó otro título): lo que falta ya no se baja aquí
             budget -= got
             return got
         }
         fun text(uri: String): String {
             write(uri, list = true)
+            // 30-12: ya se tocó Reproducir (o se enfocó otro título) y la lista no alcanzó a quedar: no se baja aparte aquí
+            if ((myGen != precacheGen.get() || stop() || budget <= 0) && !fullyCached(ctx, uri)) throw java.io.InterruptedIOException("ya no hace falta")
             return DataSourceInputStream(ds.createDataSource(), listSpec(uri)).use { it.readBytes() }.toString(Charsets.UTF_8)
         }
         try {
@@ -294,6 +330,8 @@ object VideoStart {
                 // servidor antes de la primera imagen (en la TV box, Mi fuente tardaba 3 s con el enlace listo al instante)
                 val head = if (startSec <= 1.0) DIRECT_BYTES else 512L * 1024
                 write(url, 0, minOf(head, 512L * 1024))
+                essential = false
+                if (!afterFirst()) return
                 images()
                 write(url, 0, head)
                 if (myGen == precacheGen.get()) indexOf(ds, http, url, head)?.let { (pos, len) -> write(url, pos, len) }
@@ -302,15 +340,18 @@ object VideoStart {
             val saved = ConcurrentHashMap<String, String>().also { lists[url] = it }
             val master = text(url)
             saved[url] = master
-            if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write, 0.001); images(); segments(url, master, startSec, ::write); return }
+            if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write, 0.001); essential = false; if (!afterFirst()) return; images(); segments(url, master, startSec, ::write); return }
             // Calidad que elegirá el reproductor (la más alta ≤ 2,8 Mb/s y ≤ la pantalla) y los audios que bajará al
             // prepararse: el latino y, si la lista no dice los CODECS (NetMirror), también el original (05-12, MasterTrim)
             val pl = MasterTrim.plan(master, url, latino, maxq)
             val vUri = pl.variant ?: return
+            startVariants[url] = vUri
             val vText = text(vUri); saved[vUri] = vText
             val aTexts = pl.audios.map { a -> a to text(a).also { saved[a] = it } }
             segments(vUri, vText, startSec, ::write, 0.001)
             aTexts.firstOrNull()?.let { a -> segments(a.first, a.second, startSec, ::write, 0.001) }
+            essential = false
+            if (!afterFirst()) return
             images()
             segments(vUri, vText, startSec, ::write)
             // El latino, ~10 s; los otros audios (el original) solo su 1.er trozo: el reproductor lo baja al prepararse y
