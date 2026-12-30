@@ -726,7 +726,7 @@ async function route(req, c) {
       if (ans) {
         const seen = new Set(exact.map((r) => `${r.type}:${r.id}`));
         const results = await editedResults(c, [...exact, ...ans.results.filter((r) => !seen.has(`${r.type}:${r.id}`))]);
-        const body = { query, corrected: null, enough: true, results }; // enough: la app no espera a las fuentes (1.9.584)
+        const body = { query, corrected: null, enough: true, results }; // enough: la app no espera a las fuentes (1.9.587)
         if (q.get('stream') === '1') return new Response(`${JSON.stringify({ ...body, more: false })}\n`, { headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
         return json(body, 200, 0);
       }

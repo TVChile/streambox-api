@@ -411,6 +411,16 @@ anota aquí abajo y se avisa al usuario.
 
 `android/lgprueba` («LG de prueba», ver CLAUDE.md) corre esta misma .ipk en Android, con el servicio en Node de verdad, y se actualiza sola a la versión más nueva publicada. Sirve para revisar una versión sin tener una LG (desde la 1.11.56 las LG ya no esperan aprobación); el video lo reproduce Android, no el reproductor de la TV LG.
 
+### Catálogo «como Netflix» (30-12, publicado en la 1.11.104)
+
+30-12, 2.ª vuelta (1.11.104): los datos del título solo en el Top 10; con la flecha mantenida las filas corren parejo bajo un marco fijo (`hold`, `#catFrame` en `catalog.js`); banner con curva más suave y sin corte entre tarjetas; golpecito en los topes.
+
+Como Android (`TopCell.kt`, `RowInfo.kt`, `CwPanel.openTitle`): fila «Top 10» con números gigantes (`js/ranks.js`), datos del
+título enfocado debajo de su fila (`#catInfo`, `infoFocus`/`infoFill` en `js/catalog.js`; las 3 filas de abajo se corren 112 px
+con `.down`), mantener OK en cualquier título abre su panel (`titlePanel`; por eso la ficha se abre al SOLTAR OK, o a los
+0,9 s si la TV no avisa), barra de «Continuar viendo» adentro de la tarjeta y tarjetas que laten la 1.ª vez. Las fichas
+sueltas se unen al pedido de varias que ya va (`batch` en `js/catalog-data.js`). Probado en Chromium; sin probar en una LG.
+
 ### Pendiente de pasar de Android
 - Preparación por partes (Android 1.9.548, `prep=1&stream=1`): la LG espera la respuesta entera de la API (que igual quedó más rápida).
 - Sendvid (Android 1.9.508): a veces entrega un video de relleno de 36 KB; Android lo mira antes por el tamaño, la LG no lo ofrece.

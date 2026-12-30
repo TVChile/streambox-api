@@ -56,7 +56,7 @@ class PhoneMyListActivity : ComponentActivity() {
         super.onResume()
         val cards = MyList.load(this).map { searchCard(it) }
         empty.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
-        grid.adapter = CardsAdapter(cards, gridWidth) { c ->
+        grid.adapter = CardsAdapter(cards, gridWidth, onLong = { c -> QuickSheet.open(this, c, changed = { onResume() }) }) { c ->
             startActivity(Intent(this, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
         }
     }

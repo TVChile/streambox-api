@@ -82,7 +82,8 @@ class UsuariosTest {
         val t0 = System.nanoTime()
         try {
             val now = SystemClock.uptimeMillis()
-            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, rep)
+            // Cada repetición con su hora (30-12: el Catálogo toma los pasos por la hora de la tecla, ~10 filas por segundo)
+            val down = KeyEvent(now, now + rep * 110L, KeyEvent.ACTION_DOWN, code, rep)
             if (!a.dispatchKeyEvent(down)) DIRS[code]?.let { d -> a.window.decorView.findFocus()?.focusSearch(d)?.requestFocus(d) }
             if (soltar) a.dispatchKeyEvent(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
             if (dibujar) loop.idle()

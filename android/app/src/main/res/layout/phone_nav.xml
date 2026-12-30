@@ -4,7 +4,7 @@
      activa se marca en el código (icono azul y letra blanca) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/bottomNav"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal" android:background="#EB000000" android:paddingTop="6dp" android:paddingBottom="8dp">
+    android:orientation="horizontal" android:background="#FA000000" android:paddingTop="6dp" android:paddingBottom="8dp">
     <LinearLayout android:id="@+id/navHome" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
         android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
         <ImageView android:id="@+id/navHomeIcon" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_nav_home" android:tint="@color/nv_tertiary" android:contentDescription="Inicio"/>

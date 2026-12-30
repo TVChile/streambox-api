@@ -49,7 +49,7 @@ class PerfilTeclasTest {
         KeyEvent.KEYCODE_DPAD_LEFT to View.FOCUS_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT to View.FOCUS_RIGHT)
     private fun tecla(a: Activity, code: Int, rep: Int = 0) {
         val now = SystemClock.uptimeMillis()
-        if (!a.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, rep))) DIRS[code]?.let { d -> a.window.decorView.findFocus()?.focusSearch(d)?.requestFocus(d) }
+        if (!a.dispatchKeyEvent(KeyEvent(now, now + rep * 110L, KeyEvent.ACTION_DOWN, code, rep))) DIRS[code]?.let { d -> a.window.decorView.findFocus()?.focusSearch(d)?.requestFocus(d) }
         a.dispatchKeyEvent(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
         loop.idle()
     }
@@ -102,6 +102,45 @@ class PerfilTeclasTest {
                 repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT, it) }
             }
         }
+        c.pause().stop().destroy()
+    }
+
+    // 30-12: flecha mantenida cuadro a cuadro (16 ms, repeticiones cada 50 ms): cuánto trabaja el hilo de la pantalla en cada
+    // cuadro y cuánto se movió la lista (0 seguido de un salto = se ve a tirones). Sirve para comparar dos versiones
+    @Test fun cuadros() {
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup(); esperar(6000)
+        val a = c.get(); val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvRows)
+        var y = 0; rows.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() { override fun onScrolled(r: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) { y += dy } })
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(600)
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+        val us = ArrayList<Long>(); val px = ArrayList<Int>()
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP)) {
+            val t0 = SystemClock.uptimeMillis(); var rep = -1
+            for (f in 0 until 100) {
+                val t = System.nanoTime(); val y0 = y
+                while (rep < 0 || (400 + rep * 50 <= f * 16 && f * 16 < 1000)) { rep++; a.dispatchKeyEvent(KeyEvent(t0, t0 + (if (rep == 0) 0 else 350 + rep * 50), KeyEvent.ACTION_DOWN, code, rep)) }
+                loop.idleFor(java.time.Duration.ofMillis(16))
+                us += (System.nanoTime() - t) / 1000; if (f * 16 in 500..1000) px += kotlin.math.abs(y - y0)
+            }
+        }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        us.sort(); println("CUADROS tiempo total: mediana ${us[us.size / 2]} µs, 90 % ${us[us.size * 9 / 10]} µs, 99 % ${us[us.size * 99 / 100]} µs, máx ${us.last()} µs")
+        println("CUADROS tiempo total movimiento por cuadro (px): quietos ${px.count { it == 0 }} de ${px.size}, máx ${px.max()}, ${px.take(32)}")
+        c.pause().stop().destroy()
+    }
+
+    // 30-12: deslizar el inicio del celular de arriba a abajo y de vuelta (filas que entran y salen)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDeslizar() {
+        api.paginas = 2
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        val c = Robolectric.buildActivity(dev.tvchile.app.MainActivity::class.java).setup(); esperar(7000)
+        val rows = c.get().findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.rows)
+        val pasos = ArrayList<Long>()
+        fun paso(dy: Int) { val t = System.nanoTime(); rows.scrollBy(0, dy); c.get().window.decorView.viewTreeObserver.dispatchOnPreDraw(); loop.idle(); pasos.add(System.nanoTime() - t) }
+        perfil("celular deslizar") { repeat(3) { repeat(45) { paso(160) }; repeat(45) { paso(-160) } } }
+        pasos.sort()
+        println("CEL tiempo total por paso: mediana ${pasos[pasos.size / 2] / 1000} µs, 90 % ${pasos[pasos.size * 9 / 10] / 1000} µs, máx ${pasos.last() / 1000} µs, filas ${rows.adapter!!.itemCount}")
         c.pause().stop().destroy()
     }
 

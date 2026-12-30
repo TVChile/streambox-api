@@ -288,7 +288,7 @@ var Search = (function () {
             try {
               var o = JSON.parse(line);
               if (o.corrected && o.corrected !== 'null' && Cat.norm(o.corrected) !== key0) corrections[key0] = o.corrected;
-              // 1.11.103: la línea completa (`replace`) trae TODO en su orden (gustos del perfil, de qué trata): reemplaza a la 1.ª
+              // 1.11.106: la línea completa (`replace`) trae TODO en su orden (gustos del perfil, de qué trata): reemplaza a la 1.ª
               // (antes se sumaba detrás y mandaba el orden de la 1.ª). `enough`: la API entendió lo pedido, no hay que esperar a las fuentes
               if (o.enough) enough[key0] = true;
               if (o.results) items = o.replace && o.results.length ? Cat.items(o.results) : items.concat(Cat.items(o.results));

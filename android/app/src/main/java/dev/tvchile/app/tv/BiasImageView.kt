@@ -24,5 +24,5 @@ class BiasImageView(ctx: Context, attrs: AttributeSet? = null) : ImageView(ctx, 
     override fun setImageDrawable(d: Drawable?) { super.setImageDrawable(d); fit() }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit() }
 
-    private companion object { const val TOP = 0.22f }
+    companion object { const val TOP = 0.22f }
 }

@@ -275,7 +275,11 @@ object Family {
         val list = s.optJSONArray("list") ?: JSONArray()
         val cwOut = (0 until cw.length()).mapNotNull { cw.optJSONObject(it)?.optJSONObject("e") }.filter { it.optString("id").isNotEmpty() }
         val listOut = (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optJSONObject("e") }.mapNotNull { MyList.itemOf(it) }
-        val changed = ContinueWatching.replace(ctx, "@$pid", cwOut) or MyList.replace(ctx, "@$pid", listOut)
+        // 30-12 (el usuario: «muchas veces veo títulos y no aparecen en Continuar viendo»): lo de la API ya no PISA lo del
+        // equipo: se junta (ContinueWatching.merge). Antes, lo que el equipo guardó y la API aún no tenía (un aviso que no
+        // llegó, una clave que la API no acepta, lo guardado cada 20 s mientras se ve) se perdía al llegar el estado
+        val cwDel = s.optJSONObject("cwDel")
+        val changed = ContinueWatching.merge(ctx, "@$pid", cwOut) { k -> cwDel?.optLong(k, 0L) ?: 0L } or MyList.replace(ctx, "@$pid", listOut)
         prefs(ctx).edit().putString("etag:$pid", "\"fs-$pid-${s.optLong("ver")}\"").apply()
         if (changed) fireChanged()
     }

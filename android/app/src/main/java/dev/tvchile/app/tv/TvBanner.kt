@@ -62,9 +62,6 @@ class TvBanner(
     val view: FrameLayout = act.findViewById(R.id.tvBanner)
     private val list: RecyclerView = act.findViewById(R.id.tvBannerList)
     private val dots: LinearLayout = act.findViewById(R.id.tvDots)
-    // 16-12: la capa compuesta va en el marco del banner (su tamaño) y no en la portada entera (toda la pantalla, casi toda
-    // transparente): en cada cuadro la tarjeta gráfica pegaba una imagen de pantalla completa; ahora solo la del banner
-    private val hero: View = act.findViewById(R.id.tvBanner)
     private val ui = Handler(Looper.getMainLooper())
 
     private var items: List<Card> = emptyList()
@@ -82,29 +79,7 @@ class TvBanner(
     private var dragged = false
     /** Último toque de izquierda y dónde estaba el banner antes (para «dos toques = menú») */
     private var leftPending = false
-    private val leftRun = Runnable { leftPending = false; move(-1, STEP_MS) }
-    private val relayer = Runnable {
-        if (list.scrollState == RecyclerView.SCROLL_STATE_IDLE && !gone()) { artLayers(false); TvSidebar.composeLayer(hero) }
-    }
-
-    /**
-     * 16-12 (el usuario: «que no se pegue… al navegar por el carousel»; los reportes de fluidez de la TV box: los cuadros
-     * lentos se van en la tarjeta gráfica): mientras la tira se desliza, el fondo, la imagen y los dos degradados de cada
-     * tarjeta van en una capa propia (se pintan UNA vez); en cada cuadro la tarjeta gráfica solo pega esa imagen achicada
-     * y apagada, en vez de volver a pintar cuatro capas del tamaño de la tarjeta. Quieta, las capas se sueltan (vuelve la
-     * capa de toda la portada). Se ve igual.
-     */
-    private var artOn = false
-    private fun artLayers(on: Boolean) {
-        if (artOn == on) return
-        artOn = on
-        for (i in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(i)) as? VH)?.let { artLayer(it) }
-    }
-    private fun artLayer(h: VH) {
-        val t = if (artOn) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        if (h.art.layerType != t) h.art.setLayerType(t, null)
-    }
-
+    private val leftRun = Runnable { leftPending = false; move(-1, STEP) }
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
     var active = true
         set(v) { field = v; schedule() }
@@ -123,12 +98,11 @@ class TvBanner(
         val scrimB: View = v.findViewById(R.id.bnScrimB)
         val overview: TextView = v.findViewById(R.id.bnOverview)
         val play: TextView = v.findViewById(R.id.bnPlay)
-        val art: View = v.findViewById(R.id.bnArt)
+        val art: BannerArt = v.findViewById(R.id.bnArt)
         val info: View = v.findViewById(R.id.bnInfo)
         val logo: ImageView = v.findViewById(R.id.bnLogo)
         val title: TextView = v.findViewById(R.id.bnTitle)
         val meta: TextView = v.findViewById(R.id.tvMeta)
-        val dim: View = v.findViewById(R.id.bnDim)
         var id = ""
         var filled = false
         /** Los datos ya están listos (logo cargado o, si no hay, el nombre): recién ahí se ven */
@@ -150,8 +124,6 @@ class TvBanner(
             val h = VH(v)
             h.scrimL.background = SoftScrim.soft(1.7)
             h.scrimB.background = SoftScrim.soft(1.0, up = true)
-            // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
-            if (android.os.Build.VERSION.SDK_INT >= 24) h.dim.forceHasOverlappingRendering(false)
             // 15-12: los datos (logo, textos con sombra, botón) en su propia capa de la tarjeta gráfica: la tarjeta que entra
             // se agranda y sus datos aparecen en cada cuadro, y sin capa la TV volvía a dibujar cada letra y cada sombra
             // en el tamaño nuevo en cada cuadro (lo más caro del deslizamiento). Con capa solo se estira y se aclara
@@ -160,7 +132,7 @@ class TvBanner(
                 val p = h.bindingAdapterPosition
                 if (p == RecyclerView.NO_POSITION) return@setOnClickListener
                 lastTouch = SystemClock.uptimeMillis()
-                if (p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) playCurrent() else goTo(p, STEP_MS)
+                if (p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) playCurrent() else goTo(p, STEP)
             }
             // El botón, siempre blanco con letra negra (el ▶ sobre su copia: es el mismo ícono de toda la app)
             h.play.setBackgroundResource(R.drawable.pm_banner_btn); h.play.setTextColor(0xFF000000.toInt())
@@ -172,11 +144,10 @@ class TvBanner(
             sizeOf(h)
             bind(h, items[Math.floorMod(position, items.size)])
         }
-        override fun onViewAttachedToWindow(h: VH) { artLayer(h) }
         override fun onViewRecycled(h: VH) {
             // La imagen queda en la memoria de Glide (vuelve al instante); la tarjeta reciclada no la sujeta
             ui.removeCallbacks(h.late)
-            Glide.with(h.back).clear(h.back); h.backUrl = null
+            Glide.with(h.back).clear(h.back); h.backUrl = null; h.art.clear()
             Glide.with(h.logo).clear(h.logo)
             h.id = ""; h.filled = false
         }
@@ -191,23 +162,14 @@ class TvBanner(
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { effects() }
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING) { dragged = true; lastTouch = SystemClock.uptimeMillis() }
-                if (state == RecyclerView.SCROLL_STATE_IDLE) {
-                    // quieto: la portada vuelve a ir en una capa (1.9.273). 15-12: recién si sigue quieta 0,6 s; con la
-                    // tecla mantenida o pasos seguidos se rehacía la capa entera entre un paso y otro (un tirón cada vez)
-                    ui.removeCallbacks(relayer); ui.postDelayed(relayer, 600)
-                    settled()
-                } else { // deslizando: sin rehacer la capa de la portada en cada cuadro; cada tarjeta en su capa
-                    ui.removeCallbacks(relayer)
-                    if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null)
-                    artLayers(true)
-                }
+                if (state == RecyclerView.SCROLL_STATE_IDLE) settled()
             }
         })
         // Con el dedo: un tirón va a la siguiente (o la anterior), nunca salta varias
         list.onFlingListener = object : RecyclerView.OnFlingListener() {
             override fun onFling(vx: Int, vy: Int): Boolean {
                 val f = frac() ?: return false
-                goTo(if (vx > 0) kotlin.math.floor(f).toInt() + 1 else kotlin.math.ceil(f).toInt() - 1, STEP_MS)
+                goTo(if (vx > 0) kotlin.math.floor(f).toInt() + 1 else kotlin.math.ceil(f).toInt() - 1, STEP)
                 dragged = false
                 return true
             }
@@ -236,6 +198,7 @@ class TvBanner(
         dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply { leftMargin = act.dp(TEXT_LEFT); topMargin = text - act.dp(10) }
         val changed = w != cardW || height != cardH || text != textH
         cardW = w; cardH = height; textH = text
+        if (changed) baked.clear()
         if (changed && items.isNotEmpty()) { adapter.notifyDataSetChanged(); lm.scrollToPositionWithOffset(pos, 0) }
     }
 
@@ -250,20 +213,8 @@ class TvBanner(
         h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 52 / 100 }
     }
 
-    // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…». Si no hay
-    // corte bueno, no va. Se mide aquí mismo: el texto no salta después
-    private fun overviewOf(h: VH, d: Api.Details): String {
-        if (ovLines == 0) return ""
-        val full = d.overview?.trim()?.replace(SPACES, " ").orEmpty()
-        if (full.isEmpty()) return ""
-        dev.tvchile.app.PauseScreen.firstSentence(full)?.let { if (lines(h, it) <= ovLines) return it }
-        val l = layout(h, full)
-        if (l.lineCount <= ovLines) return full
-        val end = l.getLineEnd(ovLines - 1)
-        return SentenceFit.cut(full, end) ?: full.takeUnless { SUBORD.containsMatchIn(it) }?.let { dev.tvchile.app.PauseScreen.shorten(it, end - 1) } ?: ""
-    }
-    private fun layout(h: VH, t: String) = android.text.StaticLayout.Builder.obtain(t, 0, t.length, h.overview.paint, act.dp(OV_W)).build()
-    private fun lines(h: VH, t: String) = layout(h, t).lineCount
+    // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…» (OverviewFit)
+    private fun overviewOf(h: VH, d: Api.Details): String = OverviewFit.fit(d.overview, h.overview.paint, act.dp(OV_W), ovLines, short = true)
 
     fun setItems(list0: List<Card>) {
         val clean = list0.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX)
@@ -324,11 +275,11 @@ class TvBanner(
     private fun key(code: Int, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN
         lastTouch = SystemClock.uptimeMillis()
-        // Con la tecla mantenida: un paso a la vez (cada deslizamiento termina antes del siguiente), más ligero
         val held = e.repeatCount > 0
         if (code != KeyEvent.KEYCODE_DPAD_LEFT && leftPending) { ui.removeCallbacks(leftRun); leftRun.run() }
         return when (code) {
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
+            // 30-12: mantenida, corre parejo (cada paso sigue desde la velocidad que traía; antes frenaba y partía en cada uno)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!held || e.eventTime - heldAt >= HELD_MS) { heldAt = e.eventTime; move(1, if (held) FLOW else STEP) }; true }
             // 13-12 (pedido del usuario): izquierda desliza al anterior también en el primero (da la vuelta al último);
             // dos toques seguidos o la tecla mantenida abren el menú lateral (y el banner vuelve a donde estaba antes del
             // primer toque). El banner ocupa todo el ancho y Android no ve el menú «a su izquierda»: se enfoca a mano
@@ -351,13 +302,15 @@ class TvBanner(
         }
     }
 
-    private fun move(step: Int, ms: Int) {
+    private fun move(step: Int, how: Float) {
         if (items.size < 2) return
-        goTo(pos + step, ms)
+        goTo(pos + step, how)
     }
 
     /** Desliza la tira hasta que la tarjeta [target] quede en el lugar fijo (sigue desde donde vaya si ya se movía). */
-    private fun goTo(target: Int, ms: Int) {
+    private var heldAt = 0L
+    private var spring: Spring? = null; private var springAt = 0L; private var springDx = 0
+    private fun goTo(target: Int, how: Float) {
         if (items.size < 2) return
         val t = target.coerceIn(0, adapter.itemCount - 1)
         pos = t
@@ -367,8 +320,13 @@ class TvBanner(
         val (c, p) = ref
         val dx = (c.left - slotX()) + (t - p) * step()
         if (dx == 0) return
-        list.stopScroll()
-        list.smoothScrollBy(dx, 0, EASE, ms)
+        // El mismo resorte que las filas (Spring): si ya se deslizaba, sigue desde la velocidad que traía
+        val now = SystemClock.uptimeMillis(); val moving = list.scrollState == RecyclerView.SCROLL_STATE_SETTLING
+        var u = spring?.takeIf { moving }?.let { it.speed((now - springAt) / 1000f) * springDx / dx } ?: 0f
+        if (how != AUTO && !(how == FLOW && moving)) u = max(u, Spring.KICK * how)
+        val s = Spring(how, u)
+        spring = s; springAt = now; springDx = dx
+        list.smoothScrollBy(dx, 0, s, s.ms)
     }
 
     private fun slotX() = list.paddingLeft
@@ -393,7 +351,7 @@ class TvBanner(
     private fun settled() {
         val f = frac() ?: return
         val near = Math.round(f)
-        if (abs(f - near) > 0.002f) { goTo(near, if (dragged) STEP_MS else 160); dragged = false; return }
+        if (abs(f - near) > 0.002f) { goTo(near, STEP); dragged = false; return }
         dragged = false
         if (near != pos) { pos = near; paintDots() }
         schedule()
@@ -408,11 +366,12 @@ class TvBanner(
             val c = list.getChildAt(i)
             val h = list.getChildViewHolder(c) as? VH ?: continue
             val d = (c.left - x0) / s
-            // 13-12: la que ya salió por la izquierda (apagada hasta el negro) no se dibuja: asomaba una orilla junto al menú
-            c.alpha = if (d <= -0.7f) 0f else 1f
-            h.dim.alpha = if (d < 0) min(1f, -d * 1.5f) else PEEK_DIM * min(d, 1f)
+            // 30-12: la imagen se mueve más lento que su tarjeta (profundidad); la que se va se apaga hasta el negro y la que
+            // entra se aclara: todo en el mismo dibujo de la imagen ya armada (BannerArt), sin capas encima
+            c.alpha = if (d <= -0.98f) 0f else 1f
+            h.art.pose(-d.coerceIn(-1f, 1f) * PARALLAX * cardW, if (d < 0) min(1f, -d * 1.15f) else 0.45f * min(d, 1f))
             if (h.fading) { h.info.animate().cancel(); h.fading = false }
-            h.info.alpha = (if (d < 0) 1f else max(0f, 1f - d * 2.4f)) * (if (h.ready) 1f else 0f)
+            h.info.alpha = (if (d < 0) max(0f, 1f + d * 2.2f) else max(0f, 1f - d * 2.4f)) * (if (h.ready) 1f else 0f)
         }
     }
 
@@ -504,20 +463,40 @@ class TvBanner(
     private fun loadBack(h: VH, u: String) {
         if (gone() || u == h.backUrl) return
         h.backUrl = u
+        h.art.clear()
+        val done = baked[u]
+        if (done != null) { h.art.show(done); if (h.bindingAdapterPosition == pos) CatalogPics.bannerAsked(CatalogUi.sized(u)); CatalogPics.bannerReady(CatalogUi.sized(u), com.bumptech.glide.load.DataSource.MEMORY_CACHE); return }
         val slot = h.bindingAdapterPosition == pos
         if (slot) CatalogPics.bannerAsked(CatalogUi.sized(u)) // 16-12: reporte «imagenes»
         Glide.with(h.back).load(CatalogUi.sized(u)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(DiskCacheStrategy.ALL).priority(if (slot) Priority.IMMEDIATE else Priority.HIGH)
-            .transition(DrawableTransitionOptions.with(NetFade)).listener(uploadEarly).into(h.back)
+            .transition(DrawableTransitionOptions.with(NetFade)).listener(bakeWhenReady(h, u)).into(h.back)
     }
 
-    // 15-12: la imagen se sube a la tarjeta gráfica apenas llega (prepareToDraw, en el hilo de dibujo), no en el primer
-    // cuadro en que la tarjeta aparece a mitad del deslizamiento (en una TV box, un tirón de ~20 ms por imagen grande)
-    private val uploadEarly = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+    // 30-12 (el usuario: «el carousel se ve poco fluido»; reportes de su TV box: 87 % de cuadros lentos en el Catálogo, casi todo
+    // de la tarjeta gráfica): apenas llega la imagen se arma UNA vez, de fondo, junto con sus dos degradados y sin
+    // transparencia (BannerArt.bake). Desde ahí cada cuadro es pegar una imagen por tarjeta, sin mezclar nada; antes eran
+    // la imagen, dos degradados y un velo negro del tamaño de la pantalla por cada tarjeta. Quedan las últimas (volver es al tiro)
+    private val baked = object : LinkedHashMap<String, android.graphics.Bitmap>(8, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, android.graphics.Bitmap>?) = size > if (BackSize.tight) 4 else 6
+    }
+    private fun bakeWhenReady(h: VH, u: String) = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
         override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean) = false
         override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
             CatalogPics.bannerReady(model as? String, ds)
-            (r as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw(); return false
+            val src = (r as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return false
+            val w = cardW; val ht = cardH
+            // Se arma con el fundido de llegada ya terminado: el cambio no se nota (las dos se ven igual)
+            val wait = if (ds == com.bumptech.glide.load.DataSource.REMOTE) 350L else 0L
+            // Con postDelayed: nunca se le quita ni pide una imagen a Glide dentro de su propio aviso (la app se cerraría)
+            ui.postDelayed({ act.lifecycleScope.launch {
+                if (h.backUrl != u) return@launch
+                val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { BannerArt.bake(src, w, ht) } ?: return@launch
+                if (gone() || w != cardW || ht != cardH) return@launch
+                baked[u] = b
+                if (h.backUrl == u) { h.art.show(b); ui.post { if (h.backUrl == u && !gone()) Glide.with(h.back).clear(h.back) } }
+            } }, wait)
+            return false
         }
     }
 
@@ -537,7 +516,7 @@ class TvBanner(
     private val advance = Runnable {
         if (!active || gone()) return@Runnable
         if (SystemClock.uptimeMillis() - lastTouch < AUTO_MS || list.scrollState != RecyclerView.SCROLL_STATE_IDLE) { schedule(); return@Runnable }
-        move(1, AUTO_SLIDE_MS)
+        move(1, AUTO)
     }
     private fun schedule() {
         ui.removeCallbacks(advance)
@@ -578,23 +557,20 @@ class TvBanner(
 
         const val TEXT_LEFT = 30 // dp desde el borde del menú: alineado con los títulos y las tarjetas de las filas
         const val OV_W = 440 // dp: ancho de la sinopsis
-        private val SPACES = Regex("\\s+")
-        // Una frase que empieza así, cortada en una coma, queda sin sentido («Tras romper el sauce… que le gusta.»): no va
-        private val SUBORD = Regex("^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\\s", RegexOption.IGNORE_CASE)
         const val SIDE = 84 // dp: el borde del menú lateral (donde empiezan también las filas)
-        const val PEEK_DIM = 0.5f // y apagada a la mitad
         const val MAX = 8
         const val LOOP = 2000 // vueltas de la tira «sin fin» (se parte a la mitad)
         const val AUTO_MS = 8000L
         const val FAR_WARM_MS = 4000L // 16-12: fondos de las tarjetas que no se ven, después de lo de la pantalla
-        // 15-12 (el usuario: «se siente lento, como se mueve todo»): pasos más cortos (antes 420 y 240 ms)
-        const val STEP_MS = 300 // un paso con el control o el dedo
-        const val HELD_MS = 190 // con la tecla mantenida
-        const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
+        const val PARALLAX = 0.22f // cuánto se queda atrás la imagen respecto de su tarjeta
+        // Rapidez del resorte: un paso, la tecla mantenida y el paso solo de cada 8 s (parte quieto, más calmado)
+        const val STEP = 13f
+        const val FLOW = 12f
+        const val AUTO = 6.5f
+        const val HELD_MS = 260L // con la tecla mantenida, un título cada tanto
         const val TOP = 22
         const val DOUBLE_LEFT_MS = 300L // dos toques de izquierda más juntos que esto = abrir el menú
         private const val DOT_ON = 0xFFFFFFFF.toInt()
         private const val DOT_OFF = 0x8CFFFFFF.toInt()
-        private val EASE = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
     }
 }

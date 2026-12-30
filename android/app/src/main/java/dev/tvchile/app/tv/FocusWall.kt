@@ -27,6 +27,9 @@ object FocusWall {
     // reales (AppCompat no acepta otro envoltorio). Ahora cada pantalla de la TV lo llama desde su dispatchKeyEvent.
     fun blocks(a: Activity, e: KeyEvent): Boolean { dev.tvchile.app.FrameWatch.key(); return runCatching { blocks(a.window, e) }.getOrDefault(false) }
 
+    /** Una flecha que la pantalla maneja sola (arriba/abajo del Catálogo): lo que [blocks] hace de paso. */
+    fun passed(a: Activity) { dev.tvchile.app.FrameWatch.key(); findBar(a.window.decorView)?.let { TvSidebar.keyOutside(it) } }
+
     private fun blocks(w: Window, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false
         val root = w.decorView as? ViewGroup ?: return false

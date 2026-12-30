@@ -39,7 +39,12 @@ class TvActivity : FragmentActivity() {
         onClick = { c -> openDetail(c.type, c.id) },
         // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», quitar o cambiar de lugar
         onLongCw = { c -> cwMenu(c) },
+        // 30-12 (como Netflix): manteniendo OK en cualquier título, su panel (Reproducir, Mi lista, Información)
+        onLong = { c -> titleMenu(c) },
     )
+    private lateinit var hold: HoldFrame // 30-12: el marco fijo mientras se corre con la flecha mantenida
+    private val glide get() = rows.layoutManager as AnchorLayoutManager
+    private lateinit var info: RowInfo // 30-12: los datos del título enfocado, debajo de su fila
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
     private val ui = Handler(Looper.getMainLooper())
@@ -73,7 +78,6 @@ class TvActivity : FragmentActivity() {
         // 16-12: cuánto tardan banner, logo y pósters en salir al abrir el Catálogo (reporte «imagenes» a los 15 s)
         if (savedInstanceState == null) { CatalogPics.begin(); window.decorView.postDelayed({ CatalogPics.report(this) }, 15_000) }
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
-        TvSidebar.composeLayer(findViewById(R.id.tvBanner)) // 1.9.273: portada compuesta una vez (16-12: solo el banner, no la pantalla entera)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
@@ -87,6 +91,10 @@ class TvActivity : FragmentActivity() {
         rows.setHasFixedSize(true); rows.setItemViewCacheSize(4)
         rows.itemAnimator = null
         rows.adapter = adapter
+        info = RowInfo(this, rows) { glide.gliding }
+        hold = HoldFrame(this, findViewById(R.id.tvRoot), rows)
+        if (android.os.Build.VERSION.SDK_INT >= 26) rows.defaultFocusHighlightEnabled = false // guarda el foco mientras las filas corren
+        glide.onIdle = { rows.post { landed() } }
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
@@ -108,24 +116,26 @@ class TvActivity : FragmentActivity() {
             // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
             heroOffset = (bTop + bh + dp(28) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
+            info.measure(h)
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (!rv.isInTouchMode) return
+                info.clear(false) // con el dedo no hay título enfocado
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
                 val last = (rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
                 if (last >= 0 && last != touchRow) { touchRow = last; posterAhead(last); moreRows(last) } // con el dedo no hay foco que avise
             }
         })
-        sidebar = TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
+        sidebar = TvSidebar.attach(this, TvSidebar.Section.HOME) { toTop() }
         // Atrás: si se bajó por las filas, primero vuelve arriba (a la primera fila); desde arriba, vuelve a la base (En
         // vivo, si es la base) o, si el Catálogo es la base (13-12), pide confirmar para salir como En vivo
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val first = (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-                if (first > 0 || heroAway || !banner.view.hasFocus() && banner.hasItems()) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
+                if (first > 0 || heroAway || !banner.view.hasFocus() && banner.hasItems()) toTop()
                 else if (isTaskRoot) backToExit()
                 else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
@@ -165,7 +175,7 @@ class TvActivity : FragmentActivity() {
     // 27-12: 30 filas más al ir llegando al final (HomeMore); se agregan abajo aunque se esté navegando: nada se mueve
     private val more by lazy { HomeMore(applicationContext, lifecycleScope, { gone() }) { fresh ->
         val list = HomeMore.without(fresh, base)
-        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); posterAhead(spotRowPos.coerceAtLeast(touchRow)) }
+        if (home.isNotEmpty() && list.isNotEmpty()) { adapter.append(list); rows.invalidateItemDecorations(); posterAhead(spotRowPos.coerceAtLeast(touchRow)) }
     } }
     private var base: List<RowModel> = emptyList() // las filas del inicio que se ven (sin las de más)
     private fun moreRows(row: Int) { if (home.isNotEmpty() && shownKey.isNotEmpty()) more.near(row, adapter.itemCount) }
@@ -198,6 +208,7 @@ class TvActivity : FragmentActivity() {
         if (n == 0) return false
         val card = adapter.cardIndex(row, spotCard).takeIf { it >= 0 } ?: spotCardPos.coerceIn(0, n - 1)
         setHeroAway(row > 0 && TvRowsAdapter.look != "A")
+        rows.stopScroll()
         (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(row, keepTop ?: 0) // 15-12: a la misma altura en que estaba
         rows.post {
             val vh = rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH ?: return@post focusFirst()
@@ -219,65 +230,135 @@ class TvActivity : FragmentActivity() {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) used = true
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
-        if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
+        if (rowKeys(event)) return true
+        if (FocusWall.blocks(this, event)) { edge(event); return true } // tope al final de las filas y del menú
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) { if (event.action == android.view.KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
-        // 08-12 (el usuario: «si bajo rápido enfoca cualquier portada, no siempre de la misma línea»): arriba/abajo entre
-        // filas van siempre a la tarjeta en que quedó esa fila (la que está al inicio), nunca a «la más cercana» que elegía
-        // Android mientras la lista aún se movía
-        if (::rows.isInitialized && (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP)) {
-            val f = window.decorView.findFocus()
-            val row = f?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition }?.takeIf { it >= 0 }
-            if (row != null || pendingRow >= 0) {
-                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                    val base = if (pendingRow >= 0) pendingRow else row!!
-                    val to = base + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                    if (to in 0 until adapter.itemCount) moveToRow(to)
-                    else if (to < 0 && banner.hasItems()) { pendingRow = -1; setHeroAway(false); banner.view.requestFocus() } // 11-12: de la 1.ª fila sube al banner
-                }
-                return true
-            }
-        }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::rows.isInitialized && window.decorView.findFocus() == null &&
             event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) { if (!focusSpot()) focusFirst(); return true }
         return super.dispatchKeyEvent(event)
     }
 
-    // Fila a la que se va (con la tecla mantenida pueden llegar varios pasos antes de que la fila nueva esté dibujada)
-    private var pendingRow = -1
+    // ---------- Moverse por las filas (30-12, el usuario: «imagina navegar hacia abajo superrápido, seguro se pegaría») ----------
+    // Un paso suelto: el foco va al tiro a la tarjeta de la otra fila y la lista se desliza. Pasos seguidos o la flecha
+    // mantenida: las filas corren parejo bajo un marco fijo (HoldFrame) y el foco se pone recién en la fila en que se detiene
+    // (enfocar cada fila de paso eran dos animaciones, pedir fichas y rearmar datos, varias veces por segundo).
+    // 08-12 (el usuario: «si bajo rápido enfoca cualquier portada, no siempre de la misma línea»): arriba/abajo van siempre a
+    // la tarjeta en que quedó esa fila, nunca a «la más cercana» que elegía Android mientras la lista aún se movía
+    private var pendingRow = -1 // fila a la que se va corriendo
     private var lastRowAt = 0L
+    private var repeatAt = 0L
+
+    // Con la flecha mantenida el control manda ~20 pasos por segundo: se toman los justos para que se alcance a ver qué pasa.
+    // Por la hora de la tecla (no la de llegada): en una TV lenta que las recibe de a varias, avanza lo mismo
+    private fun tooSoon(e: android.view.KeyEvent, ms: Long): Boolean {
+        if (e.repeatCount > 0 && e.eventTime - repeatAt < ms) return true
+        repeatAt = e.eventTime
+        return false
+    }
+
+    private fun rowKeys(e: android.view.KeyEvent): Boolean {
+        if (!::rows.isInitialized) return false
+        val code = e.keyCode; val down = e.action == android.view.KeyEvent.ACTION_DOWN
+        val vertical = code == android.view.KeyEvent.KEYCODE_DPAD_DOWN || code == android.view.KeyEvent.KEYCODE_DPAD_UP
+        val side = code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+        // Otra tecla mientras las filas corren: el foco entra ya a la fila a la que se iba y la tecla vale ahí
+        if (!vertical && pendingRow >= 0 && down && (side || code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
+            val t = cardIn(pendingRow) ?: return true
+            pendingRow = -1; hold.end(); parked(false); t.requestFocus()
+        }
+        val f = window.decorView.findFocus() ?: return false
+        val vh = rows.findContainingViewHolder(f) as? TvRowsAdapter.VH
+        if (vertical) {
+            val from = if (pendingRow >= 0) pendingRow else vh?.bindingAdapterPosition?.takeIf { it >= 0 } ?: return false
+            if (!down) return true
+            FocusWall.passed(this)
+            if (tooSoon(e, ROW_REPEAT_MS)) return true
+            val to = from + if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+            if (to in 0 until adapter.itemCount) moveToRow(to)
+            else if (to < 0 && banner.hasItems()) { stopRun(); setHeroAway(false); banner.view.requestFocus() } // 11-12: de la 1.ª fila sube al banner
+            else if (to > 0 && e.repeatCount == 0 && pendingRow < 0) HoldFrame.nudge(rows, false, -dp(14).toFloat())
+            return true
+        }
+        if (side && down && vh != null) {
+            if (tooSoon(e, CARD_REPEAT_MS)) return true
+            val list = vh.list; val lm = list.layoutManager as? AnchorLayoutManager ?: return false
+            val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
+            val at = list.findContainingViewHolder(f)?.bindingAdapterPosition ?: return false
+            val to = at + if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+            if (to !in 0 until (list.adapter?.itemCount ?: 0)) { hold.end(); return false }
+            // Marco fijo solo si la fila corre por debajo (al final de la fila ya no hay más que correr: se mueve el foco)
+            val runs = if (to > at) list.canScrollHorizontally(1) else (lm.offsetOf(to) ?: 0) < 0
+            if (rapid && runs) {
+                hold.start(vh.bindingAdapterPosition, to)
+                lm.onIdle = { list.post { if (!lm.gliding && pendingRow < 0) hold.end() } }
+                list.post { if (!lm.gliding && pendingRow < 0) hold.end() }
+            } else hold.end()
+        }
+        return false
+    }
+
+    // Tope a la derecha: un golpecito en la fila
+    private fun edge(e: android.view.KeyEvent) {
+        if (e.action != android.view.KeyEvent.ACTION_DOWN || e.repeatCount > 0 || e.keyCode != android.view.KeyEvent.KEYCODE_DPAD_RIGHT || !::rows.isInitialized) return
+        val vh = window.decorView.findFocus()?.let { rows.findContainingViewHolder(it) } as? TvRowsAdapter.VH ?: return
+        HoldFrame.nudge(vh.list, true, -dp(14).toFloat())
+    }
+
+    private fun cardIn(row: Int): View? {
+        val lm = (rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH)?.list?.layoutManager as? LinearLayoutManager ?: return null
+        val card = adapter.spotOf(row) ?: lm.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: lm.findFirstVisibleItemPosition()
+        return if (card >= 0) lm.findViewByPosition(card) else null
+    }
+
+    // Mientras las filas corren el foco lo guarda la lista misma: la tarjeta enfocada se recicla al salir de la pantalla y
+    // Android mandaría el foco a cualquier parte (y con filas nuevas al final, RecyclerView lo pondría en otra tarjeta)
+    private fun parked(on: Boolean) { rows.preserveFocusAfterLayout = !on; if (on && !rows.isFocused) rows.requestFocus() }
+
+    private fun stopRun() { pendingRow = -1; parked(false); hold.end(); info.clear(); glide.glideTo(rows, 0, true) }
+
     private fun moveToRow(to: Int) {
         val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
-        pendingRow = to
         // 13-12 (el usuario: «Continuar viendo queda cortado abajo… lo enfocado debería estar enfocado bien»): con el banner
         // alto, la 1.ª fila no cabe entera debajo; al enfocarla el banner se va como en las demás filas (vuelve al subir)
         if (TvRowsAdapter.look != "A") setHeroAway(true)
-        // 09-12 (opción A, pedido del usuario: «busca a full la fluidez»): un paso suelto a una fila que ya está dibujada
-        // la desliza suave (el foco va directo a su tarjeta y AnchorLayoutManager la corre en 190 ms) en vez del salto
-        // seco; con la tecla mantenida (o si la fila aún no está armada) sigue el salto inmediato de siempre
-        if (!rapid && !rows.isLayoutRequested) {
-            val vh = rows.findViewHolderForAdapterPosition(to) as? TvRowsAdapter.VH
-            val lm = vh?.list?.layoutManager as? LinearLayoutManager
-            val card = lm?.let { adapter.spotOf(to) ?: it.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: it.findFirstVisibleItemPosition() }
-            val target = if (card != null && card >= 0) lm.findViewByPosition(card) else null
-            if (target != null && vh?.list?.isLayoutRequested != true && target.requestFocus()) { pendingRow = -1; return }
+        if (!rapid && pendingRow < 0 && !rows.isLayoutRequested) {
+            val t = cardIn(to)
+            if (t != null && t.requestFocus()) return // requestFocus ya la desliza (AnchorLayoutManager)
         }
-        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(to, 0) // (medido: correrla con scrollBy era más lento)
-        focusRow(to, 0)
+        pendingRow = to
+        ui.removeCallbacksAndMessages(TOKEN); ui.removeCallbacks(prefetchRun) // de paso no se prepara nada
+        hold.start(to, adapter.spotOf(to) ?: 0)
+        parked(true)
+        info.clear()
+        moreRows(to)
+        if (to % 2 == 0) posterAhead(to)
+        if (!glide.glideTo(rows, to, rapid)) { if ((glide.offsetOf(to) ?: 1) != 0) glide.scrollToPositionWithOffset(to, 0); focusRow(to, 0) }
     }
+
+    // Las filas se detuvieron: el foco entra a la tarjeta de esa fila
+    private fun landed() { if (pendingRow >= 0 && !glide.gliding && !gone()) focusRow(pendingRow, 0) }
+
     private fun focusRow(to: Int, tries: Int) {
-        if (pendingRow != to || gone()) return
+        if (pendingRow != to || gone() || glide.gliding) return
         val vh = rows.findViewHolderForAdapterPosition(to) as? TvRowsAdapter.VH
-        val lm = vh?.list?.layoutManager as? LinearLayoutManager
-        val card = lm?.let { adapter.spotOf(to) ?: it.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: it.findFirstVisibleItemPosition() }
-        val target = if (card != null && card >= 0) lm.findViewByPosition(card) else null
+        val target = cardIn(to)
         if (target != null && !rows.isLayoutRequested && vh?.list?.isLayoutRequested != true) {
-            pendingRow = -1
+            pendingRow = -1; parked(false); hold.end()
             if (!target.requestFocus()) vh?.list?.getChildAt(0)?.requestFocus()
             return
         }
-        if (card != null && card >= 0 && target == null) lm.scrollToPositionWithOffset(card, 0)
-        if (tries < 30) rows.postDelayed({ focusRow(to, tries + 1) }, 16) else pendingRow = -1 // al cuadro siguiente (la fila ya dibujada)
+        if (vh != null && target == null) adapter.spotOf(to)?.let { (vh.list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(it, 0) }
+        if (tries < 30) rows.postDelayed({ focusRow(to, tries + 1) }, 16) // al cuadro siguiente (la fila ya dibujada)
+        else { pendingRow = -1; parked(false); hold.end(); if (!focusSpot()) focusFirst() }
+    }
+
+    // Arriba del todo (Atrás, o tocar «Catálogo» en el menú): se desliza; desde muy abajo, solo el último tramo
+    private fun toTop() {
+        spotCard = ""; pendingRow = -1; parked(false); hold.end()
+        val first = glide.findFirstVisibleItemPosition()
+        focusFirst()
+        rows.post { rows.stopScroll(); if (first > 3) glide.scrollToPositionWithOffset(3, 0); rows.post { if (pendingRow < 0 && !glide.glideTo(rows, 0, false)) rows.scrollToPosition(0) } }
     }
 
     // ---------- Catálogo como base (13-12) ----------
@@ -347,6 +428,7 @@ class TvActivity : FragmentActivity() {
         // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
         moreRows(row)
         setHeroAway(row > 0 || TvRowsAdapter.look != "A") // 13-12: también en la 1.ª fila (se veía cortada bajo el banner)
+        if (row >= 0) info.focus(row, c, adapter.ranked(row))
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
             // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título
@@ -368,6 +450,7 @@ class TvActivity : FragmentActivity() {
                 .withEndAction { if (heroAway) hero.visibility = View.INVISIBLE }.start()
             rows.animate().translationY(0f).setDuration(220).setInterpolator(ease).start()
         } else {
+            info.clear()
             hero.visibility = View.VISIBLE
             hero.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(ease).withLayer().withEndAction(null).start()
             rows.animate().translationY(heroOffset).setDuration(240).setInterpolator(ease).start()
@@ -390,6 +473,17 @@ class TvActivity : FragmentActivity() {
     private fun showSkeleton() {
         val blank = List(9) { Card("", "", "", null, null, false) }
         adapter.submit(listOf(RowModel("", blank), RowModel("", blank)))
+        pulse(true)
+    }
+
+    // 30-12 (como Netflix): mientras llega el inicio por primera vez, las tarjetas vacías laten suave (se nota que carga)
+    private var pulsing: android.animation.ObjectAnimator? = null
+    private fun pulse(on: Boolean) {
+        if (on == (pulsing != null)) return
+        pulsing?.cancel(); pulsing = null; rows.alpha = 1f
+        if (on) pulsing = android.animation.ObjectAnimator.ofFloat(rows, View.ALPHA, 1f, 0.45f).apply {
+            duration = 850; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE; start()
+        }
     }
 
     private fun load() {
@@ -431,6 +525,15 @@ class TvActivity : FragmentActivity() {
             })
     }
 
+    // 30-12: panel de un título (como mantener OK en Netflix): sin entrar a la ficha
+    private fun titleMenu(c: dev.tvchile.app.phone.Card) {
+        if (c.id.isEmpty()) return
+        CwPanel.openTitle(this, c, info = { openDetail(c.type, c.id) }, closed = {
+            if (window.decorView.findFocus()?.let { rows.findContainingItemView(it) } == null) focusSpot()
+            rows.postDelayed({ if (!stopped) render() }, 250) // «Mi lista» al día, sin mover lo que se está viendo
+        })
+    }
+
     // 15-12 (el usuario: «a veces navegando por el catálogo como que se recarga y cambia el foco hacia otro lado»): lo que
     // llega de fondo (el inicio de internet, las novedades, «Porque viste…», cambios de /mifuente o de la familia) rearmaba
     // todas las filas en el momento, mientras se navegaba: el foco y la fila saltaban.
@@ -456,7 +559,7 @@ class TvActivity : FragmentActivity() {
         bc?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         // 1.9.449 (el usuario: «que no tenga nombres como "Destacados"… Netflix no lo hace así»): la portada del día es el
         // banner; no se repite debajo como una fila más
-        home.filterNot { Api.isBillboard(it) }.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
+        home.filterNot { Api.isBillboard(it) }.mapTo(list) { RowModel.of(it) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + more.version
@@ -475,6 +578,8 @@ class TvActivity : FragmentActivity() {
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         base = list
         adapter.submit(list + HomeMore.without(more.rows, list))
+        pulse(false)
+        afterLayout { info.refresh() }
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 1200) // lo de abajo, cuando lo de la pantalla ya se pidió
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
@@ -521,12 +626,14 @@ class TvActivity : FragmentActivity() {
         }
     }
 
-    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
+    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); pulsing?.cancel(); if (::info.isInitialized) info.release(); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
         val TOKEN = Any()
         const val BANNER_LEFT = 106 // dp: alineado con las tarjetas de las filas (84 de la lista + 22 de su borde)
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
         const val PREP_FOCUS_MS = 800L
+        const val ROW_REPEAT_MS = 100L // con la flecha mantenida: ~10 filas por segundo
+        const val CARD_REPEAT_MS = 65L // ~15 carátulas por segundo
     }
 }

@@ -189,6 +189,19 @@ var Fam = (function () {
     var cw = (s.cw || []).map(function (x) { return x.e; }).filter(function (e) { return e && e.id; });
     var list = (s.list || []).map(function (x) { return x.e; }).filter(function (e) { return e && e.id; })
       .map(function (o) { return { id: o.id, type: o.type || 'movie', title: o.title || '', year: o.year || 0, poster: o.poster || '' }; });
+    // 30-12 (el usuario: «muchas veces veo títulos y no aparecen en Continuar viendo»): lo de la API ya no pisa lo de la
+    // TV: gana la versión más nueva de cada título y lo que la TV tiene y la API aún no conoce se queda (salvo quitado o
+    // terminado después, según cwDel de la API)
+    var del = s.cwDel || {}, local = json('continueWatching@' + pid, []), sIds = {}, byId = {};
+    cw.forEach(function (e) { sIds[e.id] = 1; });
+    local.forEach(function (o) { if (o && o.id) byId[o.id] = o; });
+    var fresh = local.filter(function (o) {
+      if (!o || !o.id || sIds[o.id]) return false;
+      var k = keyOf(o.type === 'series' ? 'series' : 'movie', o.id);
+      return !(k && (del[k] || 0) >= (o.at || 0));
+    }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); });
+    cw = fresh.concat(cw.map(function (e) { var l = byId[e.id]; return l && (l.at || 0) > (e.at || 0) ? l : e; }));
+    if (window.Cat && Cat.cwPlace) cw = Cat.cwPlace(cw);
     var a = JSON.stringify(cw.slice(0, 30)), b = JSON.stringify(list.slice(0, 200)), changed = false;
     if (get('continueWatching@' + pid) !== a) { put('continueWatching@' + pid, a); changed = true; }
     if (get('mylist@' + pid) !== b) { put('mylist@' + pid, b); changed = true; }

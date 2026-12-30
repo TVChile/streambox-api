@@ -89,4 +89,24 @@ class ContinuarViendoTest {
         assertEquals(listOf("ttC", "ttD", "ttB"), ids())
         assertEquals(600.0, ContinueWatching.resumeOf(ctx, "ttB"), 0.01) // recuerda dónde quedó
     }
+
+    // 30-12 (el usuario: «muchas veces veo títulos y no aparecen en Continuar viendo»): lo que llega de la API ya no pisa
+    // lo que el equipo guardó y la API aún no tenía; gana lo más nuevo y lo quitado en otro equipo sí se va
+    @Test fun loDeLaApiNoBorraLoRecienVisto() {
+        ContinueWatching.save(ctx, peli("ttViejo"), 600_000, 6_000_000, push = false)
+        ContinueWatching.save(ctx, peli("ttNuevo"), 30_000, 6_000_000, push = false)
+        val local = ContinueWatching.load(ctx).associateBy { it.optString("id") }
+        val atViejo = local["ttViejo"]!!.optLong("at")
+        // La API conoce «ttViejo» con un avance anterior, «ttOtro» (visto en otro equipo) y dice que «ttQuitado» se quitó
+        val server = listOf(
+            JSONObject().put("id", "ttOtro").put("type", "movie").put("pos", 100.0).put("dur", 6000.0).put("at", atViejo + 1),
+            JSONObject().put("id", "ttViejo").put("type", "movie").put("pos", 10.0).put("dur", 6000.0).put("at", atViejo - 60_000))
+        ContinueWatching.save(ctx, peli("ttQuitado"), 30_000, 6_000_000, push = false)
+        ContinueWatching.merge(ctx, "", server) { k -> if (k == "movie:ttQuitado") System.currentTimeMillis() + 1000 else 0L }
+        val out = ContinueWatching.load(ctx).associateBy { it.optString("id") }
+        assert("ttNuevo" in out) { "se perdió lo recién visto" }
+        assert("ttOtro" in out)
+        assert("ttQuitado" !in out) { "volvió lo quitado en otro equipo" }
+        assertEquals(600.0, out["ttViejo"]!!.optDouble("pos"), 0.01) // el avance más nuevo es el del equipo
+    }
 }

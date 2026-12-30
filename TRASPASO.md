@@ -1,6 +1,11 @@
 # Traspaso (19-10-2026)
 
 
+## PUBLICADO (30-12, APK 1.9.585 / LG y Samsung 1.11.104): Catálogo «como Netflix» (TV, celular y LG)
+
+Aprobado por el usuario («Publica»). Falta comparar los reportes `fluidez` de `TvActivity` en la TV Entel (antes 87 % de cuadros
+lentos en el Catálogo). Detalle en CLAUDE.md.
+
 ## ÚLTIMO (15-12): celular «como Netflix» — APK 1.9.464 / LG 1.11.34 (versionCode 504; antes 1.9.463/503, antes 1.9.462/502, antes 1.9.461/501 y 1.9.460/500): carátula sin texto (keyArt) en portada y ficha, selector de temporada, Familia/PIN como Netflix (ver CLAUDE.md 1.9.460). Antes: APK 1.9.459 (versionCode 499)
 
 El usuario pidió transformar la app del celular para que parezca Netflix y eligió maquetas (`docs/maquetas-celular/LEEME.md`).

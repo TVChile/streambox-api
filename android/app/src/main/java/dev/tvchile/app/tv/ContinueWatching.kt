@@ -194,6 +194,24 @@ object ContinueWatching {
         prefs(ctx).edit().putString("continue${Family.suffix(ctx)}", JSONArray(list).toString()).apply()
     }
 
+    /**
+     * 30-12: junta lo que dice la API con lo del equipo. Gana la versión más nueva de cada título (`at`); lo que el equipo
+     * tiene y la API no conoce se queda (va primero), salvo que la API diga que se quitó o se terminó después
+     * ([deletedAt] = cwDel de la API, por clave «movie:tt…»). El orden es el de la API. true si cambió algo.
+     */
+    internal fun merge(ctx: Context, suffix: String, server: List<JSONObject>, deletedAt: (String) -> Long): Boolean {
+        val local = loadRaw(ctx, suffix)
+        val byId = local.associateBy { it.optString("id") }
+        val sIds = server.map { it.optString("id") }.toHashSet()
+        fun gone(o: JSONObject): Boolean {
+            val k = Family.keyOf(o.optString("type"), o.optString("id")) ?: return false
+            return deletedAt(k) >= o.optLong("at")
+        }
+        val fresh = local.filter { it.optString("id") !in sIds && !gone(it) }.sortedByDescending { it.optLong("at") }
+        val merged = server.map { o -> byId[o.optString("id")]?.takeIf { it.optLong("at") > o.optLong("at") } ?: o }
+        return replace(ctx, suffix, placePinned(fresh + merged))
+    }
+
     /** Lo que dice la API pasa a ser la lista del perfil en el equipo. true si cambió algo. */
     internal fun replace(ctx: Context, suffix: String, list: List<JSONObject>): Boolean {
         val raw = JSONArray(list.take(MAX)).toString()

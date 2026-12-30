@@ -390,7 +390,7 @@ object LiveSearch {
                 val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 // 1.9.242: «Mostrando resultados para «harry potter»» (la API corrigió lo escrito)
                 o.optString("corrected").takeIf { it.isNotBlank() && it != "null" }?.let { corrections[norm(q)] = it }
-                // 1.9.584: la API entendió lo pedido («series como Dark», «terror de los 90», «la del barco que se hunde»): no hace
+                // 1.9.587: la API entendió lo pedido («series como Dark», «terror de los 90», «la del barco que se hunde»): no hace
                 // falta esperar a las fuentes, que solo buscan por nombre
                 if (o.optBoolean("enough")) enough.add(norm(q))
                 o.optJSONArray("results")?.let { onPart(Api.items(it)) }

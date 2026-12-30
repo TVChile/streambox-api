@@ -34,7 +34,7 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/heroPlay" android:layout_width="wrap_content" android:layout_height="46dp"
                 android:minWidth="150dp" android:paddingHorizontal="18dp"
-                android:background="@drawable/pm_btn_white" android:gravity="center" android:orientation="horizontal"
+                android:background="@drawable/pm_btn_white_rect" android:gravity="center" android:orientation="horizontal" android:stateListAnimator="@animator/pm_press"
                 android:clickable="true" android:focusable="true" android:contentDescription="Reproducir">
                 <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_play" android:tint="#000000" android:contentDescription="@null"/>
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
