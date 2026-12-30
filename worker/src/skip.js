@@ -74,10 +74,27 @@ async function fromIntrodb(id, s, e) {
 
 // 30-12 («Omitir créditos»): theintrodb trae TODOS los tramos de créditos (Iron Man: créditos, la escena con Nick Fury
 // y otro tramo corto). Se guardan todos (`creditsAll`) para saber dónde hay una escena entremedio. Sin s/e = película.
+// 30-12: theintrodb le responde 429 «usage_limit_exceeded» a la API (sale por direcciones de Cloudflare que comparten
+// muchos; desde una casa responde). Con un 429 se descansa lo que dice (`retry_after_seconds`) sin preguntarle, y la
+// respuesta lleva `ask` (su dirección): la app la pide desde la casa y la manda (POST /v1/skip { tidb }), que queda
+// guardada para todos.
+let tidbPause = 0;
+export const tidbUrl = (id, s, e) => `https://api.theintrodb.org/v2/media?imdb_id=${id}${s == null ? '' : `&season=${s}&episode=${e}`}`;
 async function fromTheIntroDb(id, s, e) {
-  const q = s == null ? '' : `&season=${s}&episode=${e}`;
-  const d = await getJson(`https://api.theintrodb.org/v2/media?imdb_id=${id}${q}`);
-  if (!d || d.error) return {};
+  if (Date.now() < tidbPause) throw new Error('pausa');
+  const r = await fetch(tidbUrl(id, s, e), { headers: { Accept: 'application/json', 'User-Agent': 'streambox-api' }, signal: AbortSignal.timeout(SRC_TIMEOUT) });
+  if (r.status === 429) {
+    const j = await r.json().catch(() => ({}));
+    const sec = Math.min(24 * 3600, Math.max(600, Number(j?.retry_after_seconds) || 3600));
+    tidbPause = Date.now() + sec * 1000;
+    throw new Error('HTTP 429');
+  }
+  if (r.status === 404) return {};
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return parseTidb(await r.json());
+}
+export function parseTidb(d) {
+  if (!d || typeof d !== 'object' || d.error) return {};
   const one = (list) => (Array.isArray(list) && list.length ? seg(list[0].start_ms ?? 0, list[0].end_ms) : null);
   const all = Array.isArray(d.credits) ? d.credits.map((x) => seg(x.start_ms ?? 0, x.end_ms)).filter(Boolean) : [];
   return { intro: one(d.intro), recap: one(d.recap), credits: one(d.credits), creditsAll: all.length > 1 ? all.slice(1) : [] };
@@ -164,6 +181,7 @@ async function askSources(c, id, s, e, durMs) {
   let failed = 0;
   for (const [name, v] of got) {
     if (v === null) { failed++; continue; }
+    if (name === 'theintrodb') out._t = 1;
     for (const k of ['intro', 'recap', 'credits']) if (v[k]) (out[k] ||= []).push({ ...v[k], src: name });
     for (const x of v.creditsAll || []) (out.credits ||= []).push({ ...x, src: name, more: 1 });
   }
@@ -221,10 +239,11 @@ async function skipMovie(c, id, durMs) {
     let failed = 0;
     for (const [name, v] of got) {
       if (v === null) { failed++; continue; }
+      if (name === 'theintrodb') cands._t = 1;
       for (const k of ['intro', 'credits']) if (v[k]) (cands[k] ||= []).push({ ...v[k], src: name });
       for (const x of v.creditsAll || []) (cands.credits ||= []).push({ ...x, src: name, more: 1 });
     }
-    const found = Object.keys(cands).length > 0;
+    const found = Object.keys(cands).some((k) => k !== '_t');
     const value = failed === got.length && db ? db.value : cands;
     // Si una base falló (red, tiempo), lo de la otra sirve ahora pero se vuelve a preguntar en 1 h: theintrodb es la que
     // trae los tramos que separan la escena de los créditos
@@ -233,7 +252,7 @@ async function skipMovie(c, id, durMs) {
     db = { value };
   }
   const v = db.value || {};
-  return { v: 1, movie: 1, intro: pick(v.intro, 'intro', durMs, false), recap: null, credits: pick((v.credits || []).filter((x) => !x.more), 'credits', durMs, false), scenes: creditScenes(v.credits, durMs) };
+  return { v: 1, movie: 1, ...(v._t ? {} : { ask: tidbUrl(id) }), intro: pick(v.intro, 'intro', durMs, false), recap: null, credits: pick((v.credits || []).filter((x) => !x.more), 'credits', durMs, false), scenes: creditScenes(v.credits, durMs) };
 }
 
 const near = (a, b) => Math.abs(a.s - b.s) <= 4000 && Math.abs((a.e ?? a.s) - (b.e ?? b.s)) <= 4000;
@@ -328,7 +347,7 @@ export async function skipGet(c, q) {
   let db = got.get(keys[0]);
   if (!db || Date.now() > db.fresh) {
     const fresh = await askSources(c, id, s, e, durMs);
-    const found = Object.keys(fresh.cands).length > 0;
+    const found = Object.keys(fresh.cands).some((k) => k !== '_t');
     // Si todas fallaron por la red, se guarda lo de antes (o nada) y se vuelve a preguntar en 1 h
     const value = fresh.failed === SOURCES.length && db ? db.value : fresh.cands;
     const ms = found ? FOUND_KEEP : fresh.failed === SOURCES.length ? 3600000 : EMPTY_RETRY;
@@ -342,6 +361,7 @@ export async function skipGet(c, q) {
   const out = { v: 1, fp: FP_VERSION };
   for (const k of ['intro', 'recap', 'credits']) out[k] = pick(k === 'credits' ? (db.value?.[k] || []).filter((x) => !x.more) : db.value?.[k], k, durMs, anime);
   out.scenes = creditScenes(db.value?.credits, durMs);
+  if (!db.value?._t) out.ask = tidbUrl(id, s, e);
 
   // Lo aprendido escuchando este mismo capítulo (de otra copia, puede ir corrido: la huella manda en la app)
   const mine = st.learned[e];
@@ -379,7 +399,35 @@ export async function skipGet(c, q) {
 const b64ok = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max && /^[A-Za-z0-9+/=]+$/.test(x);
 const pair = (x, maxMs) => Array.isArray(x) && x.length === 2 && x.every((v) => v == null || (Number.isFinite(v) && v >= 0 && v <= maxMs)) && x[0] != null && (x[1] == null || x[1] > x[0]);
 
+// Lo que el equipo trajo de theintrodb desde la casa (respuesta a `ask`): se junta con lo guardado y se responde lo de
+// siempre ya recalculado. Solo si la API todavía no tenía lo de theintrodb (el primero gana).
+async function tidbPost(c, body) {
+  const id = String(body?.id || '');
+  if (!valid(id)) return { ok: false };
+  const movie = Number(body.m) === 1;
+  const s = Math.max(0, Math.min(200, Number(body?.s) || 0));
+  const e = Math.max(1, Math.min(5000, Number(body?.e) || 1));
+  const key = movie ? movieKey(id) : dbKey(id, s, e);
+  const v = parseTidb(body.tidb);
+  const okSeg = (x) => x && x.s <= 6 * 3600000 && (x.e == null || x.e <= 6 * 3600000);
+  const cur = await c.cache.get(key).catch(() => null);
+  if (cur && !cur.value?._t) {
+    const value = { ...cur.value, _t: 1 };
+    for (const k of ['intro', 'recap', 'credits']) {
+      const list = (value[k] || []).filter((x) => x.src !== 'theintrodb');
+      if (okSeg(v[k])) list.push({ ...v[k], src: 'theintrodb' });
+      if (k === 'credits') for (const x of v.creditsAll || []) if (okSeg(x)) list.push({ ...x, src: 'theintrodb', more: 1 });
+      if (list.length) value[k] = list; else delete value[k];
+    }
+    await c.cache.set(key, value, FOUND_KEEP, FOUND_KEEP).catch(() => {});
+  }
+  const q = new URLSearchParams({ id, dur: String(Number(body.dur) || 0) });
+  if (movie) q.set('m', '1'); else { q.set('s', String(s)); q.set('e', String(e)); }
+  return skipGet(c, q);
+}
+
 export async function skipPost(c, body) {
+  if (body?.tidb) return tidbPost(c, body);
   const id = String(body?.id || '');
   const s = Math.max(0, Math.min(200, Number(body?.s) || 0));
   const e = Math.max(1, Math.min(5000, Number(body?.e) || 1));
