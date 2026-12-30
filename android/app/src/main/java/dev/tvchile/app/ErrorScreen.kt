@@ -106,8 +106,9 @@ object ErrorScreen {
     }
 
 
-    /** Demos del diseño de TV (30-12, el usuario con foto de Dune: «haz mejor ese»). Vacío = el de siempre. */
-    internal var tvLook = ""
+    /** Diseño de TV (30-12, el usuario con foto de Dune: «haz mejor ese»; de 4 demos eligió la «B»: todo centrado sobre
+     *  la imagen del título desenfocada y oscura, logo por superficie, botones redondeados). Vacío = el de antes. */
+    internal var tvLook = "B"
 
     private fun showTvDemo(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?,
                            retry: () -> Unit, back: () -> Unit): View {
