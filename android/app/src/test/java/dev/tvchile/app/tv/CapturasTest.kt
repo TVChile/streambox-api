@@ -403,9 +403,9 @@ class CapturasTest {
 
     // 30-12: demos del diseño de celular (el usuario: «muestra varias demos»), acostado y parado
     @Config(sdk = [35], qualifiers = "w667dp-h300dp-land-xxhdpi")
-    @Test fun celErrorDemos() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "A" }
+    @Test fun celErrorDemos() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "N" }
     @Config(sdk = [35], qualifiers = "w393dp-h852dp-port-xxhdpi")
-    @Test fun celErrorDemosParado() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-parado-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "A" }
+    @Test fun celErrorDemosParado() { for (l in listOf("A", "B", "C", "D")) { dev.tvchile.app.ErrorScreen.phoneLook = l; capturaError("cel-error-demo-parado-$l") }; dev.tvchile.app.ErrorScreen.phoneLook = "N" }
 
     private fun capturaError(name: String) {
         fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
