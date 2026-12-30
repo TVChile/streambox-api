@@ -88,7 +88,7 @@ function nth(list, n) { const a = Float32Array.from(list).sort(); return a[Math.
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1, sv: 0.3, genre: 0.16, country: 0.2, qual: [0.3, 0.24], votes: [0.5, 0.36], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0 };
+export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0 };
 export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS } = {}) {
   const { n, d, t: T, ids, g, co, yr, qual, votes, flags, k: K, sims, simw } = ix;
   const U = new Float32Array(d);

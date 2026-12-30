@@ -23,13 +23,14 @@ nums=np.array([num(k) for k in keys],'u4')
 def vecs(name,n,V8): open(f'{OUT}/{name}','wb').write(np.array([len(n),0],'<u4').tobytes()+np.asarray(n,'<u4').tobytes()+V8.astype('i1').tobytes()); print(name,len(n),V8.nbytes>>10,'KB')
 q8=lambda A,k:np.round(A*k).clip(-127,127).astype('i1')
 g=nums>0; vecs('sem.bin',nums[g],q8(S[g],400))
-# gusto de verdad (MovieLens)
-s=np.load('ml/split.npz'); z=np.load('ml/svd.npz'); k=96; V=((z['v'][:k].T)*np.sqrt(z['s'][:k])).astype('f4'); im=s['imdb']; cnt=s['cnt']
-cat={int(d['k'][8:]) for d in every+docs if d['k'].startswith('movie:tt')}; keep=np.array([int(i) in cat for i in im])&(np.linalg.norm(V,axis=1)>1e-3); sc=127/np.abs(V[keep]).max(); vecs('taste.bin',im[keep].astype('u4')*2,q8(V[keep],sc))
+# gusto de verdad: MovieLens + Amazon en un solo espacio (amazon/joint.py). ids = número de IMDb × 2 (+1 si es serie)
+z=np.load('amz/joint.npz'); tids=z['ids'].astype('i8'); V=z['V'].astype('f4'); cnt=z['cnt']; ml=np.load('ml/split.npz'); mlc={int(i)*2:int(n) for i,n in zip(ml['imdb'],ml['cnt'])}
+cat=set(num(d['k']) for d in every+docs); L_=np.linalg.norm(V,axis=1); keep=np.array([int(i) in cat for i in tids])&(L_>1e-3); V=V[keep]; tids=tids[keep]; L_=L_[keep]; cnt=np.array([mlc.get(int(i),c) for i,c in zip(tids,cnt[keep])])
+isml=np.array([int(i) in mlc for i in tids]); vecs('taste.bin',tids.astype('u4'),q8(un(V),160)); open(f'{OUT}/taste_len.bin','wb').write(np.where(isml,L_,-L_).astype('<f4').tobytes()); print('de MovieLens',isml.sum(),'series',(tids%2==1).sum(),'recorte',(np.abs(un(V)*160)>127).mean())
 # mapa significado → gusto
-ix={int(n):i for i,n in enumerate(nums)}; it=np.array([j for j in np.flatnonzero(keep) if int(im[j])*2 in ix]); r=np.array([ix[int(im[j])*2] for j in it]); Y=un(V[it]); W_=np.sqrt(np.log1p(cnt[it]))[:,None]
+ix={int(n):i for i,n in enumerate(nums)}; it=np.array([j for j in range(len(tids)) if int(tids[j]) in ix]); r=np.array([ix[int(tids[j])] for j in it]); Y=un(V[it]); W_=np.sqrt(np.log1p(cnt[it]))[:,None]
 def ridge(A,l): A=np.c_[A,np.ones(len(A),'f4')]; return np.linalg.solve((A*W_).T@(A*W_)+l*np.eye(A.shape[1]),(A*W_).T@(Y*W_)).astype('f4')
-B=ridge(Xc[r],5); g2=g&~np.isin(nums,(im[keep]*2).astype('u4')); G=un(np.c_[Xc[g2],np.ones(g2.sum(),'f4')]@B); vecs('guess.bin',nums[g2],q8(G,300))
+B=ridge(Xc[r],5); g2=g&~np.isin(nums,tids.astype('u4')); G=un(np.c_[Xc[g2],np.ones(g2.sum(),'f4')]@B); vecs('guess.bin',nums[g2],q8(G,300))
 M=ridge(un(Xc@P)[r]*1.0,.3); open(f'{OUT}/map.bin','wb').write(M.astype('<f4').tobytes()); print('mapa',M.shape,'con gusto y texto',len(it))
 # tabla de palabras
 J=json.load(open('textos.json')); ld=lambda p:np.concatenate([np.load(f).astype('f4') for f in sorted(glob.glob(f'tv/{p}*.npy'))]); TT=ld('T'); VV=ld('V'); T=J['T'][:len(TT)]; voc=J['V'][:len(VV)]; 

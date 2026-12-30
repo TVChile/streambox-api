@@ -18,8 +18,9 @@
 // Aquí, cada día: se baja el catálogo de la API (/v1/rec/dump), se ubican los títulos nuevos (con la tabla de palabras: no
 // hace falta ningún modelo), se suman las notas y votos de IMDb (archivo público) y se arma todo de nuevo.
 // Consumo: 1 vez cada ~20 h: ~80 peticiones a la API (~95.000 filas leídas de D1), 1 archivo de IMDb (8 MB); GitHub ~1 min.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -111,11 +112,15 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
 
   // Significado: el del modelo si está; si es un título nuevo, el promedio de sus palabras
   const sem = readVecs(`${datos}sem.bin`, S), words = loadWords(`${datos}words.bin`);
+  // El largo de cada vector de gusto (cuánta gente y qué tan clara): negativo = viene de Amazon (series y películas que
+  // MovieLens no tiene), donde el largo depende de cuánto se vendió: en las series se junta con el de los que tienen votos parecidos
+  const tasteLen = new Float32Array(readFileSync(`${datos}taste_len.bin`).buffer.slice(0));
   const taste = readVecs(`${datos}taste.bin`, D), guess = readVecs(`${datos}guess.bin`, D);
   const W = new Float32Array(readFileSync(`${datos}map.bin`).buffer.slice(0)); // significado (128) + 1 → gusto (96)
   const V = new Float32Array(N * S), T = new Float32Array(N * D);
   const src = new Uint8Array(N); // 2 = gusto de personas de verdad, 1 = ubicado por significado, 0 = sin texto
   let fresh = 0, cf = 0;
+  const own = new Float32Array(N); // largo propio (tasteLen)
   // Un texto leído por palabras cae siempre cerca de un mismo punto (y ese título saldría en todas las búsquedas): se resta
   // ese punto, medido con títulos que ya leyó el modelo
   const mid = new Float32Array(S), known = rows.filter((r) => sem.map.has(numOf(r.t, r.id))).slice(0, 800);
@@ -129,7 +134,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
     V.set(norm1(v), i * S);
     const t = taste.map.get(num);
     const tv = T.subarray(i * D, i * D + D);
-    if (t != null) { for (let d = 0; d < D; d++) tv[d] = taste.v[t * D + d]; src[i] = 2; cf++; }
+    if (t != null) { for (let d = 0; d < D; d++) tv[d] = taste.v[t * D + d]; fit(T, i, D, Math.abs(tasteLen[t])); src[i] = 2; own[i] = tasteLen[t]; cf++; }
     else if (guess.map.has(num)) { const p = guess.map.get(num) * D; for (let d = 0; d < D; d++) tv[d] = guess.v[p + d]; src[i] = 1; } else {
       for (let d = 0; d < D; d++) { let x = W[S * D + d]; for (let q = 0; q < S; q++) x += V[i * S + q] * W[q * D + d]; tv[d] = x; }
       src[i] = 1;
@@ -166,7 +171,8 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   // Lo ubicado por significado se acerca un poco a sus vecinos de TMDB (los que tienen gusto de personas de verdad pesan
   // más), y su largo es el de los títulos con votos parecidos (medido en frío, sin sus notas: acierta 0,37; con sus notas
   // 0,53; solo por conocidos 0,21; al azar 0,02)
-  const target = medianNorm(T, src, votes, D);
+  const target = medianNorm(T, own, votes, D);
+  for (let i = 0; i < N; i++) if (own[i] < 0 && rows[i].t === 'series') fit(T, i, D, Math.sqrt(-own[i] * target(votes[i], qual[i])));
   for (let i = 0; i < N; i++) if (src[i] !== 2) fit(T, i, D, target(votes[i], qual[i]));
   for (let turn = 0; turn < 1; turn++) {
     const next = T.slice();
@@ -227,7 +233,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   // ---------- Escritura ----------
   let max = 0; for (const x of T) max = Math.max(max, Math.abs(x));
   const scale = max / 127;
-  const T8 = new Int8Array(N * D); for (let i = 0; i < T.length; i++) T8[i] = Math.round(T[i] / scale);
+  const T8 = new Int8Array(N * D); for (let i = 0; i < T.length; i++) T8[i] = Math.max(-127, Math.min(127, Math.round(T[i] / scale)));
   const V8 = new Int8Array(N * S); for (let i = 0; i < V.length; i++) V8[i] = Math.max(-127, Math.min(127, Math.round(V[i] * 400)));
   const ids = new Uint32Array(rows.map((r) => numOf(r.t, r.id)));
   const off = new Uint32Array(themes.length + 1); lists.forEach((l, k) => { off[k + 1] = off[k] + l.length; });
@@ -245,9 +251,9 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
 const len = (A, i, d) => { let s = 0; for (let q = i * d; q < i * d + d; q++) s += A[q] * A[q]; return Math.sqrt(s) || 1; };
 const fit = (A, i, d, to) => { const k = to / len(A, i, d); for (let q = i * d; q < i * d + d; q++) A[q] *= k; };
 // Largo que le toca a un título ubicado por significado: el de los que tienen gusto de verdad con votos parecidos
-function medianNorm(T, src, votes, d) {
+function medianNorm(T, own, votes, d) {
   const b = Array.from({ length: 16 }, () => []);
-  for (let i = 0; i < src.length; i++) if (src[i] === 2) b[votes[i] >> 4].push(len(T, i, d));
+  for (let i = 0; i < own.length; i++) if (own[i] > 0) b[votes[i] >> 4].push(len(T, i, d));
   let last = 1;
   const m = b.map((l) => (l.length >= 8 ? (last = l.sort((x, y) => x - y)[l.length >> 1]) : null));
   for (let i = m.length - 1, nx = last; i >= 0; i--) { if (m[i] == null) m[i] = nx; else nx = m[i]; }
@@ -348,11 +354,18 @@ function wordShards(words, rows, ids, told) {
   });
 }
 
+// Huella de lo que arma el índice (datos y este archivo): si cambia, se arma de nuevo aunque el guardado sea de hoy
+export function recSig() {
+  const h = createHash('sha1');
+  for (const f of readdirSync(DATOS).sort()) h.update(f).update(readFileSync(DATOS + f));
+  return h.update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
+}
+export const recStale = (info) => { try { return JSON.parse(readFileSync(info, 'utf8')).sig !== recSig(); } catch { return true; } };
 export async function buildRecIndex(out, saved, base, key) {
   mkdirSync(saved, { recursive: true });
   const infoF = `${out}/rec/info.json`;
   const old = existsSync(infoF) ? JSON.parse(readFileSync(infoF, 'utf8')) : null;
-  if (old && Date.now() - Date.parse(old.at) < EVERY && !process.env.REC_FORCE) return console.log(`[rec] al día (${old.at})`);
+  if (old && old.sig === recSig() && Date.now() - Date.parse(old.at) < EVERY && !process.env.REC_FORCE) return console.log(`[rec] al día (${old.at})`);
   const rows = await dumpCatalog(base, key);
   if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
   const ratings = await imdbRatings(new Set(rows.map((r) => r.id)), `${saved}/ratings.json`);
@@ -361,7 +374,7 @@ export async function buildRecIndex(out, saved, base, key) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
   writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj);
   r.shards.forEach((b, i) => writeFileSync(`${dir}/w/${String(i).padStart(2, '0')}.bin`, b));
-  writeFileSync(infoF, JSON.stringify(r.info));
+  writeFileSync(infoF, JSON.stringify({ ...r.info, sig: recSig() }));
   console.log('[rec]', JSON.stringify(r.info));
 }
 

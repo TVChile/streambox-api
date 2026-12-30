@@ -14,7 +14,7 @@ import { buildAnimeSitesIndex, SITES as ANIME_SITES } from './anime-sitios-index
 import { buildLatinSitesIndex, SITES as LATIN_SITES } from './sitios-latinos-index.mjs';
 import { buildDisneyIndex } from './disney-index.mjs';
 import { buildTop10Index } from './top10-index.mjs';
-import { buildRecIndex } from './rec-index.mjs';
+import { buildRecIndex, recStale } from './rec-index.mjs';
 
 // Dos modos (13-12, pedido del usuario: «¿qué tiene que ver el anime con las mejoras de la app?»: la APK nueva esperaba
 // detrás del índice de LatAnime, que tardó 26 min, y la publicación se cortaba a los 40 sin subir nada):
@@ -151,9 +151,9 @@ if (vercineOn && existsSync('.vercine-copias/vercine')) cpSync('.vercine-copias/
 if (!reuse('top10', existsSync('.home-copias/out/top10'))) await buildTop10Index('.home-copias').catch((err) => console.warn('[top10] índice no actualizado:', err.message));
 if (existsSync('.home-copias/out/top10')) cpSync('.home-copias/out/top10', '.web-dist/top10', { recursive: true });
 // Índice de gustos y de significado de todo el catálogo (scripts/rec-index.mjs, 30-12): lo leen el inicio de cada perfil, las
-// sugerencias y la búsqueda (gustos.js, semantico.js). Una vez cada ~20 h (~3 min); si falla, se publica el de la vuelta
+// sugerencias y la búsqueda (gustos.js, semantico.js). Una vez cada ~20 h (~1 min), o al tiro si cambiaron sus datos; si falla, se publica el de la vuelta
 // anterior. Queda en .home-copias (ya está en la caché de GitHub)
-if (!reuse('rec', existsSync('.home-copias/out/rec/core.bin'))) await buildRecIndex('.home-copias/out', '.home-copias/rec', vars.API_BASE, vars.API_KEY).catch((err) => console.warn('[rec] índice no actualizado:', err.message));
+if (recStale('.home-copias/out/rec/info.json') || !reuse('rec', existsSync('.home-copias/out/rec/core.bin'))) await buildRecIndex('.home-copias/out', '.home-copias/rec', vars.API_BASE, vars.API_KEY).catch((err) => console.warn('[rec] índice no actualizado:', err.message));
 if (existsSync('.home-copias/out/rec')) cpSync('.home-copias/out/rec', '.web-dist/rec', { recursive: true });
 // Índice IMDb → Pixeldrain de Pro Flixs (scripts/proflix-index.mjs, 13-12): lo lee la API (proflix.js). Si falla, se
 // publica el de la vuelta anterior (guardado en .proflix-copias/proflix)

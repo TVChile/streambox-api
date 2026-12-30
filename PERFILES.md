@@ -224,8 +224,10 @@ sugerencias de TMDB** guardadas, así que el algoritmo no los veía, y (c) solo 
 **El índice** (`scripts/rec-index.mjs`, una vez al día al publicar la web → Pages `rec/`; datos en `scripts/rec-datos`,
 hechos con `scripts/rec-modelo`, ver su LEEME). Por cada título:
 - un **vector de gusto** (96 números): dos títulos con vectores parecidos les gustan a las mismas personas. Sale de 32
-  millones de notas de 200.000 personas (MovieLens). Series, estrenos y lo latino, que no están ahí, se ubican por de qué
-  tratan, por lo que TMDB recomienda junto a ellos y por sus votos en IMDb;
+  millones de notas de 200.000 personas (MovieLens, solo películas) y de 2 millones de valoraciones de 479.000 personas en
+  Amazon (3.300 series y 10.700 películas), en UN solo espacio (`scripts/rec-modelo/amazon/joint.py`): 7.200 películas de
+  MovieLens, 2.300 películas más y 2.200 series. Lo demás (estrenos, lo latino) se ubica por de qué trata, por lo que TMDB
+  recomienda junto a eso y por sus votos en IMDb;
 - un **vector de significado** (128 números): de qué trata (modelo bge-m3 sobre título, géneros, etiquetas, sinopsis y
   personas, y las etiquetas que la gente les puso a las películas en MovieLens), y lo mismo para 83.000 palabras;
 - sus **24 más parecidos** que se pueden ver (gusto + significado + TMDB + saga), géneros, países, año, duración, nota de
@@ -233,8 +235,8 @@ hechos con `scripts/rec-modelo`, ver su LEEME). Por cada título:
 El Worker lo baja una vez cada 12 h por instancia (`gustos.js` ~5,5 MB para el inicio; `semantico.js` ~4 MB para buscar) y
 lo usa sin convertir nada: **0 lecturas de D1 para ponerle puntaje a todo el catálogo**.
 
-**El puntaje** (`scoreAll`): personas con sus mismos gustos (1) + votos de los parecidos a lo que vio (0,3) + géneros (0,16) y
-países (0,2) + calidad + conocido + un empujón a los estrenos, por su preferencia de película o serie; lo que dejó a medias
+**El puntaje** (`scoreAll`, `WEIGHTS`): personas con sus mismos gustos (1,1) + votos de los parecidos a lo que vio (0,2) + géneros (0,13) y
+países (0,16) + calidad + conocido + un empujón a los estrenos, por su preferencia de película o serie; lo que dejó a medias
 resta. Con poco visto pesa más lo bueno y conocido. Los pesos se eligieron probando con personas que el modelo no vio.
 Perfil infantil (`kids`, y `kidsOnly` si casi todo lo que ve es infantil): lo de adultos se aparta por la edad de la ficha
 o, si no hay, por los géneros (`audience`).
@@ -268,9 +270,11 @@ Si el índice no se puede leer, sale el inicio de todos (y no se guarda: se rein
 - tras un título que calza, los más parecidos; también si ese título existe pero hoy no se puede ver.
 
 **Medido, inicio** (con películas y personas que el modelo no vio; de los 30 primeros recomendados, qué parte eran de verdad de
-las que a esa persona le gustaron, con 1 / 3 / 6 / 12 títulos vistos): **0,26 / 0,35 / 0,41 / 0,48**; recomendando solo lo más
-conocido, 0,24 / 0,24 / 0,22 / 0,24. Sin contar las 200 más famosas (acertar lo que no es obvio): 0,22 / 0,28 / 0,34 / 0,39
+las que a esa persona le gustaron, con 1 / 3 / 6 / 12 títulos vistos): **0,28 / 0,37 / 0,42 / 0,48**; recomendando solo lo más
+conocido, 0,24 / 0,24 / 0,22 / 0,24. Sin contar las 200 más famosas (acertar lo que no es obvio): 0,24 / 0,29 / 0,34 / 0,40
 contra 0,09. El método anterior (géneros + sugerencias de TMDB) daba 0,10 con 6 vistas.
+**Series** (personas de Amazon apartadas; se esconde una serie que les gustó): entre las 10 primeras, **0,20**; ubicadas solo por
+de qué tratan, 0,13; por conocidas, 0,12 (entre 30: 0,37 / 0,25 / 0,24). Por eso se sumó Amazon.
 
 **Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
 palabras): la película que era sale primera en 26 y entre las 10 primeras en 40; antes no se podía buscar así.
