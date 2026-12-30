@@ -60,14 +60,14 @@ const GENRE_W = W({
   animadas: 'animada animadas animado animados animacion dibujos caricatura caricaturas', infantiles: 'infantil infantiles nino nina ninos ninas familiar familiares familia chicos',
   documentales: 'documental documentales', belicas: 'guerra belica belicas belico', western: 'western westerns vaqueros', misterio: 'misterio misterios',
   crimen: 'crimen crimenes policial policiales policiaca policiacas', fantasia: 'fantasia', aventura: 'aventura aventuras', musicales: 'musical musicales',
-  historia: 'historica historicas historico historicos', scifi: 'cienciaficcion scifi', anime: 'anime animes', telenovela: 'telenovela telenovelas novela novelas', reality: 'reality realities',
+  historia: 'historica historicas historico historicos', scifi: 'cienciaficcion scifi', anime: 'anime animes', telenovela: 'telenovela telenovelas novela novelas teleserie teleseries', reality: 'reality realities',
 });
 const COUNTRY_W = W({
   mexico: 'mexicana mexicanas mexicano mexicanos', corea: 'coreana coreanas coreano coreanos dorama doramas kdrama kdramas', japon: 'japonesa japonesas japones japoneses',
   turquia: 'turca turcas turco turcos', espana: 'espanola espanolas espanoles', colombia: 'colombiana colombianas colombiano', argentina: 'argentina argentinas argentino argentinos',
   chile: 'chilena chilenas chileno chilenos', india: 'hindu hindues bollywood',
 });
-const MOVIE_W = new Set('pelicula peliculas peli pelis film films movie movies'.split(' '));
+const MOVIE_W = new Set('cine pelicula peliculas peli pelis film films movie movies'.split(' '));
 const SERIES_W = new Set('serie series miniserie miniseries'.split(' '));
 const FILL = new Set('de del la las el los lo un una unos unas y e o en con para ver que sean sea muy mas algo buenisima hoy noche tarde esta este mi mis por favor quiero busco dame ponme todas todos ano anos decada epoca'.split(' '));
 const BEST_W = new Set('mejor mejores top buena buenas bueno buenos recomendada recomendadas recomendacion recomendaciones imperdible imperdibles aclamada aclamadas premiada premiadas excelentes'.split(' '));
@@ -80,14 +80,11 @@ const LIKE_RE = /^(?:(?:ver |busco |quiero |algo |alguna? |unas? |una? )*)(pelic
 // «asesinos en serie»: ahí «serie» no es una serie
 const IN_SERIES = /\b(\w+(?:es)?) en serie\b/g;
 
-// null = es un nombre o una descripción (sigue la búsqueda de siempre)
-export function understand(q) {
-  const text = normalize(q).replace(/\bciencia ficcion\b/g, 'cienciaficcion').replace(/\bk drama/g, 'kdrama').replace(IN_SERIES, '$1');
-  const like = LIKE_RE.exec(text);
-  if (like && like[2].length >= 2 && (like[1] || /parecid|similar|estilo|parezca|gusto|^(?:algo|alguna?|una?|unas) .*(?:tipo|como) /.test(text))) {
-    return { like: like[2], type: like[1] ? (/^peli/.test(like[1]) ? 'movie' : /^serie/.test(like[1]) ? 'series' : null) : null };
-  }
+// Las palabras de un pedido: tipo, géneros, países, años, orden… y las que sobran (`extra`)
+const plainText = (q) => normalize(q).replace(/\bciencia ficcion\b/g, 'cienciaficcion').replace(/\bk drama/g, 'kdrama').replace(IN_SERIES, '$1');
+function parse(text) {
   const f = { genres: [], countries: [], type: null, from: 0, to: 0, sort: null, short: false };
+  const extra = [];
   let mods = 0;
   let rest = ` ${text} `
     .replace(/ (?:de |en )?(?:los |las |anos |decada (?:de )?(?:los )?)+(19|20)?(\d)0s? /, (_, c, d) => { mods++; f.from = c ? Number(`${c}${d}0`) : Number(d) >= 3 ? 1900 + d * 10 : 2000 + d * 10; f.to = f.from + 9; return ' '; })
@@ -95,8 +92,24 @@ export function understand(q) {
   for (const w of rest.trim().split(' ').filter(Boolean)) {
     if (MOVIE_W.has(w)) f.type = 'movie';
     else if (SERIES_W.has(w)) f.type = 'series';
-    else if (GENRE_W.has(w)) { const k = GENRE_W.get(w); if (!f.genres.includes(k)) f.genres.push(k); } else if (COUNTRY_W.has(w)) { const k = COUNTRY_W.get(w); if (!f.countries.includes(k)) f.countries.push(k); if (/^(dorama|kdrama)/.test(w)) f.type ||= 'series'; } else if (BEST_W.has(w)) { f.sort = 'best'; mods++; } else if (NEW_W.has(w)) { f.sort = 'new'; mods++; } else if (OLD_W.has(w)) { f.to = f.to || 1989; mods++; } else if (SHORT_W.has(w)) { f.short = true; mods++; } else if (TENS[w]) { f.from = TENS[w]; f.to = f.from + 9; mods++; } else if (/^(19[2-9]\d|20[0-3]\d)$/.test(w) && !f.from) { f.from = f.to = Number(w); mods++; } else if (!FILL.has(w)) return null; // una palabra que no se conoce: es un título, una persona o una descripción
+    else if (GENRE_W.has(w)) { const k = GENRE_W.get(w); if (!f.genres.includes(k)) f.genres.push(k); if (/^teleserie/.test(w)) f.type ||= 'series'; } else if (COUNTRY_W.has(w)) { const k = COUNTRY_W.get(w); if (!f.countries.includes(k)) f.countries.push(k); if (/^(dorama|kdrama)/.test(w)) f.type ||= 'series'; } else if (BEST_W.has(w)) { f.sort = 'best'; mods++; } else if (NEW_W.has(w)) { f.sort = 'new'; mods++; } else if (OLD_W.has(w)) { f.to = f.to || 1989; mods++; } else if (SHORT_W.has(w)) { f.short = true; mods++; } else if (TENS[w]) { f.from = TENS[w]; f.to = f.from + 9; mods++; } else if (/^(19[2-9]\d|20[0-3]\d)$/.test(w) && !f.from) { f.from = f.to = Number(w); mods++; } else if (!FILL.has(w)) extra.push(w); // una palabra que no se conoce: un título, una persona o de qué trata
   }
+  return { f, mods, extra };
+}
+// Pedidos que son una fila ya hecha (daily.js, mas.js)
+const ASK_ROW = [[/\b(oscars|(ganador\w*|premi\w*|mejor pelicula)\b.*\boscar|oscar a (la )?mejor pelicula)\b/, 'oscar'], [/\b(hechos|historias?|casos?) (de la vida )?real(es)?\b/, 'biograficas']];
+
+// null = es un nombre o una descripción (sigue la búsqueda de siempre)
+export function understand(q) {
+  const text = plainText(q);
+  const like = LIKE_RE.exec(text);
+  if (like && like[2].length >= 2 && (like[1] || /parecid|similar|estilo|parezca|gusto|^(?:algo|alguna?|una?|unas) .*(?:tipo|como) /.test(text))) {
+    return { like: like[2], type: like[1] ? (/^peli/.test(like[1]) ? 'movie' : /^serie/.test(like[1]) ? 'series' : null) : null };
+  }
+  const { f, mods, extra } = parse(text);
+  f.row = ASK_ROW.find(([re]) => re.test(text))?.[1] || null;
+  if (f.row) return { facets: { ...f, sort: null }, text };
+  if (extra.length) return null;
   const kinds = f.genres.length + f.countries.length;
   // «terror», «guerra», «películas de guerra», «series turcas», «comedia romántica»: un género o un país basta («familia» no)
   if ((!mods && (!kinds || /^famili/.test(text))) || (!kinds && !f.type && !f.sort && !f.from && !f.to)) return null;
@@ -124,11 +137,15 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
   const gm = f.genres.reduce((m, k) => m | (1 << GENRE_BITS[k]), 0), cm = f.countries.reduce((m, k) => m | (1 << COUNTRY_BITS[k]), 0);
   const y0 = f.from ? f.from - 1880 : 1, y1 = f.to ? f.to - 1880 : 255;
   const Y = new Date().getFullYear() - 1880;
+  const row = f.row ? ix.themeAt.get(f.row) : null;
+  if (f.row && (row == null || f.type === 'series')) return null;
+  const inRow = row == null ? null : new Set(ix.flat.subarray(ix.off[row], ix.off[row + 1]));
   const anim = 1 << GENRE_BITS.animadas;
   const fits = (gm) => {
     const list = [];
     for (let i = 0; i < ix.n; i++) {
       if (P[i] <= -1 && !(ix.flags[i] & 1)) continue;
+      if (inRow && !inRow.has(i)) continue;
       if (f.type && (ix.ids[i] & 1) !== (f.type === 'series' ? 1 : 0)) continue;
       if ((ix.g[i] & gm) !== gm || (cm && !(ix.co[i] & cm))) continue;
       if (!ix.yr[i] || ix.yr[i] < y0 || ix.yr[i] > y1) continue;
@@ -147,7 +164,10 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
   const on = near ? new Map(list.map((i) => [i, near(ix.ids[i])])) : null;
   const fit = (i) => (on ? 0.7 * on.get(i) : 0);
   // Una comedia que es solo comedia antes que un drama con algo de comedia
-  const pure = (i) => { let n = 0; for (let m = ix.g[i]; m; m &= m - 1) n++; return gm ? -0.035 * Math.max(0, n - f.genres.length) : 0; };
+  const pure = (i) => { let n = 0; for (let m = ix.g[i]; m; m &= m - 1) n++; return (gm ? -0.035 * Math.max(0, n - f.genres.length) : 0) + (land?.has(i) ? 0.5 : 0); };
+  // «Películas chilenas»: primero las que son solo de ahí (paises.js), no una filmada allá con estrellas de afuera
+  const landOf = f.countries.length === 1 && f.type !== 'series' ? ix.themeAt.get(`${{ mexico: 'mexicanas', corea: 'coreanas', japon: 'japonesas', espana: 'espanolas', colombia: 'colombianas', argentina: 'argentinas', chile: 'chilenas', india: 'indias' }[f.countries[0]]}`) : null;
+  const land = landOf == null ? null : new Set(ix.flat.subarray(ix.off[landOf], ix.off[landOf + 1]));
   const val = f.sort === 'best' ? (i) => pure(i) + 0.6 * fit(i) + ix.qual[i] / 255 + 0.12 * Math.max(0, P[i]) + 0.12 * (ix.votes[i] / 255)
     : f.sort === 'new' ? (i) => fit(i) - 0.22 * Math.max(0, Y - ix.yr[i]) + 0.8 * P[i] + 0.25 * (ix.votes[i] / 255)
       : (i) => pure(i) + fit(i) + P[i] + 0.3 * (ix.votes[i] / 255);
@@ -157,6 +177,21 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
 }
 
 // ---------- 2) Por de qué trata ----------
+
+// «Documentales de animales», «comedias con perros», «película coreana de zombies», «terror de payasos de los 80»: un género
+// adelante (o un país, o una década) y de qué trata. Devuelve si un título cumple eso, o null si no se pidió así («una niña
+// poseída» no pide películas de niños: el género tiene que ir primero)
+const NOT_LEAD = /^(nin|famil|chico|amor|crimen|guerra|miedo|risa|reir|divertid|gracios|chistos|humor|aventura|misterio|histori|fantasia)/;
+function lead(ix, q) {
+  const text = plainText(q), { f, extra } = parse(text), words = text.split(' ').filter((w) => !FILL.has(w) && !MOVIE_W.has(w) && !SERIES_W.has(w));
+  if (!extra.length) return null;
+  let gm = 0;
+  for (const w of words.slice(0, 2)) { if (!GENRE_W.has(w) || (!gm && NOT_LEAD.test(w))) break; gm |= 1 << GENRE_BITS[GENRE_W.get(w)]; }
+  const cm = words.length <= 5 ? f.countries.reduce((m, k) => m | (1 << COUNTRY_BITS[k]), 0) : 0;
+  if (!gm && !cm && !f.from) return null;
+  const y0 = f.from ? f.from - 1880 : 0, y1 = f.from && f.to ? f.to - 1880 : 255;
+  return (i) => (ix.g[i] & gm) === gm && (!cm || ix.co[i] & cm) && ix.yr[i] >= y0 && ix.yr[i] <= y1;
+}
 
 const content = (q) => normalize(q).split(' ').filter((w) => w.length > 1 && !STOP.has(w));
 // ¿Vale la pena buscar por significado? (el resultado se usa solo si ningún título se llama así)
@@ -172,7 +207,7 @@ export const readyMeaning = (c, q) => prepare(c, about(q));
 export function meaning(c, q, type, opts = {}) {
   const words = normalize(q).replace(IN_SERIES, '$1').split(' ');
   const kind = type || (words.some((w) => SERIES_W.has(w)) ? 'series' : words.some((w) => MOVIE_W.has(w)) ? 'movie' : undefined);
-  return semanticTop(c, about(q), { type: kind, limit: 40, ...opts });
+  return semanticTop(c, about(q), { type: kind, limit: 120, ...opts });
 }
 
 // Junta lo encontrado por nombre con lo encontrado por significado. Si algún título se llama así, no cambia nada
@@ -187,8 +222,11 @@ export async function withMeaning(c, queries, results, topOf, disabled) {
   if (!ix) return results;
   // Lo que calza de verdad: ni muy lejos del que mejor calza ni casi nada (medido: los buenos tienen 0,31 o más)
   const cut = Math.max(0.27, 0.45 * Math.max(...top.map((x) => x.m)));
-  const list = top.filter((x) => x.m >= cut).map((x) => ix.pos.get(x.num)).filter((i) => i != null);
+  let list = top.filter((x) => x.m >= cut).map((x) => ix.pos.get(x.num)).filter((i) => i != null);
   if (!list.length) return results;
+  const own = lead(ix, qs[0]), yes = own ? list.filter(own) : [];
+  if (yes.length >= 4) { const s2 = new Set(yes); list = [...yes, ...list.filter((i) => !s2.has(i)).slice(0, yes.length >= 12 ? 0 : 12)]; results = results.filter((r) => { const i = ix.pos.get(numOfKey(`${r.type}:${r.id}`)); return i == null || own(i); }); s.length = 0; s.push(...results.map(nameOf)); }
+  list = list.slice(0, 40);
   const found = await items(c, ix, list, disabled);
   const seen = new Set();
   const out = [];

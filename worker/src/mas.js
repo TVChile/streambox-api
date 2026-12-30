@@ -68,6 +68,7 @@ export const MORE = [
   m('clasicos', 'historia', 'drama OR comedia OR comedy OR western OR romance', ['Clásicos del cine de oro'], { years: [1920, 1965] }),
   m('setenta', 'drama', 'drama OR thriller OR crime OR crimen OR accion OR action', ['Joyas de los 70'], { years: [1966, 1979] }),
   m('crimen90', 'crimen', CRI, ['Crimen de los 90'], { years: [1990, 1999] }),
+  m('oscar', null, 'zzoscar', ['Ganadoras del Óscar', 'Premiadas con el Óscar'], { live: false }), // su lista va por id (paises.js)
   m('mafia', 'crimen', 'mafia OR gangster OR gangsters OR gánsteres', ['Mafiosos y gánsteres']),
   m('biograficas', 'historia', 'biografica OR biografico OR biographical OR biography OR biografia', ['Vidas de película', 'Basadas en personas reales']),
   m('historicas', 'historia', 'historica OR historico OR historical OR history OR historia', ['Películas que hacen historia']),

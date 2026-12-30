@@ -238,8 +238,14 @@ lo usa sin convertir nada: **0 lecturas de D1 para ponerle puntaje a todo el cat
 **El puntaje** (`scoreAll`, `WEIGHTS`): personas con sus mismos gustos (1,1) + votos de los parecidos a lo que vio (0,2) + géneros (0,13) y
 países (0,16) + calidad + conocido + un empujón a los estrenos, por su preferencia de película o serie; lo que dejó a medias
 resta. Con poco visto pesa más lo bueno y conocido. Los pesos se eligieron probando con personas que el modelo no vio.
-Perfil infantil (`kids`, y `kidsOnly` si casi todo lo que ve es infantil): lo de adultos se aparta por la edad de la ficha
-o, si no hay, por los géneros (`audience`).
+**Lo que les gustó a otros hogares de la app** (`homesTaste`, `neighbours`; peso 1,1, `ALGO_V` 9): de cada título, cuántos
+hogares lo vieron con ganas (película en un 60 %, 2 capítulos o en Mi lista), y pesan más los que han visto lo mismo que este
+perfil. Un hogar = una familia con todos sus perfiles y equipos; el propio no cuenta, y un título de un solo hogar tampoco (no es
+tendencia y diría qué ve esa familia). Se cuenta una vez al día para todos (kv `casas:1`).
+Perfil infantil (`kidness`, de 0 a 1): casi todo lo que le gusta es infantil y ya van 4 títulos (con 1 o 2 pesa menos: Shrek lo ve
+cualquiera). Con 2 o más de adultos vistos con ganas **no es un niño, es la casa entera**: hasta la `ALGO_V` 8 a esos perfiles se
+les hundían las series que sí veían. `kidsOnly`: 4 o más, 88 % y nada de adultos. Lo de adultos se aparta por la edad de la
+ficha o, si no hay, por los géneros (`audience`).
 
 **El inicio** (`planFor` + `personalRows`): el puntaje de hoy = puntaje − lo ya mostrado sin tocarlo + un poco de azar propio
 del perfil y el día. Con eso:
@@ -271,6 +277,11 @@ comando que trae arriba.
   significado (sinopsis y etiquetas de la gente), las palabras por su raíz (BM25) y lo conocido que es. Entiende palabras de
   aquí (`LOCAL`: chanchito, polola, auto, arrancarse). Lo escrito lo lee el modelo grande de Workers AI si hay cupo y contesta
   en 0,45 s; si no, la tabla de palabras: nunca depende del cupo;
+- **un género y de qué trata** (`lead`): «documentales de animales», «comedias con perros», «película coreana de zombies»: primero lo
+  que cumple el género, el país o la década y trata de eso; el género tiene que ir adelante («una niña poseída» no pide
+  películas de niños);
+- **filas ya hechas** (`ASK_ROW`): «ganadoras del Óscar» (lista de Wikidata en `paises.js`, también es una fila nueva del inicio) y
+  «basadas en hechos reales»; «películas chilenas» trae primero las que son solo de ahí;
 - una persona, un género, y los nombres que empiezan igual («ma»), en el orden de lo que más le gustaría a ese perfil;
 - tras un título que calza, los más parecidos; también si ese título existe pero hoy no se puede ver.
 
@@ -285,7 +296,9 @@ de qué tratan, 0,13; por conocidas, 0,12 (entre 30: 0,37 / 0,25 / 0,24). Por es
 palabras): la película que era sale primera en 26 y entre las 10 primeras en 40; antes no se podía buscar así.
 
 **Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
-le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad).
+le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad), con cuánto puso cada parte del
+puntaje (`partes`) y `&w={"casa":0}` para probar otros pesos sin publicar. 30-12, 98 casos: series, de lugar 327 a ~60 al sumar
+los otros hogares (por popularidad, 174); películas, ~140 (por popularidad, 444).
 
 ### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
 

@@ -26,6 +26,7 @@ import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { THEMES, themeQuery } from '../worker/src/daily.js';
 import { MORE } from '../worker/src/mas.js';
+import { plusIds } from '../worker/src/paises.js';
 import { featuresOf, featuresOfTags } from '../worker/src/recomienda.js';
 import { GENRE_BITS, COUNTRY_BITS } from '../worker/src/gustos.js';
 import { instance } from '../worker/src/kernel.js';
@@ -219,7 +220,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   const ins = db.prepare('INSERT INTO search_fts (rowid, names, people, tags, type, id, year) VALUES (?, ?, ?, ?, ?, ?, ?)');
   rows.forEach((r, i) => { if (flags[i] & 1) ins.run(i + 1, r.names || '', [r.people, ...(r.cast || []), ...(r.dir || [])].filter(Boolean).join(' | '), r.tags || (r.g || []).map(normalize).join(' | '), r.t, r.id, r.y || 0); });
   db.exec('COMMIT');
-  const themes = [], lists = [];
+  const themes = [], lists = [], at = new Map(rows.flatMap((r, i) => (r.t === 'movie' ? [[r.id, i]] : [])));
   const seenT = new Set();
   for (const t of [...THEMES, ...MORE]) {
     if (seenT.has(t.id)) continue;
@@ -227,6 +228,8 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
     const q = themeQuery(t);
     let got = [];
     try { got = db.prepare(`SELECT f.rowid AS i FROM search_fts f WHERE search_fts MATCH ?${q.extra} ORDER BY f.rowid LIMIT 1200`).all(q.match, ...q.bind).map((x) => Number(x.i) - 1); } catch (e) { log(`[rec] tema ${t.id}: ${e.message}`); }
+    const plus = t.type === 'movie' ? plusIds(t.id).map((id) => at.get(id)).filter((i) => i != null && flags[i] & 1) : []; // coproducciones, Óscar
+    if (plus.length) got = [...new Set([...plus, ...got])];
     themes.push(t.id); lists.push(got);
   }
   db.close();

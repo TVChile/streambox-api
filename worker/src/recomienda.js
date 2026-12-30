@@ -50,7 +50,7 @@ const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Vo
 const SAGA_MAX = 8; // partes de una misma saga en «Sigue la saga»
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 8; // (8, 30-12: gusto de 200.000 personas, puntaje a todo el catálogo y filas por tema elegidas) (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 9; // (9, 30-12: lo que les gustó a otros hogares y la casa entera ya no es un perfil de niños; 8: gusto de 200.000 personas, puntaje a todo el catálogo y filas por tema elegidas) (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const MIN_THEME = 10; // una fila por tema con menos no sale
 export const THEMES_HOME = 14; // filas por tema en el inicio (las demás, en «30 filas más»)
@@ -255,17 +255,19 @@ export function tasteOf(s, now = Date.now()) {
   for (const [k, f] of Object.entries(DAMP)) if ((g.get(k) || 0) > 0) g.set(k, g.get(k) * f);
   const all = new Map([...g, ...co]);
   const top = Math.max(0.001, ...[...all.values()].filter((v) => v > 0));
+  const kidness = posW > 0.5 && kidW / posW >= 0.6 && adultN < 2 ? Math.min(1, kidN / 4) * (adultN ? 0.5 : 1) : 0;
   return {
     genres: [...g].sort((a, b) => b[1] - a[1]),
     countries: [...co].sort((a, b) => b[1] - a[1]),
     people: [...pp.values()].filter((e) => e.n >= 2).sort((a, b) => b.w - a.w),
     peopleAll: [...pp.entries()].sort((a, b) => b[1].w - a[1].w).slice(0, 12),
     movieShare: mv + sr ? mv / (mv + sr) : 0.5,
-    // Casi todo lo que le gusta es infantil o animado. Pero con 2 o más de adultos vistos con ganas no es un niño: es la
+    // De 0 a 1: qué tan seguro es que sea un perfil de niños. Casi todo lo que le gusta es infantil o animado, y ya van 4
+    // títulos (con 1 o 2 no se sabe: Shrek lo ve cualquiera). Con 2 o más de adultos vistos con ganas no es un niño, es la
     // casa entera (30-12: a esos perfiles se les hundían las series de adultos que sí veían)
-    kids: posW > 0.5 && kidW / posW >= 0.6 && adultN < 2,
+    kidness,
+    kids: kidness >= 0.7,
     kidsOnly: posW > 1.5 && kidN >= 4 && kidW / posW >= 0.88 && !adultN, // un perfil de niños de verdad: nada de adultos
-    adultN,
     scored,
     strength,
     // De −1 a 1: cuánto le gusta un tema (género o país) comparado con su favorito

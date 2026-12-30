@@ -86,7 +86,7 @@ export function withFeatures(ix, s) {
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0, kid: [0.7, 0.14, 0.1], casa: 0, vec: 4 };
+export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0, kid: [0.7, 0.14, 0.1], casa: 1.1, vec: 8 };
 export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS, probe = -1, crowd = null } = {}) {
   const { n, d, t: T, ids, qual, votes, flags, k: K, sims, simw } = ix;
   const N = ix.core, U = new Float32Array(d), sv = N.sv.v.fill(0);
@@ -112,14 +112,16 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
   const tf = [0.72 + 0.56 * taste.movieShare, 0.72 + 0.56 * (1 - taste.movieShare)];
   const strong = Math.min(1, has / 2.5); // con poco visto, pesa más lo bueno y conocido
   const kq = K0.qual[0] + (K0.qual[1] - K0.qual[0]) * strong, kv = K0.votes[0] + (K0.votes[1] - K0.votes[0]) * strong;
+  const kid = taste.kidness || 0;
   // La fórmula, título por título, está en scripts/rec-modelo/nucleo.c (score): cf y sv recortados, géneros y países, tipo,
   // calidad, conocido, +0,07 a los estrenos y, en un perfil infantil, lo de adultos abajo (la misma regla de `audience`)
   const P = N.score(ga, ca, [K0.cf, K0.guess, cms[0], cms[1], K0.sv, vm, strong, K0.genre, K0.country, tf[0], tf[1], kq, kv, K0.vs, year - 1880,
-    taste.kids ? 1 : 0, taste.kidsOnly ? 1 : 0, 1 << GENRE_BITS.infantiles, ADULT_G, 1 << GENRE_BITS.animadas, 1 << GENRE_BITS.anime,
-    taste.adultN ? K0.kid[0] / 2 : K0.kid[0], K0.kid[1], K0.kid[2]]);
-  if (crowd) for (const [i, v] of crowd) if (P[i] > -1) P[i] += K0.casa * v; // 5) lo que les gustó a otros hogares de la app
+    kid ? 1 : 0, taste.kidsOnly ? 1 : 0, 1 << GENRE_BITS.infantiles, ADULT_G, 1 << GENRE_BITS.animadas, 1 << GENRE_BITS.anime,
+    kid * K0.kid[0], kid * K0.kid[1], kid * K0.kid[2]]);
+  // 5) lo que les gustó a otros hogares de la app (en un perfil de niños, no lo de adultos)
+  if (crowd) for (const [i, v] of crowd) if (P[i] > -1) P[i] += K0.casa * v * (kid && audience(ix, i) > 0 ? 1 - kid : 1);
   for (const i of seen) P[i] = -1;
-  const parts = probe < 0 ? null : { cf: cf[probe] / cms[ids[probe] & 1], sv: sv[probe] / vm, q: kq * (qual[probe] / 255 - 0.45), v: kv * (votes[probe] / 255), tipo: tf[ids[probe] & 1], publico: taste.kids ? audience(ix, probe) : null, solo: !!taste.kidsOnly, gusto: flags[probe] & 8, fuerza: strong, total: P[probe] };
+  const parts = probe < 0 ? null : { cf: cf[probe] / cms[ids[probe] & 1], sv: sv[probe] / vm, q: kq * (qual[probe] / 255 - 0.45), v: kv * (votes[probe] / 255), tipo: tf[ids[probe] & 1], ninos: kid, publico: kid ? audience(ix, probe) : null, solo: !!taste.kidsOnly, gusto: flags[probe] & 8, fuerza: strong, total: P[probe] };
   return { p: P, has, used, U, parts };
 }
 // LO QUE LES GUSTÓ A LOS DEMÁS HOGARES DE LA APP (30-12): es la señal más cercana que hay (las notas de MovieLens y Amazon

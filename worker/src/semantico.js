@@ -31,7 +31,7 @@ export function stem(w) {
 // Palabras de aquí que las sinopsis no usan: se agregan las que sí (lo escrito no cambia para lo demás)
 const LOCAL = Object.fromEntries(`chancho cerdo;chanchito cerdito cerdo;chanchos cerdos;polola novia;pololo novio;pololos novios;guagua bebe;guaguas bebes;auto coche carro;autos coches carros;micro autobus;bus autobus;paco policia;pacos policias
 cabro chico joven;cabros chicos jovenes;pega trabajo;plata dinero;arranca escapa huye;arrancan escapan huyen;arrancarse escapar;llorar triste conmovedora tristeza;reir comedia divertida;pillar atrapar;pilla atrapa;bacan genial;curado borracho;matrimonio boda casamiento
-pieza habitacion;celular telefono;computador computadora ordenador;colegio escuela;liceo secundaria escuela;mechon universitario;monos caricaturas animados;guason joker;chuky chucky;marciano extraterrestre;marcianos extraterrestres;ladrones ladron robo atraco;viejito anciano;viejo anciano`
+pieza habitacion;celular telefono;computador computadora ordenador;colegio escuela;liceo secundaria escuela;mechon universitario;monos caricaturas animados;guason joker;chuky chucky;marciano extraterrestre;marcianos extraterrestres;ladrones ladron robo atraco;viejito anciano;viejo anciano;poseida posesion demoniaca exorcismo;poseido posesion demoniaca exorcismo;futbol soccer`
   .split(/[;\n]/).map((x) => { const [a, ...b] = x.trim().split(' '); return [a, b.join(' ')]; }));
 export const widen = (q) => { const w = normalize(q).split(' '); return [q, ...new Set(w.map((x) => LOCAL[x]).filter(Boolean))].join(' '); };
 const EMPTY = new Set([...STOP, ...'pelicula peliculas peli serie series esa ese donde hay no hace cuando es son era fue le les me mi hasta muy mas como movie'.split(' ')]);
