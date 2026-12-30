@@ -273,7 +273,7 @@ conocido, 0,24 / 0,24 / 0,22 / 0,24. Sin contar las 200 más famosas (acertar lo
 contra 0,09. El método anterior (géneros + sugerencias de TMDB) daba 0,10 con 6 vistas.
 
 **Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
-palabras): la película que era sale primera en BUSCA1 y entre las 10 primeras en BUSCA10; antes no se podía buscar así.
+palabras): la película que era sale primera en 26 y entre las 10 primeras en 40; antes no se podía buscar así.
 
 **Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
 le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad).
