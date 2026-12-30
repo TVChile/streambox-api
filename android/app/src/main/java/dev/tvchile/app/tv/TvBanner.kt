@@ -320,6 +320,8 @@ class TvBanner(
         val (c, p) = ref
         val dx = (c.left - slotX()) + (t - p) * step()
         if (dx == 0) return
+        // 30-12: TV que dibuja lento (CatalogMotion): pasa de una vez a la tarjeta siguiente
+        if (CatalogMotion.instant(list.context)) { list.stopScroll(); list.scrollBy(dx, 0); return }
         // El mismo resorte que las filas (Spring): si ya se deslizaba, sigue desde la velocidad que traía
         val now = SystemClock.uptimeMillis(); val moving = list.scrollState == RecyclerView.SCROLL_STATE_SETTLING
         var u = spring?.takeIf { moving }?.let { it.speed((now - springAt) / 1000f) * springDx / dx } ?: 0f
