@@ -61,7 +61,9 @@
     // La hora va en su propio <span>: el estilo «Isla con ícono» pone un ícono antes (settings.js)
     var el = $('liveClock'), t = el.querySelector('.clkT');
     if (!t) { t = document.createElement('span'); t.className = 'clkT'; el.appendChild(t); }
-    t.textContent = h12(d.getHours()) + ':' + two(d.getMinutes()) + ' ' + ampm(d.getHours());
+    // 29-12: el texto solo se toca si cambió (antes cada 5 s, aunque fuera la misma hora: la página se volvía a acomodar)
+    var txt = h12(d.getHours()) + ':' + two(d.getMinutes()) + ' ' + ampm(d.getHours());
+    if (t.textContent !== txt) t.textContent = txt;
   }
   clock(); setInterval(clock, 5000);
 

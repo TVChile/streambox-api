@@ -27,9 +27,13 @@ object ImgLane {
     /** Avisar que una imagen del carril terminó (bien o mal): libera su cupo. Llamarlo más de una vez no hace nada. */
     class Release internal constructor() {
         @Volatile private var done = false
+        // 29-12: la espera de seguridad se quita al terminar (antes quedaba 20 s en la fila del hilo de la pantalla por
+        // CADA imagen: con la franja de todos los canales, decenas de tareas pendientes a la vez)
+        internal val safety = Runnable { this() }
         operator fun invoke() {
             if (done) return
             done = true
+            main.removeCallbacks(safety)
             main.post { running = (running - 1).coerceAtLeast(0); pump() }
         }
     }
@@ -46,6 +50,9 @@ object ImgLane {
         else main.post { queue.addLast(job); pump() }
     }
 
+    /** Solo para las pruebas: cada prueba parte con el carril vacío (Robolectric vacía la fila del hilo entre pruebas). */
+    internal fun resetForTests() { queue.clear(); running = 0 }
+
     /** Cuántas esperan su turno (para los reportes). */
     fun waiting(): Int = queue.size
 
@@ -54,7 +61,7 @@ object ImgLane {
             val j = queue.removeFirstOrNull() ?: return
             running++
             val r = Release()
-            main.postDelayed({ r() }, SAFETY_MS)
+            main.postDelayed(r.safety, SAFETY_MS)
             try { j(r) } catch (_: Throwable) { r() }
         }
     }

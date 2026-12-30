@@ -220,7 +220,9 @@ class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null
         }
         // 30 cuadros por segundo (1.9.53, rendimiento): a 60 obligaba a redibujar la guía entera el doble de veces.
         // En la TV la mueve el reloj único de la guía (`driven`, 1.9.180): junto con el fondo borroso, en el mismo cuadro
-        if (isShown && !driven) postInvalidateDelayed(33)
+        // 29-12: quietas (sin sonido y ya abajo) no se redibujan 30 veces por segundo: se mira 4 veces por segundo si
+        // empezó a sonar (en el celular la fila del canal que suena se redibujaba sin parar aunque no hubiera sonido)
+        if (isShown && !driven) postInvalidateDelayed(if (idle()) 250 else 33)
     }
 
     /** La mueve otro (el reloj de la guía de la TV) en vez de pedirse cuadros sola. */

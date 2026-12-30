@@ -217,7 +217,8 @@ object Torrent {
     fun warm(ctx: Context) {
         if (!supported) return
         val c = ctx.applicationContext
-        Thread({ runCatching { ensureSession(c) } }, "torrent-motor").apply { isDaemon = true }.start()
+        // 29-12: el hilo se arranca fuera del hilo de la pantalla (crearlo desde ahí llegó a trabarla en la TV box)
+        dev.tvchile.app.BgThread({ runCatching { ensureSession(c) } }, "torrent-motor").apply { isDaemon = true }.start()
     }
 
     private fun saveDht(sm: SessionManager) = runCatching {

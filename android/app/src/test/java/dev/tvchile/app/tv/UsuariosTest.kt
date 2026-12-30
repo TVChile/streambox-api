@@ -51,6 +51,7 @@ class UsuariosTest {
 
     @After fun cerrar() {
         api.stop()
+        LiveLight.forgetWeak() // la próxima prueba vuelve a ser un equipo normal
         println("==== INFORME DE USUARIOS ====")
         if (lentas.isNotEmpty()) { println("Teclas lentas (pantalla trabada):"); lentas.forEach { println("  $it") } }
         if (fallas.isEmpty()) println("Sin fallas") else fallas.forEach { println("FALLA: $it") }
@@ -565,6 +566,7 @@ class UsuariosTest {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         shadowOf(am).setIsLowRamDevice(true)
         shadowOf(am).setMemoryClass(96)
+        LiveLight.forgetWeak() // 29-12: el «equipo débil» se recuerda; aquí se simula otro equipo
     }
 
     // Poca memoria: TV box de 1 GB. Android pide soltar memoria una y otra vez mientras navega Catálogo, ficha, guía y

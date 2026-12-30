@@ -159,7 +159,10 @@ img { border: 0; }
 .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #fff; transform-origin: 0 0; transform: scaleX(0); }
 .nextCell { flex: 31; display: flex; flex-direction: column; justify-content: center; padding: 0 14px; }
 /* Barritas azules del canal que suena */
-.eq { width: 20px; height: 20px; margin-left: 12px; flex: none; display: flex; flex-direction: row; align-items: flex-end; justify-content: space-between; }
+/* 29-12 (rendimiento): las barritas se animan cambiando su altura y eso obligaba al navegador de la TV a volver a acomodar
+   la guía entera en CADA cuadro mientras estaba abierta. Con overflow:hidden (y contain donde se entiende) el recuadro de
+   20x20 queda aislado: solo se acomoda y se pinta él. Se ve igual (las barras nunca pasan del 90 % del alto) */
+.eq { width: 20px; height: 20px; margin-left: 12px; flex: none; display: flex; flex-direction: row; align-items: flex-end; justify-content: space-between; overflow: hidden; contain: layout paint style; }
 .eq i { display: block; width: 5px; border-radius: 3px; background: #1E88E5; height: 30%; }
 .eq i:nth-child(1) { -webkit-animation: eqA .9s ease-in-out infinite; animation: eqA .9s ease-in-out infinite; }
 .eq i:nth-child(2) { -webkit-animation: eqB .7s ease-in-out infinite; animation: eqB .7s ease-in-out infinite; }

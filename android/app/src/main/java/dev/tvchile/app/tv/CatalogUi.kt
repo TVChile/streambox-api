@@ -337,13 +337,22 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
         val base = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(base, 900, false) else base
     }
-    private fun label(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
-        typeface = face; textSize = p.textSize * 0.78f; color = 0xFF000000.toInt(); letterSpacing = -0.01f
-        clearShadowLayer() // sin sombra (pedido del usuario: el TextView la pasa a la etiqueta y ensuciaba las letras)
-        isFakeBoldText = android.os.Build.VERSION.SDK_INT < 28
+    // 29-12 (rendimiento): el pincel de las letras, la medida y los rectángulos se arman una vez (por tamaño de letra) y
+    // se reusan; antes se creaban de nuevo en cada medición y en cada dibujo
+    private var labelFor = -1f
+    private var labelPaint: android.graphics.Paint? = null
+    private fun label(p: android.graphics.Paint): android.graphics.Paint {
+        labelPaint?.takeIf { labelFor == p.textSize }?.let { return it }
+        return android.graphics.Paint(p).apply {
+            typeface = face; textSize = p.textSize * 0.78f; color = 0xFF000000.toInt(); letterSpacing = -0.01f
+            clearShadowLayer() // sin sombra (pedido del usuario: el TextView la pasa a la etiqueta y ensuciaba las letras)
+            isFakeBoldText = android.os.Build.VERSION.SDK_INT < 28
+        }.also { labelPaint = it; labelFor = p.textSize }
     }
     private fun padX(p: android.graphics.Paint) = p.textSize * 0.22f
-    private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
+    private val tmp = android.graphics.Rect()
+    private val rect = android.graphics.RectF()
+    private fun capH(p: android.graphics.Paint): Float { p.getTextBounds("H", 0, 1, tmp); return tmp.height().toFloat() }
 
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int =
         (label(paint).measureText("IMDb") + 2 * padX(paint)).roundToInt()
@@ -355,7 +364,7 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
         val cy = y - cap / 2 // centro de las mayúsculas del texto de al lado
         val h = cap * 1.62f
         val r = paint.textSize * 0.12f
-        val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
+        rect.set(x, cy - h / 2, x + w, cy + h / 2)
         canvas.drawRoundRect(rect, r, r, bg)
         canvas.drawText("IMDb", x + padX(paint), cy + capH(tp) / 2, tp)
     }
@@ -368,10 +377,23 @@ private const val BADGE_H = 1.7f
 // person = true: un ícono de persona (audiencia) antes del texto, como en la edad (pedido del usuario)
 class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0, private val person: Boolean = false, private val grow: Float = 1f) : android.text.style.ReplacementSpan() {
     private fun iconW(p: android.graphics.Paint) = if (person) capH(tp(p)) * 1.05f + p.textSize * 0.16f else 0f
-    private fun tp(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f * grow; color = ink; letterSpacing = 0.02f
-        clearShadowLayer()
+    // 29-12 (rendimiento): pinceles, medida y rectángulos armados una vez (el de las letras, por tamaño de letra) y reusados;
+    // antes cada medición y cada dibujo creaba varios pinceles, una letra y rectángulos nuevos
+    private var tpFor = -1f
+    private var tpPaint: android.graphics.Paint? = null
+    private fun tp(p: android.graphics.Paint): android.graphics.Paint {
+        tpPaint?.takeIf { tpFor == p.textSize }?.let { return it }
+        return android.graphics.Paint(p).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f * grow; color = ink; letterSpacing = 0.02f
+            clearShadowLayer()
+        }.also { tpPaint = it; tpFor = p.textSize }
     }
+    private val fillPaint by lazy { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill } }
+    private val strokePaint by lazy { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = stroke; style = android.graphics.Paint.Style.STROKE } }
+    private val inkPaint by lazy { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ink } }
+    private val tmp = android.graphics.Rect()
+    private val rect = android.graphics.RectF()
+    private val head = android.graphics.RectF()
     // grow > 1 (1.9.221, IMDb): letra más grande con el MISMO tamaño de etiqueta (se le quita margen a los lados)
     private fun padX(p: android.graphics.Paint): Float {
         val base = p.textSize * 0.36f
@@ -379,7 +401,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val t = tp(p); val w1 = t.measureText(label) / grow
         return maxOf(p.textSize * 0.12f, base - (t.measureText(label) - w1) / 2) + p.textSize * 0.1f // un poco de aire a los lados (pedido del usuario)
     }
-    private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
+    private fun capH(p: android.graphics.Paint): Float { p.getTextBounds("H", 0, 1, tmp); return tmp.height().toFloat() }
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int {
         // La línea crece lo necesario para que el recuadro entre entero (antes se cortaba arriba y abajo)
         if (fm != null) {
@@ -397,20 +419,22 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val cy = y - capH(paint) / 2
         val h = capH(paint) * BADGE_H
         val r = h * 0.26f // redondeado, sin llegar a píldora (pedido del usuario)
-        val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
-        if (fill != 0) canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill })
+        rect.set(x, cy - h / 2, x + w, cy + h / 2)
+        if (fill != 0) canvas.drawRoundRect(rect, r, r, fillPaint)
         if (stroke != 0) {
             val sw = paint.textSize * 0.07f
             rect.inset(sw / 2, sw / 2)
-            canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = stroke; style = android.graphics.Paint.Style.STROKE; strokeWidth = sw })
+            strokePaint.strokeWidth = sw
+            canvas.drawRoundRect(rect, r, r, strokePaint)
         }
         var tx = x + padX(paint)
         if (person) {
             // Persona: cabeza redonda y hombros, del alto de las mayúsculas del texto
-            val c = capH(t); val ip = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ink }
+            val c = capH(t); val ip = inkPaint
             val top0 = cy - c / 2; val cx = tx + c * 0.52f
             canvas.drawCircle(cx, top0 + c * 0.24f, c * 0.24f, ip)
-            canvas.drawRoundRect(android.graphics.RectF(cx - c * 0.48f, top0 + c * 0.56f, cx + c * 0.48f, top0 + c * 1.04f), c * 0.3f, c * 0.3f, ip)
+            head.set(cx - c * 0.48f, top0 + c * 0.56f, cx + c * 0.48f, top0 + c * 1.04f)
+            canvas.drawRoundRect(head, c * 0.3f, c * 0.3f, ip)
             tx += iconW(paint)
         }
         canvas.drawText(label, tx, cy + capH(t) / 2, t)

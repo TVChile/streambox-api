@@ -85,6 +85,15 @@ object EpgArt {
 
     fun has(url: String) = get(url) != null
 
+    // 29-12 (rendimiento): deja ya leídas y decodificadas, en un hilo de fondo, las imágenes que vienen (los canales
+    // vecinos del marcado en la guía y del que suena). Antes, la 1.ª vez que se mostraba cada una se leía del equipo y se
+    // decodificaba en el hilo de la pantalla justo al moverse por la guía o cambiar de canal. Mismas imágenes, 0 red
+    fun warm(urls: Collection<String>) {
+        val list = urls.filter { !failed(it) && bmps.get(key(it)) == null }
+        if (list.isEmpty() || dir == null) return
+        disk.execute { for (u in list) runCatching { get(u) } }
+    }
+
     // Android pide memoria (1.9.152): se suelta lo que se puede volver a leer del disco al instante
     fun trim(level: Int) {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {

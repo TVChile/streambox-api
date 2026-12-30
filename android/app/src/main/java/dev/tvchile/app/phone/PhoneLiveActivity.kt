@@ -473,23 +473,28 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     }
 
     // AHORA / A CONTINUACIÓN + barra de avance de una fila (guía real si la hay; si no, el bloque de 1 hora)
+    // 29-12 (rendimiento, como la guía de la TV en la 1.9.169): la barra de avance se dibuja con escala (no cambiándole
+    // el ancho después de medir: cada fila dejaba pendiente un cambio que obligaba a volver a medir TODA la guía, al
+    // abrirla, al cambiar de categoría y cada minuto) y los textos solo se tocan si cambian
     private fun bindRowEpg(ch: Api.Channel, row: View) {
-        val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
+        val bar = row.findViewById<View>(R.id.bar)
+        if (bar.tag == null) { bar.tag = true; bar.pivotX = 0f; bar.layoutParams = bar.layoutParams.apply { width = android.view.ViewGroup.LayoutParams.MATCH_PARENT } }
         val slot = dev.tvchile.app.tv.Epg.slotFor(ch)
         if (slot?.now != null) {
-            row.findViewById<TextView>(R.id.prog).text = slot.now.title
-            row.findViewById<TextView>(R.id.time).text = fmtRange(slot.now.start, slot.now.stop)
-            row.findViewById<TextView>(R.id.nameNext).text = slot.next?.title ?: "Programación"
-            row.findViewById<TextView>(R.id.timeNext).text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
-            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * slot.progress).toInt() } }
+            setIf(row, R.id.prog, slot.now.title)
+            setIf(row, R.id.time, fmtRange(slot.now.start, slot.now.stop))
+            setIf(row, R.id.nameNext, slot.next?.title ?: "Programación")
+            setIf(row, R.id.timeNext, slot.next?.let { fmtRange(it.start, it.stop) } ?: "")
+            bar.scaleX = slot.progress.coerceIn(0f, 1f)
         } else {
-            row.findViewById<TextView>(R.id.prog).text = "En directo"
-            row.findViewById<TextView>(R.id.time).text = slot(nowHour)
-            row.findViewById<TextView>(R.id.nameNext).text = "Programación"
-            row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
-            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+            setIf(row, R.id.prog, "En directo")
+            setIf(row, R.id.time, slot(nowHour))
+            setIf(row, R.id.nameNext, "Programación")
+            setIf(row, R.id.timeNext, slot(nowHour + 1))
+            bar.scaleX = (nowMin / 60f).coerceIn(0f, 1f)
         }
     }
+    private fun setIf(row: View, id: Int, t: String) { val v = row.findViewById<TextView>(id); if (v.text.toString() != t) v.text = t }
 
     // Cada minuto refresca AHORA / A CONTINUACIÓN de las filas y el hero, para que el programa cambie solo
     private val epgTick = object : Runnable {
@@ -512,7 +517,11 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
 
     // Bloques negros redondeados en sus cuatro esquinas. El canal que suena: la fila más clara y
     // más alta, AHORA con borde blanco y texto en negrita, número en blanco y las barritas azules
+    // 29-12 (rendimiento): solo se repinta la fila que cambia de estado. Antes, al cambiar de canal se repintaban las ~86
+    // filas (3 fondos nuevos y otro alto cada una: toda la guía se volvía a medir); ahora, la que deja de sonar y la nueva
     private fun paint(row: View, on: Boolean) {
+        if (row.getTag(R.id.chanCell) == on) return
+        row.setTag(R.id.chanCell, on)
         val r = dp(14).toFloat()
         val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
         // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario)
@@ -1049,7 +1058,9 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     private var waitingNet = false
     private var stopNetWatch: (() -> Unit)? = null
     override fun onStop() { tilt.disable(); tiltPending = false; ui.removeCallbacks(tiltCheck); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
-    override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
+    // 29-12: las tareas pendientes de esta pantalla se quitan al cerrarla (la vigilancia de la carga al deslizar se repetía
+    // cada 0,4 s y dejaba viva la pantalla cerrada)
+    override fun onDestroy() { super.onDestroy(); ui.removeCallbacksAndMessages(null); player?.release(); player = null }
 
     private val RX_SPACES = Regex("\\s+") // 1.9.287: armada una vez (se usaba en cada fila)
     private fun initials(name: String) = name.split(RX_SPACES).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()

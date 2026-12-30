@@ -3937,8 +3937,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (duration == C.TIME_UNSET || duration <= 0) {
             seek.isEnabled = false
             // «EN VIVO» solo en un canal en vivo (1.9.188: en una película cuyo video no dice su duración salía «EN VIVO»)
-            timeLeft.text = if (req.optBoolean("live")) "EN VIVO" else ""
-            timeElapsed?.text = ""
+            // 29-12: el texto solo se toca si cambia (esto corre cada 0,5 s y cambiar un texto vuelve a medir la pantalla)
+            val t = if (req.optBoolean("live")) "EN VIVO" else ""
+            if (timeLeft.text.toString() != t) timeLeft.text = t
+            timeElapsed?.let { if (it.text.isNotEmpty()) it.text = "" }
             return
         }
         seek.isEnabled = true
@@ -3961,7 +3963,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // 20-12: `window`: un video de Filemoon del siguiente capítulo también queda listo (su ventana escondida)
             Prep.prepare(this, JSONObject(req.toString()).put("season", ep.season).put("episode", ep.episode).put("start", 0.0).put("window", true))
         }
-        if (!dragging && pendingSeek == null && tapTarget == null) {
+        // 29-12 (rendimiento): la barra y los tiempos solo con los controles a la vista. Escondidos (casi todo el tiempo
+        // mientras se ve), cambiar el texto del tiempo cada segundo obligaba a volver a medir la pantalla del reproductor
+        // con el video andando. Al mostrarse los controles se ponen al día en el mismo momento (setControls)
+        if (!dragging && pendingSeek == null && tapTarget == null && controls.visibility == View.VISIBLE) {
             seek.progress = (p.currentPosition / 1000).toInt()
             // 1.9.207: la 2.ª barra muestra también lo ya bajado al disco (ReadAhead), como YouTube
             seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L, tgReadyMs(p, duration)).coerceAtMost(duration) / 1000).toInt()
