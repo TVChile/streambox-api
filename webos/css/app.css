@@ -353,16 +353,42 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .cpName { visibility: hidden; position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
   -webkit-box-pack: center; justify-content: center; padding: 10px; text-align: center; color: #C8C8CC; font-size: 16px; font-weight: 700; overflow: hidden; }
 .cpImg, .dCard img, .sCard img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; -webkit-transition: opacity .2s; transition: opacity .2s; }
+/* 30-12: fila «Top 10» como Netflix (TopCell.kt): el puesto en un número gigante y la carátula montada encima */
+.card.top { background: none; overflow: visible; border-radius: 0; }
+.card.top.focus::after { display: none; }
+.cRank { position: absolute; left: 0; bottom: 0; height: 186px; }
+.cRank path { fill: #000; stroke: #85858C; stroke-width: 4.8; stroke-linejoin: round; }
+.cBox { position: absolute; right: 0; top: 0; width: 167px; height: 251px; border-radius: 8px; background: #15181c; overflow: hidden;
+  -webkit-transition: -webkit-transform .16s cubic-bezier(.2,.8,.3,1); transition: transform .16s cubic-bezier(.2,.8,.3,1); }
+.card.top.focus .cBox { -webkit-transform: scale(1.1); transform: scale(1.1); }
+.card.top.focus .cBox::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 8px; z-index: 5; }
+/* 30-12: datos del título enfocado debajo de su fila; las filas de abajo se corren 112 y su título se ve más tenue */
+#catInfo { position: absolute; left: 114px; top: 372px; width: 900px; height: 104px; opacity: 0; }
+#catInfo.on { opacity: 1; -webkit-transition: opacity .14s; transition: opacity .14s; }
+#ciName { font-size: 22px; font-weight: 700; line-height: 28px; height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ciMeta { margin-top: 4px; font-size: 17px; line-height: 26px; height: 26px; white-space: nowrap; overflow: hidden; }
+#ciMeta .g { color: #D6D6DA; }
+#ciText { margin-top: 4px; font-size: 17px; line-height: 23px; max-height: 46px; overflow: hidden; color: #D6D6DA; }
+.cRow { -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
+.cRow.down { -webkit-transform: translateY(112px); transform: translateY(112px); }
+#catRowsIn.nav .cRowT { opacity: .7; }
+#catRowsIn.nav .cRow.cur .cRowT { opacity: 1; }
+/* La 1.ª vez, mientras llega el inicio: tarjetas vacías que laten */
+.cSk { position: absolute; left: 22px; top: 72px; height: 251px; width: 1500px; -webkit-animation: cSk 1.7s ease-in-out infinite; animation: cSk 1.7s ease-in-out infinite; }
+.cSk i { display: inline-block; width: 167px; height: 251px; margin: 0 8px; border-radius: 8px; background: #15181c; }
+@-webkit-keyframes cSk { 50% { opacity: .45; } }
+@keyframes cSk { 50% { opacity: .45; } }
 /* «Continuar viendo» (item_cw.xml) */
 .cwCover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 .cwScrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(to top, rgba(0,0,0,.85) 0%, rgba(0,0,0,.15) 45%, rgba(0,0,0,0) 100%); }
 .cwPlay { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -27px 0 0 -22px; border-radius: 50%; background: rgba(0,0,0,.55);
   box-shadow: inset 0 0 0 2px #fff; padding: 9px; }
 .cwPlay svg { width: 100%; height: 100%; display: block; }
-.cwText { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 12px; }
+.cwText { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 14px 28px; }
 .cwTitle { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cwBadge { font-size: 16px; color: #E2E4EA; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cwTrack { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255,255,255,.35); }
+/* 30-12: la barra adentro de la tarjeta (el anillo del foco la tapaba) */
+.cwTrack { position: absolute; left: 14px; right: 14px; bottom: 14px; height: 5px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,.4); }
 .cwBar { height: 100%; background: #42A5F5; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
 
 /* ---------- Ficha ---------- */
@@ -693,6 +719,7 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .cwpTrack { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.4); }
 .cwpTrack div { height: 100%; background: #1E88E5; }
 .cwpTitle { margin-top: 12px; font-size: 24px; font-weight: bold; color: #fff; }
+.cwpMeta { margin-top: 8px; font-size: 16px; color: #fff; } .cwpOv { margin: 8px 0 14px; font-size: 16px; line-height: 1.32; color: #D6D6DA; }
 .cwpSub { margin-top: 4px; font-size: 16px; color: #C2C6D0; }
 .cwpHead { display: -webkit-box; display: flex; -webkit-box-pack: justify; justify-content: space-between; margin: 18px 0 4px; font-size: 15px; color: #A8A8AE; }
 .cwpHead span:first-child { font-weight: bold; letter-spacing: 1.2px; }

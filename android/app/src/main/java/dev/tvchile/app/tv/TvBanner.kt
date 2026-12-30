@@ -250,20 +250,8 @@ class TvBanner(
         h.scrimB.layoutParams = h.scrimB.layoutParams.apply { height = cardH * 52 / 100 }
     }
 
-    // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…». Si no hay
-    // corte bueno, no va. Se mide aquí mismo: el texto no salta después
-    private fun overviewOf(h: VH, d: Api.Details): String {
-        if (ovLines == 0) return ""
-        val full = d.overview?.trim()?.replace(SPACES, " ").orEmpty()
-        if (full.isEmpty()) return ""
-        dev.tvchile.app.PauseScreen.firstSentence(full)?.let { if (lines(h, it) <= ovLines) return it }
-        val l = layout(h, full)
-        if (l.lineCount <= ovLines) return full
-        val end = l.getLineEnd(ovLines - 1)
-        return SentenceFit.cut(full, end) ?: full.takeUnless { SUBORD.containsMatchIn(it) }?.let { dev.tvchile.app.PauseScreen.shorten(it, end - 1) } ?: ""
-    }
-    private fun layout(h: VH, t: String) = android.text.StaticLayout.Builder.obtain(t, 0, t.length, h.overview.paint, act.dp(OV_W)).build()
-    private fun lines(h: VH, t: String) = layout(h, t).lineCount
+    // La sinopsis hasta un fin de frase (o un corte natural) que quepa en las líneas que hay; nunca con «…» (OverviewFit)
+    private fun overviewOf(h: VH, d: Api.Details): String = OverviewFit.fit(d.overview, h.overview.paint, act.dp(OV_W), ovLines, short = true)
 
     fun setItems(list0: List<Card>) {
         val clean = list0.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX)
@@ -578,9 +566,6 @@ class TvBanner(
 
         const val TEXT_LEFT = 30 // dp desde el borde del menú: alineado con los títulos y las tarjetas de las filas
         const val OV_W = 440 // dp: ancho de la sinopsis
-        private val SPACES = Regex("\\s+")
-        // Una frase que empieza así, cortada en una coma, queda sin sentido («Tras romper el sauce… que le gusta.»): no va
-        private val SUBORD = Regex("^(tras|a medida|cuando|mientras|despu[eé]s|luego|si|aunque|al|en est[ae]|con|para)\\s", RegexOption.IGNORE_CASE)
         const val SIDE = 84 // dp: el borde del menú lateral (donde empiezan también las filas)
         const val PEEK_DIM = 0.5f // y apagada a la mitad
         const val MAX = 8

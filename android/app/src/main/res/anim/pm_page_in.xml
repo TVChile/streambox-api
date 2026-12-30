@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 30-12 (celular, como Netflix): la ficha sube suave sobre el inicio y al volver baja; el inicio de atrás queda quieto -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate android:fromYDelta="9%p" android:toYDelta="0" android:duration="280" android:interpolator="@android:interpolator/decelerate_quint"/>
+    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="160"/>
+</set>

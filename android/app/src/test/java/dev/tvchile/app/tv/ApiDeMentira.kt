@@ -8,7 +8,8 @@ import java.net.ServerSocket
 // API local de mentira para las pruebas y las capturas del Catálogo: responde /v1/home, las fichas y /v1/search con
 // datos de ejemplo guardados en src/test/resources/capturas (no gasta la API real). sinRed = true: además cambia las
 // direcciones de las imágenes y los ids para que la app no intente bajar nada de internet (las pruebas no salen a la red).
-class ApiDeMentira(private val sinRed: Boolean) {
+// real = true (30-12): un inicio y unas fichas de verdad de la API publicada (30-12-2026), para las capturas del Catálogo.
+class ApiDeMentira(private val sinRed: Boolean, private val real: Boolean = false) {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     /** Cuántas veces se pidió cada dirección (para comprobar que no se pide de más) y cuánto tarda en responder */
     val pedidos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
@@ -22,7 +23,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
     private fun out(s: String) = if (sinRed) s.replace("https://", "http://127.0.0.1:9/").replace("http://image.", "http://127.0.0.1:9/image.").replace("\"tt", "\"pp") else s
 
     fun start() {
-        val home = res("home.json")!!
+        val home = res(if (real) "home-real.json" else "home.json")!!
+        val fichas = if (real) JSONObject(res("fichas-real.json")!!).let { o -> o.keys().asSequence().associate { it.substringAfter(':') to o.getJSONObject(it).toString() } } else emptyMap()
         val items = HashMap<String, JSONObject>()
         val rows = JSONObject(home).getJSONArray("rows")
         for (i in 0 until rows.length()) { val a = rows.getJSONObject(i).getJSONArray("items"); for (j in 0 until a.length()) a.getJSONObject(j).let { items[it.getString("id")] = it } }
@@ -37,7 +39,7 @@ class ApiDeMentira(private val sinRed: Boolean) {
                             pedidos.getOrPut(path) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
                             if (demoraMs > 0) Thread.sleep(demoraMs)
                             val query = line.split(" ").getOrElse(1) { "/" }.substringAfter('?', "")
-                            fun ficha(id: String): String? = res("$id.json") ?: items[id]?.let {
+                            fun ficha(id: String): String? = fichas[id] ?: res("$id.json") ?: items[id]?.let {
                                 JSONObject(it.toString()).put("backdrop", CatalogUi.backdropOf(id))
                                     .put("overview", "Una historia que atrapa desde el primer minuto: secretos, decisiones difíciles y un final que nadie espera.")
                                     .put("genres", JSONArray(listOf("Drama", "Suspenso"))).put("rating", 7.6).put("runtime", "118 min").toString()
@@ -66,7 +68,7 @@ class ApiDeMentira(private val sinRed: Boolean) {
                                 else -> {
                                     val id = path.substringAfterLast('/').replace(Regex("^pp"), "tt")
                                     // Fichas: las de ejemplo; para el resto, una armada con lo que trae el inicio
-                                    res("$id.json") ?: items[id]?.let {
+                                    fichas[id] ?: res("$id.json") ?: items[id]?.let {
                                         JSONObject(it.toString()).put("backdrop", CatalogUi.backdropOf(id))
                                             .put("overview", "Una historia que atrapa desde el primer minuto: secretos, decisiones difíciles y un final que nadie espera.")
                                             .put("genres", JSONArray(listOf("Drama", "Suspenso"))).put("rating", 7.6).put("runtime", "118 min").toString()

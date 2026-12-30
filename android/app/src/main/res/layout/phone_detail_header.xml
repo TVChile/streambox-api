@@ -26,7 +26,7 @@
     </FrameLayout>
     <!-- Botón principal, a todo el ancho -->
     <LinearLayout android:id="@+id/play" android:layout_width="match_parent" android:layout_height="52dp"
-        android:layout_marginHorizontal="16dp" android:layout_marginTop="16dp" android:background="@drawable/pm_btn_white"
+        android:layout_marginHorizontal="16dp" android:layout_marginTop="16dp" android:background="@drawable/pm_btn_white_rect" android:stateListAnimator="@animator/pm_press"
         android:gravity="center" android:orientation="horizontal" android:clickable="true" android:focusable="true">
         <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_play" android:tint="#000000" android:contentDescription="@null"/>
         <TextView android:id="@+id/playText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"

@@ -3,7 +3,6 @@ package dev.tvchile.app.tv
 import android.content.Context
 import android.os.SystemClock
 import dev.tvchile.app.phone.RowModel
-import dev.tvchile.app.phone.searchCard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -57,7 +56,7 @@ class HomeMore(private val ctx: Context, private val scope: CoroutineScope, priv
         }
     }
 
-    private fun models(l: List<Api.Row>) = l.map { r -> RowModel(r.title, r.items.map { searchCard(it) }, type = r.type) }
+    private fun models(l: List<Api.Row>) = l.map { RowModel.of(it) }
 
     companion object {
         const val AHEAD = 12

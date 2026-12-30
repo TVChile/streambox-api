@@ -20,6 +20,8 @@ import dev.tvchile.app.R
 import dev.tvchile.app.phone.Card
 import dev.tvchile.app.phone.dp
 import dev.tvchile.app.phone.loadFade
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 /**
  * Panel de «Continuar viendo» (13-12, pedidos del usuario: «manteniendo OK en la TV o el dedo en Continuar viendo, poder
@@ -38,6 +40,8 @@ class CwPanel private constructor(
     private val changed: () -> Unit,
     private val closed: () -> Unit,
     private val reorder: () -> Unit,
+    // 30-12: panel de un título cualquiera (como mantener OK en Netflix); null = el de «Continuar viendo»
+    private val info: (() -> Unit)? = null,
 ) {
     private val root = FrameLayout(a)
     private val scrim = View(a)
@@ -94,10 +98,12 @@ class CwPanel private constructor(
             art.addView(View(a).apply { setBackgroundColor(0xFF1E88E5.toInt()) }, // (ancho del avance)
                 FrameLayout.LayoutParams(((w - 2 * pad) * card.progress.coerceIn(0f, 1f)).toInt(), a.dp(4), Gravity.BOTTOM))
         }
+        val d = if (info != null) Api.detailsCached(card.type, card.id) else null
         // La imagen no pasa de un 28 % del alto (en la TV todo tiene que caber sin cortar «Quitar» ni «Listo»)
         val artH = minOf((w - 2 * pad) * 9 / 16, (a.resources.displayMetrics.heightPixels * 0.28f).toInt())
         col.addView(art, LinearLayout.LayoutParams(-1, artH))
-        img.loadFade(card.image, card.alt)
+        // La tarjeta es una carátula vertical: arriba va el fondo ancho del título (el mismo de su ficha)
+        if (info != null) img.loadFade(TvCardsAdapter.wideArt(a, card, d), card.image) else img.loadFade(card.image, card.alt)
         col.addView(TextView(a).apply {
             text = card.title.substringBefore(" · "); textSize = if (tv) 24f else 20f; setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -107,6 +113,7 @@ class CwPanel private constructor(
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(4) })
         }
 
+        if (info != null) { titleRows(tv, d); mount(content, w); return }
         // Cambiar de lugar
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TextView(a).apply {
@@ -128,14 +135,45 @@ class CwPanel private constructor(
         row(R.drawable.ic_trash, "Quitar de Continuar viendo", danger = true) { ContinueWatching.remove(a, card.id); changed(); close() }
         col.addView(View(a), LinearLayout.LayoutParams(-1, 0, 1f))
         row(R.drawable.ic_check, "Listo") { close() }
+        mount(content, w)
+    }
 
+    // 30-12: datos y opciones de un título: Reproducir (o Continuar), Mi lista e Información
+    private fun titleRows(tv: Boolean, d: Api.Details?) {
+        fun line(t: CharSequence, size: Float, color: Int, top: Int) = col.addView(TextView(a).apply { text = t; textSize = size; setTextColor(color); setLineSpacing(0f, 1.15f) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(top) })
+        val inner = (if (tv) a.dp(460) else minOf(a.dp(380), (a.resources.displayMetrics.widthPixels * 0.88f).toInt())) - 2 * a.dp(if (tv) 32 else 22)
+        if (d != null) {
+            line(CatalogUi.badges(d), 16f, Color.WHITE, 8)
+            val p = android.text.TextPaint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, a.resources.displayMetrics) }
+            OverviewFit.fit(d.overview, p, inner, 4).takeIf { it.isNotEmpty() }?.let { line(it, 16f, 0xFFD6D6DA.toInt(), 10) }
+        } else card.year?.let { line("$it   ·   ${CatalogUi.kind(card.type)}", 16f, 0xFFC2C6D0.toInt(), 8) }
+        col.addView(View(a), LinearLayout.LayoutParams(-1, a.dp(if (tv) 18 else 14)))
+        val cw = ContinueWatching.load(a).firstOrNull { it.optString("id") == card.id }
+        val play = when { cw == null -> "Reproducir"; card.type == "series" -> "Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}"; else -> "Continuar" }
+        row(R.drawable.ic_play, play) {
+            val act = a
+            close()
+            act.lifecycleScope.launch {
+                val full = d ?: runCatching { Api.details(card.type, card.id) }.getOrNull()
+                if (act.isFinishing || act.isDestroyed) return@launch
+                if (full == null || !PlayLauncher.playBest(act, full)) info?.invoke()
+            }
+        }
+        row(R.drawable.ic_add, "Agregar a Mi lista", text2 = {
+            if (MyList.has(a, card.id)) "Quitar de Mi lista" to R.drawable.ic_check else "Agregar a Mi lista" to R.drawable.ic_add
+        }) { MyList.toggle(a, Api.Item(card.id, card.type, card.title, card.year, card.alt ?: card.image)); changed(); refresh(); paint() }
+        row(R.drawable.ic_info, if (card.type == "series") "Episodios e información" else "Más información") { close(); info?.invoke() }
+    }
+
+    private fun mount(content: ViewGroup, w: Int) {
         content.addView(root, FrameLayout.LayoutParams(-1, -1))
         touch = content.isInTouchMode // con el dedo no se marca ninguna opción en blanco (hasta que se use el control)
         a.onBackPressedDispatcher.addCallback(back)
         root.viewTreeObserver.addOnGlobalFocusChangeListener(guard)
         refresh()
         // Parte en «Reordenar» (lo más usado); si no se puede (un solo título), en lo primero que se pueda
-        focus = rows.indices.firstOrNull { it == 1 && rows[it].enabled() } ?: rows.indices.first { rows[it].enabled() }
+        focus = rows.indices.firstOrNull { it == 1 && info == null && rows[it].enabled() } ?: rows.indices.first { rows[it].enabled() }
         paint(); rows[focus].view.requestFocus()
 
         // Entra deslizándose desde la derecha
@@ -178,7 +216,7 @@ class CwPanel private constructor(
     }
 
     private fun refresh() {
-        val (i, n) = index()
+        val (i, n) = if (info != null) -1 to 0 else index()
         place.text = if (i >= 0) "Lugar ${i + 1} de $n" + (if (ContinueWatching.isPinned(a, card.id)) " · Anclado" else "") else ""
         for (r in rows) {
             val on = r.enabled(); r.view.isFocusable = on; r.view.alpha = if (on) 1f else 0.32f
@@ -239,6 +277,12 @@ class CwPanel private constructor(
             if (ContinueWatching.load(a).none { it.optString("id") == card.id }) return
             current?.get()?.close()
             current = java.lang.ref.WeakReference(CwPanel(a, card, changed, closed, reorder).also { it.build() })
+        }
+
+        /** 30-12: el panel de un título cualquiera del Catálogo (mantener OK, como en Netflix). 0 peticiones al abrirlo. */
+        fun openTitle(a: ComponentActivity, card: Card, info: () -> Unit, closed: () -> Unit = {}) {
+            current?.get()?.close()
+            current = java.lang.ref.WeakReference(CwPanel(a, card, {}, closed, {}, info).also { it.build() })
         }
 
         /** Para el dispatchKeyEvent de la pantalla: true = la tecla era del panel. */

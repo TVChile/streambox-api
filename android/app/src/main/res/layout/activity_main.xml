@@ -13,7 +13,8 @@
         android:visibility="gone" android:padding="24dp" android:gravity="center"/>
 
     <!-- 15-12 (demo «B»): arriba «Para ti» y la lupa sobre la portada; al bajar se le pone fondo negro de a poco -->
-    <FrameLayout android:id="@+id/homeTop" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <!-- 30-12 (como Netflix): se esconde al bajar y vuelve al subir; 20 dp de más abajo para que el negro termine suave -->
+    <FrameLayout android:id="@+id/homeTop" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="20dp">
         <LinearLayout android:id="@+id/homeTopBar" android:layout_width="match_parent" android:layout_height="56dp" android:orientation="horizontal"
             android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="8dp">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Para ti"

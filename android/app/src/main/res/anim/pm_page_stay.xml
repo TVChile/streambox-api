@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 30-12 (celular, como Netflix): la ficha sube suave sobre el inicio y al volver baja; el inicio de atrás queda quieto -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <alpha android:fromAlpha="1" android:toAlpha="1" android:duration="280"/>
+</set>
