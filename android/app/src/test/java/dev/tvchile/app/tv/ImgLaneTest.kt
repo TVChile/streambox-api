@@ -16,6 +16,7 @@ import org.robolectric.annotation.LooperMode
 class ImgLaneTest {
     @Test fun deADosYAvanza() {
         val loop = shadowOf(Looper.getMainLooper())
+        ImgLane.resetForTests() // 29-12: las pruebas de antes (Catálogo, fugas) dejan imágenes a medias en el carril
         val started = ArrayList<Int>()
         val releases = ArrayList<ImgLane.Release>()
         repeat(6) { i -> ImgLane.run { r -> started.add(i); releases.add(r) } }

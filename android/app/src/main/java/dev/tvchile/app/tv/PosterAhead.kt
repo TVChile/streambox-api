@@ -69,8 +69,10 @@ class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
             onDisk.add(j.url); if (j.mem) { inMem.add(j.url); while (inMem.size > memMax) inMem.remove(inMem.first()) }
             running++
             var done = false
-            val free: () -> Unit = { if (!done) { done = true; running--; pump() } }
-            main.postDelayed({ free() }, 20_000) // por si una nunca avisa
+            // 29-12: la espera de seguridad se quita al terminar (antes quedaba 20 s pendiente por CADA carátula)
+            var safety: Runnable? = null
+            val free: () -> Unit = { if (!done) { done = true; safety?.let { main.removeCallbacks(it) }; running--; pump() } }
+            safety = Runnable { free() }.also { main.postDelayed(it, 20_000) } // por si una nunca avisa
             runCatching { load(j) { main.post { free() } } }.onFailure { main.post { free() } }
         }
     }

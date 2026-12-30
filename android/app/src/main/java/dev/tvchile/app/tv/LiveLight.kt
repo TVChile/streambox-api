@@ -23,12 +23,18 @@ object LiveLight {
     fun mode(ctx: Context): String = prefs(ctx).getString("lightMode", "auto") ?: "auto"
     fun setMode(ctx: Context, m: String) { prefs(ctx).edit().putString("lightMode", m).apply() }
 
+    // 29-12 (rendimiento): la memoria total del equipo no cambia nunca: se pregunta UNA vez. Antes cada llamada era una
+    // consulta al sistema (getMemoryInfo, otro proceso) y en la guía se hacía en CADA tecla (vista previa → modo liviano)
+    @Volatile private var weak: Boolean? = null
     fun weakDevice(ctx: Context): Boolean {
+        weak?.let { return it }
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
-        if (am.isLowRamDevice) return true
+        if (am.isLowRamDevice) return true.also { weak = it }
         val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        return mi.totalMem in 1 until 1_700_000_000L
+        return (mi.totalMem in 1 until 1_700_000_000L).also { weak = it }
     }
+    /** Solo para las pruebas que simulan otro equipo. */
+    internal fun forgetWeak() { weak = null }
 
     fun isOn(ctx: Context): Boolean = when (mode(ctx)) {
         "on" -> true

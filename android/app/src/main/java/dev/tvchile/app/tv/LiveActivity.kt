@@ -1572,13 +1572,18 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // Fondo de la pantalla de carga del último canal, guardado en el equipo (150x84, ~10 KB): al abrir la app sale al
     // instante aunque la guía todavía no se lea o la imagen del programa haya cambiado de dirección
     private var snapSaved: android.graphics.Bitmap? = null
+    // 29-12: leída del equipo UNA vez (antes se volvía a leer y decodificar el PNG en el hilo de la pantalla cada vez
+    // que se pintaba la carga de ese canal sin su imagen en memoria)
+    private var snapRead: Pair<Int, android.graphics.Bitmap?>? = null
     private fun loadSnapshot(ch: Api.Channel): android.graphics.Bitmap? {
         if (prefs.getInt("loadSnapId", -1) != ch.id) return null
+        snapRead?.takeIf { it.first == ch.id }?.let { return it.second }
         return runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, "loadcard2.png").path) }.getOrNull()
+            .also { snapRead = ch.id to it }
     }
     private fun saveSnapshot(ch: Api.Channel, bmp: android.graphics.Bitmap) {
         if (snapSaved === bmp || ch.id != playing?.id) return
-        snapSaved = bmp
+        snapSaved = bmp; snapRead = null
         val f = java.io.File(filesDir, "loadcard2.png")
         LowPriority.single.execute {
             runCatching {
@@ -1586,6 +1591,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 tmp.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                 tmp.renameTo(f)
                 prefs.edit().putInt("loadSnapId", ch.id).apply()
+                ui.post { snapRead = null } // lo leído antes de terminar de escribir ya no vale
             }
         }
     }
@@ -1934,15 +1940,28 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             // de la última tecla) las barritas se quedan quietas: cada movimiento suyo obliga a dibujar la pantalla entera
             // otra vez y en una TV box lenta ese cuadro le quitaba el turno al de la tecla. En equipos lentos (cuadros
             // medidos de más de 25 ms) se mueven 10 veces por segundo en vez de 30 (FrameWatch.slowUi)
-            if (SystemClock.uptimeMillis() - lastKeyAt > 1200) for (i in 0 until list.childCount) {
-                val eq = list.getChildAt(i).findViewById<EqView>(R.id.eq) ?: continue
-                if (eq.visibility == View.VISIBLE && !eq.idle()) eq.invalidate()
+            // 29-12 (rendimiento): el reloj ya no despierta la pantalla 30 veces por segundo si no hay nada que mover. Antes,
+            // con la guía abierta y sin sonido (o navegando), seguía corriendo cada 33 ms y buscaba las barritas en todas las
+            // filas (findViewById en cada una). Ahora: navegando, espera a que se suelte la tecla; sin barritas que muevan,
+            // mira 4 veces por segundo si empezó a sonar; las barritas se toman de la fila (sin buscarlas)
+            val now = SystemClock.uptimeMillis()
+            val quietIn = lastKeyAt + 1200 - now
+            var moving = false
+            if (quietIn <= 0) for (i in 0 until list.childCount) {
+                val eq = (list.getChildViewHolder(list.getChildAt(i)) as? LiveAdapter.VH)?.eq as? EqView ?: continue
+                if (eq.visibility == View.VISIBLE && !eq.idle()) { eq.invalidate(); moving = true }
             }
-            ui.postDelayed(this, if (eqSlow) 100L else 33L)
+            ui.postDelayed(this, when {
+                blurFade != null -> 33L // el fundido del fondo borroso
+                quietIn > 0 -> quietIn
+                moving -> if (eqSlow) 100L else 33L
+                else -> 250L
+            })
         }
     }
     private val eqSlow by lazy { dev.tvchile.app.FrameWatch.slowUi(this) }
-    private fun guideTickOn() { if (!guideTicking) { guideTicking = true; ui.post(guideTick) } }
+    // Si ya corría con una espera larga (nada que mover), se adelanta: el fundido del fondo parte en el cuadro siguiente
+    private fun guideTickOn() { guideTicking = true; ui.removeCallbacks(guideTick); ui.post(guideTick) }
 
     private fun captureBlur() {
         if (Build.VERSION.SDK_INT < 24 || guide.visibility != View.VISIBLE) return
@@ -2024,6 +2043,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val near = if (i < 0) listOf(ch) else listOf(ch, all[(i + 1) % all.size], all[(i - 1 + all.size) % all.size])
         val rm = Glide.with(this)
         for (c in near) if (c.logo != null) LiveImages.zapLogo(rm, this, c).priority(com.bumptech.glide.Priority.HIGH).preload()
+        EpgArt.warm(near.drop(1).mapNotNull { heroArtOf(it) }) // 29-12: la imagen de la franja de los vecinos, ya decodificada
         // Logo blanco de la pantalla de carga de los vecinos (±2), listo de fondo (1.9.234: ya no están todos en memoria)
         if (all.isNotEmpty()) {
             val ids = nearIds(all, ch)
@@ -2750,6 +2770,8 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         LiveBandwidth.save(this)
         LivePreheat.stop(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
+        // 29-12: con la guía abierta, su reloj seguía corriendo con la app atrás (30 veces por segundo, para siempre)
+        ui.removeCallbacks(guideTick); guideTicking = false
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
         ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
     }
@@ -2937,7 +2959,16 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // Mientras se navega rápido, el recuadro de arriba (imagen, nombre y descripción) se actualiza cuando el foco se
     // detiene un momento, no en cada canal que se pasa (1.9.54, rendimiento); un paso suelto lo actualiza al instante
     private var heroPending: Pair<Api.Channel, Int>? = null
-    private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i); warmHeroLogos(i) } }
+    private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i); warmHeroLogos(i); warmHeroArt(i) } }
+    // 29-12: la imagen del recuadro de arriba de los vecinos (±2) queda decodificada de fondo (EpgArt.warm): al moverse
+    // por la guía sale en el mismo cuadro sin leer ni decodificar nada en el hilo de la pantalla. Primero las más lejanas,
+    // así las más cercanas quedan como las más nuevas en la memoria
+    private fun heroArtOf(c: Api.Channel) = listOfNotNull(Epg.slotFor(c)?.now?.image, c.image).firstOrNull { !EpgArt.failed(it) }
+    private fun warmHeroArt(i: Int) {
+        val list = shown
+        if (list.isEmpty()) return
+        EpgArt.warm(listOf(-2, 2, -1, 1).mapNotNull { d -> list.getOrNull(i + d)?.let { heroArtOf(it) } })
+    }
     // 16-12: el logo blanco del recuadro de arriba de los canales vecinos (±3) queda dibujado de fondo a su medida: al
     // moverse por la guía sale en el mismo cuadro (sin leer ni dibujar nada en el hilo de la pantalla)
     private fun heroWlSize(ch: Api.Channel) = dp(200 * ch.whiteLogoScale / 100) to dp(34 * ch.whiteLogoScale / 100)
