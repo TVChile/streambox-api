@@ -198,6 +198,17 @@ export function creditScenes(list, durMs) {
   return [];
 }
 
+// Diagnóstico: qué responde cada base a la API, sin guardar nada
+async function skipDiag(id) {
+  const one = async (url) => {
+    try {
+      const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'streambox-api' }, signal: AbortSignal.timeout(SRC_TIMEOUT) });
+      return { status: r.status, body: (await r.text()).slice(0, 300) };
+    } catch (err) { return { error: String(err?.message || err) }; }
+  };
+  return { theintrodb: await one(`https://api.theintrodb.org/v2/media?imdb_id=${id}`), skipdb: await one(`https://api.skipdb.tv/api/segments?imdb_id=${id}`) };
+}
+
 // Película: solo tiempos de las bases (theintrodb y skipdb conocen películas por IMDb; introdb no). Sin huellas: el
 // aprendizaje escuchando compara capítulos de una misma serie
 const movieKey = (id) => `skipmv2:${id}`; // v2: la v1 guardaba para siempre lo que trajo una sola base cuando la otra falló
@@ -308,6 +319,7 @@ export async function skipGet(c, q) {
   const e = Math.max(1, Math.min(5000, Number(q.get('e')) || 1));
   if (!valid(id)) return { error: 'id' };
   const durMs = Number(q.get('dur')) > 0 ? Math.round(Number(q.get('dur')) * 1000) : null;
+  if (q.get('m') === '1' && q.get('diag') === '1') return skipDiag(id); // qué responde cada base a la API (2 subpeticiones)
   if (q.get('m') === '1') return skipMovie(c, id, durMs);
 
   // Todo lo guardado en UNA consulta: lo de las bases, la temporada y la anterior (su intro suele ser la misma)
