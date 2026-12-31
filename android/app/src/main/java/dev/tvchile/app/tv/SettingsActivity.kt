@@ -156,10 +156,10 @@ class SettingsActivity : FragmentActivity() {
                 choose = { i -> Tunnel.set(this, i == 1) }),
             // 30-12 (el usuario: el Catálogo «sigue lento» en la TV box): en TV lentas el Catálogo se mueve al instante
             Option("Movimiento del Catálogo",
-                "Automático: en una TV que dibuja lento, el Catálogo y la ficha se mueven al instante (un paso por tecla, sin deslizar); en las demás, suave. Se aplica al volver a abrir el Catálogo.",
-                values = { listOf(if (CatalogMotion.mode(this) == CatalogMotion.AUTO) (if (CatalogMotion.instant(this)) "Automático (al instante)" else "Automático (suave)") else "Automático", "Suave", "Al instante") },
-                current = { listOf(CatalogMotion.AUTO, CatalogMotion.SMOOTH, CatalogMotion.INSTANT).indexOf(CatalogMotion.mode(this)).coerceAtLeast(0) },
-                choose = { i -> CatalogMotion.set(this, listOf(CatalogMotion.AUTO, CatalogMotion.SMOOTH, CatalogMotion.INSTANT)[i]) }),
+                "Suave: las filas y las carátulas se deslizan. Al instante: cada tecla mueve todo de una vez, sin deslizar. Se aplica al volver a abrir el Catálogo.",
+                values = { listOf("Suave (recomendado)", "Al instante") },
+                current = { if (CatalogMotion.mode(this) == CatalogMotion.INSTANT) 1 else 0 },
+                choose = { i -> CatalogMotion.set(this, if (i == 1) CatalogMotion.INSTANT else CatalogMotion.SMOOTH) }),
             // 08-12 (pedido del usuario): de fábrica apagado
             Option("Canal detrás de la guía",
                 "Con la guía abierta, el canal que suena se asoma borroso arriba a la derecha. Apagado, la guía va sobre fondo negro (y la TV trabaja menos).",

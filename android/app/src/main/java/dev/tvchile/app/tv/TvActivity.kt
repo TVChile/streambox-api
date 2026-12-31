@@ -94,6 +94,7 @@ class TvActivity : FragmentActivity() {
         rows.adapter = adapter
         info = RowInfo(this, rows) { glide.gliding }
         hold = HoldFrame(this, findViewById(R.id.tvRoot), rows)
+        RowLayers(rows) // 31-12: las filas sin foco van como una imagen ya hecha (casi nada del chip gráfico al deslizar)
         if (android.os.Build.VERSION.SDK_INT >= 26) rows.defaultFocusHighlightEnabled = false // guarda el foco mientras las filas corren
         glide.onIdle = { rows.post { landed() } }
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en

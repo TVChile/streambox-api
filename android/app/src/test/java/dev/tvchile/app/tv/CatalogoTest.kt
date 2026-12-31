@@ -118,6 +118,33 @@ class CatalogoTest {
         assertTrue(bannerMeta(a).contains("IMDb"))
     }
 
+    // 31-12 (el usuario: «haz que todo consuma casi nada del chip gráfico»): las filas sin foco van como una imagen ya
+    // hecha (capa); la fila con el foco se dibuja directo. Al bajar, la de arriba pasa a imagen y la nueva deja de serlo.
+    // De fábrica el movimiento es suave (el usuario lo prefiere): bajar desliza la lista
+    @Test fun tvFilasSinFocoComoImagen() {
+        abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+            assertFalse("de fábrica debe ser suave", CatalogMotion.instant(a))
+            val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+            fun check(tag: String) {
+                assertTrue("$tag: no hay filas", rows.childCount > 1)
+                for (i in 0 until rows.childCount) {
+                    val c = rows.getChildAt(i)
+                    val want = if (c.hasFocus()) View.LAYER_TYPE_NONE else View.LAYER_TYPE_HARDWARE
+                    assertEquals("$tag: fila $i (foco ${c.hasFocus()})", want, c.layerType)
+                }
+            }
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            loop.idleFor(java.time.Duration.ofMillis(900))
+            assertTrue("el foco no está en una fila", (0 until rows.childCount).any { rows.getChildAt(it).hasFocus() })
+            check("1.ª fila")
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            loop.idleFor(java.time.Duration.ofMillis(900))
+            check("2.ª fila")
+        }
+    }
+
     // 30-12 (el usuario: el Catálogo «sigue lento» en la TV box): en una TV que dibuja lento cada paso es directo: sin
     // deslizar (un cuadro por tecla), el foco entra al tiro a la fila siguiente y la tarjeta crece de una vez
     @Test fun tvAlInstanteEnTvLenta() {
