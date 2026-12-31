@@ -257,6 +257,13 @@ async function skipMovie(c, id, durMs) {
 
 const near = (a, b) => Math.abs(a.s - b.s) <= 4000 && Math.abs((a.e ?? a.s) - (b.e ?? b.s)) <= 4000;
 
+// 31-12 (el usuario con «Spidey y sus sorprendentes amigos»: «tiene mal el omitir intro… duran tan poco que creo que ni
+// intro tienen»): sus videos duran 2,5–6 min y las bases dicen 63 s de intro en TODOS (cargado en serie, medido en los
+// capítulos de 24 min de la TV). Si una base marca algo mucho después del final de esta copia, midió otro video más largo:
+// sus tiempos (y los de las demás, que copian el mismo capítulo) no sirven aquí.
+export const otherCut = (cands, durMs) => !!durMs && ['intro', 'recap', 'credits'].some((k) => (cands?.[k] || []).some((x) => x.s > durMs * 1.5));
+const SHORT_EP = 15 * 60000; // en un capítulo corto la intro es corta: más del 15 % no se le cree a una base (anime aparte)
+
 // Elige un tramo: el que más bases comparten; si empatan, el orden de confianza (en anime, AniSkip primero)
 export function pick(list, kind, durMs, anime) {
   const order = anime ? ['aniskip', 'skipme', 'introdb', 'theintrodb', 'skipdb'] : ['introdb', 'theintrodb', 'skipdb', 'skipme', 'aniskip'];
@@ -268,6 +275,7 @@ export function pick(list, kind, durMs, anime) {
       if (len < 5000 || len > (kind === 'intro' ? 240000 : 300000)) return false;
       if (x.s > 20 * 60000) return false;
       if (durMs && x.e > durMs * 0.6) return false;
+      if (kind === 'intro' && !anime && durMs && durMs < SHORT_EP && len > durMs * 0.15) return false;
       return true;
     }
     // Créditos: en la 2.ª mitad del capítulo (theintrodb a veces marca la apertura del anime como créditos en 0 s)
@@ -359,8 +367,9 @@ export async function skipGet(c, q) {
   const ser = normSeries(got.get(keys[2])?.value);
   const prev = keys[3] ? normState(got.get(keys[3])?.value) : null;
   const out = { v: 1, fp: FP_VERSION };
-  for (const k of ['intro', 'recap', 'credits']) out[k] = pick(k === 'credits' ? (db.value?.[k] || []).filter((x) => !x.more) : db.value?.[k], k, durMs, anime);
-  out.scenes = creditScenes(db.value?.credits, durMs);
+  const dbv = otherCut(db.value, durMs) ? {} : db.value;
+  for (const k of ['intro', 'recap', 'credits']) out[k] = pick(k === 'credits' ? (dbv?.[k] || []).filter((x) => !x.more) : dbv?.[k], k, durMs, anime);
+  out.scenes = creditScenes(dbv?.credits, durMs);
   if (!db.value?._t) out.ask = tidbUrl(id, s, e);
 
   // Lo aprendido escuchando este mismo capítulo (de otra copia, puede ir corrido: la huella manda en la app)
