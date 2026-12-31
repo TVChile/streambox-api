@@ -15,6 +15,8 @@
 // (la popularidad va en el rowid); los resultados repetidos salen de memoria. Solo si no encuentra
 // nada hace una 2ª consulta (con correcciones) y una 3ª (con parte de las palabras).
 import { normalize, STOP, phon, editDistance, cleanTitle } from './text.js';
+import { dbDown } from './dbguard.js';
+import { recFile } from './semantico.js';
 
 const CANDIDATES = 200;
 const MAX_WORDS = 6;
@@ -296,13 +298,60 @@ async function loadVocab(c) {
 const altExpr = (a) => `${a.tag ? 'tags:' : ''}"${a.p.join(' ')}"${a.pre ? '*' : ''}`;
 const groupExpr = (g) => (g.alts.length === 1 ? altExpr(g.alts[0]) : `(${g.alts.map(altExpr).join(' OR ')})`);
 
-async function runQuery(c, match, type) {
+// ---------- Sin la base (31-12, pedido del usuario: «haz que la búsqueda funcione aunque la base esté caída») ----------
+// Si D1 se quedó sin lecturas del día, se busca en una copia del índice que publica la vuelta diaria del índice de
+// recomendaciones (scripts/rec-index.mjs → Pages `rec/buscar.json`): solo lo que se puede ver, de lo más conocido a lo
+// menos, con los mismos nombres, personas y etiquetas que search_fts. Se baja una vez por instancia (1 subpetición cada
+// 12 h, solo mientras la base no responde) y se busca con indexOf sobre un solo texto: poca CPU. Mismo orden que con base.
+function parseOffline(buf) {
+  const h = JSON.parse(new TextDecoder().decode(buf));
+  const starts = (t) => { const o = [0]; for (let i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) o.push(i + 1); return o; };
+  return { hay: h.hay, meta: h.meta, hs: starts(h.hay), ms: starts(h.meta) };
+}
+const lineAt = (text, st, n) => text.slice(st[n], (st[n + 1] ?? text.length + 1) - 1);
+function lineOf(st, pos) {
+  let lo = 0, hi = st.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (st[m] <= pos) lo = m; else hi = m - 1; }
+  return lo;
+}
+const altIn = (a, [names, people, tags]) => {
+  const w = ` ${a.p.join(' ')}${a.pre ? '' : ' '}`;
+  return (a.tag ? [tags] : [names, people, tags]).some((f) => ` ${f} `.includes(w));
+};
+async function offlineQuery(c, groups, type, any) {
+  const f = await Promise.race([recFile(c, 'buscar.json', parseOffline), new Promise((r) => setTimeout(() => r(null), 5000))]);
+  if (!f?.hay || !groups?.length) return [];
+  // Candidatas: las líneas que traen la 1.ª palabra de alguna alternativa (con todas las palabras: del 1.er grupo)
+  const lines = new Set();
+  for (const g of any ? groups : groups.slice(0, 1)) {
+    for (const a of g.alts) {
+      const needle = ` ${a.p[0]}`;
+      for (let i = f.hay.indexOf(needle); i >= 0 && lines.size < 4000; i = f.hay.indexOf(needle, i + 1)) lines.add(lineOf(f.hs, i));
+    }
+  }
+  const out = [];
+  for (const n of [...lines].sort((x, y) => x - y)) {
+    const fields = lineAt(f.hay, f.hs, n).split('\t');
+    const hit = (g) => g.alts.some((a) => altIn(a, fields));
+    if (!(any ? groups.some(hit) : groups.every(hit))) continue;
+    const [t, id, title, year, pop] = lineAt(f.meta, f.ms, n).split('\t');
+    if (type && t !== type) continue;
+    out.push({ rowid: f.hs.length - n, names: fields[0], people: fields[1], tags: fields[2], type: t, id, title, year: Number(year) || null,
+      poster: `https://images.metahub.space/poster/small/${id}/img`, pop: Number(pop) || 0 });
+    if (out.length >= CANDIDATES) break;
+  }
+  return out;
+}
+
+async function runQuery(c, match, type, groups, any = false) {
+  if (dbDown()) return offlineQuery(c, groups, type, any);
   const sql = `SELECT rowid, names, people, tags, type, id, title, year, poster, pop FROM search_fts
      WHERE search_fts MATCH ?${type ? ' AND type = ?' : ''} ORDER BY rowid DESC LIMIT ${CANDIDATES}`;
   const stmt = c.db.prepare(sql);
   try {
     return (await (type ? stmt.bind(match, type) : stmt.bind(match)).all()).results;
   } catch (err) {
+    if (dbDown()) return offlineQuery(c, groups, type, any);
     console.error('[búsqueda]', match, err.message);
     return [];
   }
@@ -495,19 +544,19 @@ export async function search(c, q, { type, limit = 30 } = {}) {
 
   const v = await loadVocab(c);
   let groups = parsed.words.map((w) => ({ ...w, alts: v.resolve(w.text, w.prefix) }));
-  let rows = await runQuery(c, groups.map(groupExpr).join(' AND '), type);
+  let rows = await runQuery(c, groups.map(groupExpr).join(' AND '), type, groups);
   if (!rows.length) {
     // Nada: se prueban correcciones también para palabras que existen ("harry poter" si "poter" sale en otro título)
     const forced = parsed.words.map((w) => ({ ...w, alts: v.resolve(w.text, w.prefix, true) }));
     if (forced.some((g, i) => g.alts.length > groups[i].alts.length)) {
       groups = forced;
-      rows = await runQuery(c, groups.map(groupExpr).join(' AND '), type);
+      rows = await runQuery(c, groups.map(groupExpr).join(' AND '), type, groups);
     }
   }
   let partial = false;
   if (!rows.length && groups.length > 1) {
     // Nada con todas las palabras: se aceptan resultados con al menos la mitad
-    rows = await runQuery(c, groups.map(groupExpr).join(' OR '), type);
+    rows = await runQuery(c, groups.map(groupExpr).join(' OR '), type, groups, true);
     partial = true;
   }
   let ranked = rank(rows, groups, parsed, { partial, type });
