@@ -43,6 +43,21 @@ object NetSubs {
         return out
     }
     fun known(key: String) = lists[key]
+    /** Suma los que la fuente del título trae aparte del video: al pasar a otra copia (el inglés) se siguen ofreciendo, calzados con ella. */
+    fun add(key: String, subs: List<SideSubs.Sub>, headers: Map<String, String>) {
+        val had = lists[key] ?: return; val out = HashMap(had)
+        for (l in listOf("es", "en")) {
+            val more = subs.filter { it.lang?.startsWith(l) == true && !FORCED.containsMatchIn(it.label.orEmpty() + it.url) && !STYLED.containsMatchIn(it.url) && had[l].orEmpty().none { c -> c.url == it.url } }.take(3)
+            for (s in more) heads[s.url] = headers
+            if (more.isNotEmpty()) out[l] = more.map { Cand(it.url, it.label.orEmpty()) } + had[l].orEmpty()
+        }
+        lists[key] = out
+    }
+    /** De la fuente del video (su dirección puede vencer: no se comparte con otros equipos). */
+    fun lent(url: String) = heads.containsKey(url)
+    private val heads = ConcurrentHashMap<String, Map<String, String>>()
+    private val FORCED = Regex("forced|forzad", RegexOption.IGNORE_CASE)
+    private val STYLED = Regex("""\.(ass|ssa|ttml|dfxp)(?:$|[?#])""", RegexOption.IGNORE_CASE)
     private val PART = Regex("""\b(cd|part|parte|disc)[ ._-]?[1-4]\b""", RegexOption.IGNORE_CASE)
 
     fun cues(url: String): List<SubSync.Cue>? {
@@ -76,7 +91,7 @@ object NetSubs {
 
     private fun get(u: String): ByteArray? = runCatching {
         val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 12000
+        c.connectTimeout = 8000; c.readTimeout = 12000; heads[u]?.forEach { (k, v) -> c.setRequestProperty(k, v) }
         try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() }.takeIf { it.size < 4_000_000 } else null } finally { c.disconnect() }
     }.getOrNull()
 }

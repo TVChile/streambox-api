@@ -188,7 +188,7 @@ class ExtSubs(private val ctx: Context, private val view: SubtitleView, private 
         if (hyps != null) told(if (tell) "confirmado" else "sin confirmar")
         hyps = null; cur = null; tap.deep = false; lastFix = System.currentTimeMillis(); scout?.stop(); scout = null
         val f = fit ?: return; save(u ?: return, f)
-        if (tell) runCatching { share(org.json.JSONObject().put("k", "$key|$copy|${durSec.toInt()}").put("lang", src).put("u", u).put("r", f.rate).put("o", f.offset)) }
+        if (tell && !NetSubs.lent(u)) runCatching { share(org.json.JSONObject().put("k", "$key|$copy|${durSec.toInt()}").put("lang", src).put("u", u).put("r", f.rate).put("o", f.offset)) }
     }
 
     private fun ready(c: List<SubSync.Cue>, f: SubSync.Fit) {

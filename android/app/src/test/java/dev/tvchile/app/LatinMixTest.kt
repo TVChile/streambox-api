@@ -268,6 +268,51 @@ class LatinMixTest {
     @Test fun claveDeLosTrozos() {
         assertEquals(16, LatinMix.iv("2a").size); assertEquals(0x2a.toByte(), LatinMix.iv("2a")[15]); assertEquals(0x01.toByte(), LatinMix.iv("0x01000000000000000000000000000002")[0])
     }
+    /** Hora de aventura (31-12): la copia en inglés que junta dos capítulos no sirve; con la buena, el panel no suma otros idiomas y sigue el español. */
+    @Test fun inglesDelMismoCapituloSinPistasAjenas() {
+        val doble = StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n").apply { for (i in 0 until 60) append("#EXTINF:2.000,\ns${i % 30}.ts\n"); append("#EXT-X-ENDLIST\n") }.toString().toByteArray()
+        fun maestra(sub: String) = ("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"en\",NAME=\"1. English\",DEFAULT=YES,URI=\"en$sub.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"hi\",NAME=\"2. Hindi\",URI=\"hi$sub.m3u8\"\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO=\"a\"\nvideo$sub.m3u8\n").toByteArray()
+        for (largo in listOf(false, true)) {
+            var port = 0; val sub = if (largo) "_doble" else ""
+            val srv = Srv { path, out, s -> when {
+                path.contains("/play") -> send(out, s, "application/json", JSONObject().put("url", "http://127.0.0.1:$port/en/maestra.m3u8").put("source", "VerCineCalidad").put("sourceId", "vercine").toString().toByteArray())
+                path.endsWith("/maestra.m3u8") -> send(out, s, "application/vnd.apple.mpegurl", maestra(sub))
+                path.endsWith("/en.m3u8") || path.endsWith("/hi.m3u8") -> send(out, s, "application/vnd.apple.mpegurl", String(lista).replace(".ts", ".aac").toByteArray()) // solo el sonido
+                path.contains(".aac") -> send(out, s, "audio/aac", SpaPick.tsToAdts(segs[Regex("/s(\\d+)").find(path)!!.groupValues[1].toInt()]))
+                path.endsWith("_doble.m3u8") -> send(out, s, "application/vnd.apple.mpegurl", doble)
+                path.endsWith(".m3u8") -> send(out, s, "application/vnd.apple.mpegurl", lista)
+                path.contains(".ts") -> send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()])
+                path.contains("/series/tt9:1:1") -> send(out, s, "application/json", """{"subtitles":[{"lang":"eng","url":"http://127.0.0.1:$port/en.srt"}]}""".toByteArray())
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            } }
+            port = srv.port
+            try {
+                val ctx = ApplicationProvider.getApplicationContext<Context>(); dev.tvchile.app.tv.SinRed.aplicar(); decoders(); NetSubs.baseForTests = "http://127.0.0.1:$port"
+                val lat = "http://127.0.0.1:$port/lat$largo/lista.m3u8"; SideSubs.put(lat, listOf(SideSubs.Sub("http://127.0.0.1:$port/es$largo.vtt", "es", "Spanish"), SideSubs.Sub("http://127.0.0.1:$port/f$largo.vtt", "es", "Spanish forced")))
+                val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/series/tt9").put("season", 1).put("episode", 1).put("title", "Hora").put("directUrl", lat)
+                val c = Robolectric.buildActivity(PlayerActivity::class.java, Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())).setup(); val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+                fun run(ms: Long, until: () -> Boolean): Boolean { val t = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < t && !until()) { f(act, "link")?.let { l -> PlayerActivity::class.java.getDeclaredField("videoFailHandled").apply { isAccessible = true }.set(act, l) }; loop.idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) }; return until() }
+                fun call(n: String, vararg a: Any?) = PlayerActivity::class.java.declaredMethods.first { it.name == n && it.parameterCount == a.size }.apply { isAccessible = true }.invoke(act, *a)
+                assertTrue("no partió", run(20_000) { pos(act) > 1_000 })
+                call("lookOutside", false)
+                val hay = run(12_000) { f(act, "alt") != null }
+                assertEquals("doble=$largo pedidos=${srv.paths}", !largo, hay)
+                if (!largo) {
+                    call("switchAudioLang", true, true)
+                    assertTrue("no pasó al inglés", run(20_000) { (f(act, "player") as? androidx.media3.exoplayer.ExoPlayer)?.currentTracks?.groups.orEmpty().count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO } > 0 && pos(act) > 0 && f(act, "altOn") == true })
+                    call("buildPanel")
+                    fun textos(v: android.view.View): List<String> = if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { textos(v.getChildAt(it)) } else listOfNotNull((v as? android.widget.TextView)?.text?.toString()?.takeIf { it.isNotBlank() })
+                    val audio = textos(f(act, "audioList") as android.view.View); val subs = textos(f(act, "subsList") as android.view.View)
+                    assertTrue("$audio", audio.any { it.startsWith("Inglés") } && audio.any { it.startsWith("Español") } && audio.none { it.contains("Hindi", true) })
+                    assertTrue("$subs", subs.contains("Español") && subs.contains("Inglés"))
+                    assertEquals(1, NetSubs.known("series/tt9:1:1")!!["es"]!!.size)
+                }
+                c.pause().stop().destroy()
+            } finally { srv.close(); NetSubs.baseForTests = null }
+        }
+    }
+
     /** La latina se ve mejor y se pide el inglés: su video sigue y el sonido sale de la otra copia; volver al español es otra pista. */
     @Test fun videoLatinoConSonidoEnIngles() {
         val srv = Srv { path, out, s -> if (path.endsWith(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", lista) else if (path.contains(".ts")) send(out, s, "video/mp2t", segs[Regex("/s(\\d+)\\.ts").find(path)!!.groupValues[1].toInt()]) else send(out, s, "application/json", "{}".toByteArray()) }

@@ -264,9 +264,19 @@ var SubSync = (function () {
       return (lists[key] = out);
     }).catch(function () { return null; });
   }
+  // Los que la fuente del título trae aparte (31-12): al pasar a la copia en inglés se siguen ofreciendo, calzados con ella
+  var lent = {};
+  function add(key, subs, get) {
+    var h = lists[key]; if (!h) return; var out = { es: h.es, en: h.en };
+    ['es', 'en'].forEach(function (l) {
+      var more = subs.filter(function (s) { return String(s.lang || '').toLowerCase().split('-')[0] === l && !/forced|forzad/i.test((s.label || '') + s.url) && !/\.(ass|ssa|ttml|dfxp)($|[?#])/i.test(s.url) && h[l].indexOf(s.url) < 0; }).slice(0, 3).map(function (s) { lent[s.url] = get; return s.url; });
+      out[l] = more.concat(h[l]);
+    });
+    lists[key] = out; delete warms[key];
+  }
   function cuesOf(url) {
     if (texts[url]) return Promise.resolve(texts[url]);
-    return fetchText(url).then(function (t) { return (texts[url] = parse(t)); }, function () { return []; });
+    return (lent[url] || fetchText)(url).then(function (t) { return (texts[url] = parse(t)); }, function () { return []; });
   }
   // Los textos de un título, todos a la vez (español e inglés). Al abrir el panel ya se van bajando: al elegir, salen al tiro.
   // Los que tardan más de 2,5 s no se esperan
@@ -438,7 +448,7 @@ var SubSync = (function () {
           if (!sure) return;
           var u = c.h.x.u;
           try { if (Object.keys(saved).length > 100) saved = {}; saved[id] = { u: u, r: rate, o: off }; localStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
-          if (sure === 1 && o.share) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: src, u: u, r: rate, o: off }); } catch (e) {}
+          if (sure === 1 && o.share && !lent[u]) try { o.share({ k: o.key + '|' + o.copy + '|' + Math.floor(o.duration), lang: src, u: u, r: rate, o: off }); } catch (e) {}
         }
         put(0);
         if (o.duration < 300 || !o.url) return last;
@@ -513,6 +523,6 @@ var SubSync = (function () {
   }
 
   function keyOf(type, id, season, episode) { return !/^tt\d+$/.test(id || '') ? null : type === 'series' ? (episode ? 'series/' + id + ':' + season + ':' + episode : null) : 'movie/' + id; }
-  return { find: find, list: list, warm: warm, guess: guess, refine: refine, known: function (k) { return lists[k] || null; }, askTr: askTr, langs: langs, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
+  return { find: find, list: list, add: add, warm: warm, guess: guess, refine: refine, known: function (k) { return lists[k] || null; }, askTr: askTr, langs: langs, keyOf: keyOf, align: align, parse: parse, latin: latin, voice: voice, win: win, segments: segments, setNet: setNet, talk: talk, Ears: Ears, pick: pick, tsAudio: tsAudio };
 })();
 if (typeof window !== 'undefined') window.SubSync = SubSync;

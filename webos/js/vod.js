@@ -1089,22 +1089,36 @@ var Vod = (function () {
   }
   function findEn() {
     var item = itemKey(); if (altOn || altAsked === item || !cur || !isHls(cur) || !(cur.tracks || []).length && !cur.master || hasEn()) return Promise.resolve(false);
-    altAsked = item; var now = cur.sourceId, t0 = Date.now(), EN = /TYPE=AUDIO[^\n]*LANGUAGE="en/i;
+    altAsked = item; var now = cur.sourceId, t0 = Date.now(), EN = /TYPE=AUDIO[^\n]*LANGUAGE="en/i, from = cur, dur = video.duration;
+    // 31-12 (Hora de aventura): NetMirror junta dos capítulos en un video; con otro largo es otro capítulo y los subtítulos no calzan
+    function same(l) {
+      if (!l || !(dur > 0) || !l.master) return l;
+      var a = (Src.audios(l.master).filter(function (t) { return /^en/i.test(t.lang) || /english/i.test(t.name); })[0] || {}).name, u = SubSync.pick(l.master, l.masterUrl || l.url, a);
+      return (u ? Local.text(u, l.headers || {}, { timeout: 10000 }).then(function (r) { return r.text; }) : Promise.resolve(l.master)).then(function (t) { var s = SubSync.segments(t, l.url), e = s[s.length - 1], n = e ? e.t + e.d : 0; return n > dur * 0.8 && n < dur * 1.25 ? l : null; });
+    }
     // 29-12: primero con lo que la API ya entregó al reproducir (0 peticiones), las dos fuentes a la vez; se le pregunta de nuevo solo si ahí no estaba
     var tried = {};
     function search(all) {
       var gn = all.filter(function (o) { return o.gnula; })[0];
-      function one(id, f) { var o = all.filter(function (x) { return x.sourceId === id && id !== now && (id === 'vercine' || !tried[id]); })[0]; if (o) tried[id] = 1; return !o ? Promise.resolve(null) : Promise.resolve().then(function () { return f(o); }).then(function (l) { if (!l) return null; l.source = o.source; l.sourceId = id; return l; }, function () { return null; }); }
+      function one(id, f) { var o = all.filter(function (x) { return x.sourceId === id && id !== now && (id === 'vercine' || !tried[id]); })[0]; if (o) tried[id] = 1; return !o ? Promise.resolve(null) : Promise.resolve().then(function () { return f(o); }).then(same).then(function (l) { if (!l) return null; l.source = o.source; l.sourceId = id; return l; }, function () { return null; }); }
       var a = one('netmirror', function (o) { return o.netmirror && NetMirror.video(o.netmirror).then(function (l) { return EN.test(l.master || '') ? l : null; }); }),
         b = one('vercine', function (o) { return o.url && Local.text(o.url, {}, { timeout: 10000 }).then(function (r) { return EN.test(r.text) ? { url: o.url, headers: null, master: r.text, masterUrl: r.url } : null; }); });
+      // VidRock (como VidRock.kt): el original en inglés por IMDb, con la numeración de TMDB
+      function rock() {
+        var v = all.filter(function (o) { return o.vidrift; })[0], ep = v && v.vidrift.season ? '/' + v.vidrift.season + '/' + v.vidrift.episode : '', id = (/tt\d+/.exec(d.id) || [])[0];
+        if (!id || !gn || gn.gnula.lang !== 'en' || req.season != null && !ep) return null;
+        var u = 'https://vedge.cursed.st/' + (ep ? 'tv/' + id + ep : 'movie/' + id) + '/master.m3u8', h = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
+        return Local.text(u, h, { timeout: 10000 }).then(function (r) { return r.status === 200 && /#EXT-X-STREAM-INF/.test(r.text) ? same({ url: u, headers: h, master: r.text, masterUrl: r.url || u, spoken: 'en', source: 'VidRock', sourceId: 'vidrock' }) : null; }).catch(function () { return null; });
+      }
       return new Promise(function (ok) { var n = 0; [a, b].forEach(function (p) { p.then(function (l) { if (l) ok(l); else if (++n === 2) ok(null); }); }); })
-        .then(function (l) { return l || one('vidrift', function (o) { return o.vidrift && Src.vidriftEn(o.vidrift, gn && gn.gnula.lang); }); });
+        .then(function (l) { return l || rock(); }).then(function (l) { return l || one('vidrift', function (o) { return o.vidrift && Src.vidriftEn(o.vidrift, gn && gn.gnula.lang); }); });
     }
     return (played && played.item === item ? search(played.all) : Promise.resolve(null)).then(function (l) {
       return l || Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2'), 15000).then(function (t) { var j = JSON.parse(t); return search([j].concat(j.race || [])); });
     }).catch(function () { return null; }).then(function (l) {
       try { Report.add('ingles', { ok: !!l, de: l ? l.sourceId : null, fuente: now, ms: Date.now() - t0, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
       if (!l || item !== itemKey()) return false;
+      var k = extKey(); if (k) SubSync.list(k).then(function () { SubSync.add(k, SideSubs.of(from.url) || [], function (u) { return Local.text(u, from.headers || {}, { timeout: 12000 }).then(function (r) { if (r.status !== 200) throw new Error('HTTP ' + r.status); return r.text; }); }); repaint(item); });
       alt = { item: item, l: l }; return true;
     });
   }
@@ -1149,7 +1163,7 @@ var Vod = (function () {
     var tracks = (cur && cur.tracks) || [];
     // 28-12: un archivo (MKV/MP4) con varios audios también los muestra, si la TV deja elegirlos
     var at = !tracks.length && video.audioTracks && video.audioTracks.length > 1 ? video.audioTracks : null;
-    var audio = at ? fileAudio(at) : tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
+    var audio = at ? fileAudio(at) : tracks.length ? tracks.filter(function (t) { return !altOn || t.name === cur.audio || /^(Inglés|Español)/.test(langName(t)); }).map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
       : [{ label: cur && cur.spoken === 'en' ? 'Inglés' : 'Español (Latinoamérica)', sel: true, fn: function () {} }];
     if (altOn && altBack && !(cur.tracks || []).some(function (t) { return /^Español/.test(langName(t)); })) audio.push({ label: 'Español (Latinoamérica)', sel: false, fn: function () { switchLang(false); } });
     else if (!altOn && alt && alt.item === itemKey() && !hasEn()) audio.push({ label: 'Inglés', sel: false, fn: function () { switchLang(true); } });

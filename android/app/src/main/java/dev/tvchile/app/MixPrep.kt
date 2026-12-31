@@ -39,6 +39,8 @@ object MixPrep {
     }
 
     /** Dos copias ya conocidas del mismo título (la latina que suena y otra en inglés): cuánto va corrida la inglesa (ms) y si se ve mejor. */
+    /** Cuánto dura una copia en inglés (segundos). Bloquea; lanza si no se puede leer o no trae inglés. */
+    fun length(a: Activity, en: Latin): Double = LatinMix.open(LatinMix.Copy(en.url, OkDataSource.Factory().setUserAgent(en.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(en.headers).setGate(1), null, true)).dur
     fun pair(a: Activity, req: JSONObject, lat: Latin, en: Latin, ok: () -> Boolean): Pair<Long, Boolean> {
         val weak = LiveLight.weakDevice(a)
         fun copy(l: Latin, english: Boolean) = LatinMix.Copy(l.url, VoiceScout.gate(VideoStart.wrap(a, OkDataSource.Factory().setUserAgent(l.ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setDefaultRequestProperties(l.headers).setGate(1)), ok), if (english) null else SpaPick.known(l.url) ?: l.audio, english)

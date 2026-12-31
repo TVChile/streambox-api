@@ -4768,10 +4768,13 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             unnamed++ == 0 -> "Español (Latinoamérica)"
             else -> "Idioma original"
         }
+        // 31-12 (el usuario con Hora de aventura: «al cambiar a Inglés apareció una pista Hindi»): de la copia que se abre para
+        // el inglés solo se muestra el inglés; sus otros idiomas no son de la fuente del título
         for (g in audio) for (i in 0 until g.length) {
-            n++
             val f = g.getTrackFormat(i)
+            if ((altOn && !g.isTrackSelected(i) || link?.mix != null && !isLatinMix(g)) && trackName(f)?.let { !it.startsWith("Inglés") && !it.startsWith("Español") } == true) continue
             val ok = g.isTrackSupported(i)
+            n++
             // En un título sin doblaje, aunque la fuente marque la pista como español, es el idioma original
             val name = audioNames.of(if (original != null && audio.sumOf { it.length } == 1) original else trackName(f) ?: if (link?.mix != null) (if (isLatinMix(g)) "Español (Latinoamérica)" else if (link?.mix?.reversed == true) "Inglés" else originalName()) else guess())
             addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) {
@@ -5158,21 +5161,25 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (altOn || altAsked == item || audio.isEmpty() || hasEnglish(audio) || dev.tvchile.app.tv.OriginalAudio.label(showKey()) != null) return false
         altAsked = item
         val t0 = SystemClock.elapsedRealtime(); val now = sourceId
+        val dur = (player?.duration ?: 0L) / 1000.0; val from = link
         val found = withContext(Dispatchers.IO) {
+            // 31-12 (el usuario con Hora de aventura: «al cambiar a Inglés solo quedó el subtítulo Inglés»): NetMirror junta dos
+            // capítulos en un video, así que era OTRO capítulo y los subtítulos en español no calzaban. Tiene que durar parecido
+            fun same(l: Link) = dur <= 0 || !l.hls || runCatching { MixPrep.length(this@PlayerActivity, MixPrep.Latin(l.url, l.headers, l.ua, null, null, null)) }.getOrDefault(0.0) in dur * 0.8..dur * 1.25
             // 29-12 (el usuario: «tardan demasiado en aparecer las otras pistas»: 7,8 s): primero con lo que la API ya entregó de este
             // título (el plan, 0 peticiones) y las dos fuentes a la vez; se le pregunta de nuevo solo si ahí no estaba
             val tried = java.util.Collections.synchronizedSet(HashSet<String>())
             suspend fun search(all: List<JSONObject>): Alt? {
                 val lang = all.firstNotNullOfOrNull { it.optJSONObject("gnula") }?.optString("lang")
-                fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
+                fun one(id: String, get: (JSONObject) -> Link?) = all.firstOrNull { it.optString("sourceId") == id && id != now && (id == "vercine" || tried.add(id)) }?.let { o -> runCatching { get(o) }.getOrNull()?.takeIf(::same)?.let { Alt(item, it, o.optString("source").ifEmpty { id }, id) } }
                 // 29-12 (el usuario: «tampoco aparece la nueva fuente como pista de inglés»): VidNest, solo películas (una vez por título)
                 fun nest(l: List<JSONObject>) = (if (calmDevice) null else VidNest.id(l))?.takeIf { tried.add("vidnest") }?.let { id -> runCatching { VidNest.video(this@PlayerActivity, id) }.getOrNull() }
-                    ?.let { Alt(item, Link(it.url, true, it.headers, CineCalidad.UA, spoken = "en"), "VidNest", "vidnest") }
+                    ?.let { Alt(item, Link(it.url, true, it.headers, CineCalidad.UA, spoken = "en"), "VidNest", "vidnest") }?.takeIf { same(it.link) }
                 val got = kotlinx.coroutines.channels.Channel<Alt?>(2)
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("netmirror") { o -> o.optJSONObject("netmirror")?.let { NetMirror.video(it, any = true) }?.takeIf { it.master?.let(EN_AUDIO::containsMatchIn) == true }?.let { Link(it.url, true, it.headers, NetMirror.UA, latino = it.latinoName) } }) }
                 lifecycleScope.launch(Dispatchers.IO) { got.send(one("vercine") { o -> o.optString("url").takeIf { it.startsWith("http") }?.takeIf { u -> httpGet(u).let { (c, b) -> c == 200 && EN_AUDIO.containsMatchIn(b) } }?.let { Link(it, true, emptyMap()) } }) }
                 val ep = VidNest.episode(all) // con la numeración de TMDB; si no se sabe, no se arriesga otro capítulo
-                val rock = if (lang == "en" && (!req.has("season") || ep != null) && tried.add("vidrock")) runCatching { val id = showKey().substringAfterLast('/'); VidRock.master(id, ep)?.let { Alt(item, Link(VidRock.url(id, ep), true, emptyMap(), VidRock.UA, spoken = "en"), "VidRock", "vidrock") } }.getOrNull() else null
+                val rock = if (lang == "en" && (!req.has("season") || ep != null) && tried.add("vidrock")) runCatching { val id = showKey().substringAfterLast('/'); VidRock.master(id, ep)?.let { Alt(item, Link(VidRock.url(id, ep), true, emptyMap(), VidRock.UA, spoken = "en"), "VidRock", "vidrock") } }.getOrNull()?.takeIf { same(it.link) } else null
                 return got.receive() ?: got.receive() ?: rock ?: nest(all) ?: one("vidrift") { o -> o.optJSONObject("vidrift")?.let { VidRift.resolve(it, "en", lang) }?.let { Link(it.url, true, it.headers, VidRift.UA, spoken = "en") } }
             }
             fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
@@ -5184,6 +5191,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         TimingReport.add(this, "ingles", JSONObject().put("ok", found != null).put("de", found?.sourceId).put("fuente", now).put("ms", TimingReport.since(t0)).put("titulo", req.optString("title").take(80)))
         if (itemKey() != item || found == null) return false
         alt = found
+        // Los subtítulos que la fuente del título trae aparte sirven también con la copia en inglés (se calzan solos)
+        extKey()?.let { k -> if (from != null) withContext(Dispatchers.IO) { if (NetSubs.list(k) != null) NetSubs.add(k, SideSubs.of(from.url), from.headers + ("User-Agent" to from.ua)) } }
         if (panel.visibility == View.VISIBLE) { buildPanel(); if (!calmDevice) pairAhead() } // se abrió mientras se buscaba
         return true
     }
