@@ -646,7 +646,7 @@ async function route(req, c) {
     // Un título no se repite en las filas del tema (sí puede estar en populares y en su tema, como en Netflix, pero no
     // en dos temas a la vez)
     const used = new Set();
-    const themed = liveThemes.map((r) => ({ ...r, items: r.items.filter((i) => !used.has(i.id) && used.add(i.id)) }));
+    const themed = liveThemes.map((r) => (r.id.startsWith('fecha~') ? r : { ...r, items: r.items.filter((i) => !used.has(i.id) && used.add(i.id)) })); // las filas de fecha van enteras
     const dayRows = arrangeDay({ mine: mine.filter((r) => r.items.length), base: live.filter((r) => r.items.length), themes: themed, v2, v3, chileTop }, limit, day);
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
