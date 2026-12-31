@@ -99,7 +99,7 @@ function parse(text) {
 }
 // Pedidos que son una fila ya hecha (daily.js, mas.js)
 // «fecha:»: una lista de fechas.js
-const ASK_ROW = [[/\b(anos? (nuevo|viejo)|fin de ano|nochevieja)\b/, 'fecha:medianoche'], [/\b(semana santa|pascua)\b/, 'fecha:santa'], [/\bdia de (la mama|la madre|las madres)\b/, 'fecha:mama'], [/\bdia del? (papa|padre|los padres)\b/, 'fecha:papa'], [/\b(oscars|(ganador\w*|premi\w*|mejor pelicula)\b.*\boscar|oscar a (la )?mejor pelicula)\b/, 'oscar'], [/\b(hechos|historias?|casos?) (de la vida )?real(es)?\b/, 'biograficas']];
+const ASK_ROW = [[/\b(anos? (nuevo|viejo)|fin de ano|nochevieja)\b/, 'fecha:medianoche'], [/\b(semana santa|pascua)\b/, 'fecha:santa'], [/\b(peliculas?|pelis?|series?|cine) (cristian|evangelic)[ao]s?\b|\bevangelic[ao]s?\b/, 'fecha:fe'], [/\bdia de (la mama|la madre|las madres)\b/, 'fecha:mama'], [/\bdia del? (papa|padre|los padres)\b/, 'fecha:papa'], [/\b(oscars|(ganador\w*|premi\w*|mejor pelicula)\b.*\boscar|oscar a (la )?mejor pelicula)\b/, 'oscar'], [/\b(hechos|historias?|casos?) (de la vida )?real(es)?\b/, 'biograficas']];
 
 // null = es un nombre o una descripción (sigue la búsqueda de siempre)
 export function understand(q) {

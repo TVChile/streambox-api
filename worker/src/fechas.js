@@ -22,6 +22,12 @@ const IDS = {
   santa: `tt0335345 tt0052618 tt2638144 tt0049833 tt0120794 tt0055047 tt0059245 tt3231054 tt0046247 tt0055774 tt7388562
     tt5360996 tt1528100 tt1959490 tt0070239 tt3210686 tt0264734 tt7967302 tt32084246 tt0095497 tt0054331 tt0060164
     tt0041838 tt2872518 tt6113488 tt1929263 tt4257926 tt8404614 tt0091530 tt0490215 tt5622316s tt15678738 tt0762121`,
+  fe: `tt3832914 tt1129423 tt1630036 tt0805526 tt8186318 tt26731216 tt6450186 tt2528814 tt4824308 tt6652708 tt14578032
+    tt7083526 tt10098448 tt2119532 tt1596346 tt4996328 tt4056738 tt4587656 tt0120794 tt7967302 tt7599146 tt0082158
+    tt0363771 tt0052618 tt2638144 tt0049833 tt1462054 tt4183692 tt11388278 tt7084386 tt13929998 tt6951892 tt7388562
+    tt3231054 tt1002563 tt15678738 tt0264734 tt2872518 tt6113488 tt1929263 tt4257926 tt0335345 tt3210686 tt9779516
+    tt1230168 tt1809398 tt23638614 tt16374352 tt11365186 tt20864704 tt11729298 tt2467046 tt2347285 tt0060164
+    tt0059245 tt26237514 tt33235979 tt13848804 tt0281358 tt5622316s tt30955673s tt33992125s tt34888646 tt31589872s`, // cine cristiano
   mama: `tt0795421 tt0322330 tt31956415 tt0120686 tt1217209 tt8097030 tt4925292 tt3170832 tt0878804 tt6710474 tt0086425
     tt3281548 tt0110367 tt4651520 tt0195685 tt0033563 tt0120855 tt2096673 tt5610554 tt6155172 tt2378281 tt11161474
     tt5580036 tt0824747 tt0317705 tt2953050 tt0100140 tt0275847 tt11655566 tt2380307 tt0107614 tt0109830 tt2543472
@@ -58,6 +64,7 @@ export function seasons(day) {
   if (near(sunday(y, 6, 3), 6)) out.push({ id: 'papa', title: 'Para ver con papá', ids: seasonList('papa') });
   if (near(sunday(y, 8, 2), 6)) out.push({ id: 'nino', title: 'Para celebrar el Día del Niño', theme: 'infantiles' });
   if (md >= 911 && md <= 920) out.push({ id: 'patrias', title: 'Fiestas Patrias: hecho en Chile', theme: 'chilenas' }, { id: 'patrias-series', title: 'Series chilenas para el 18', theme: 's-chilenas' });
-  if (md >= 1020 && md <= 1101) out.push({ id: 'halloween', title: 'Noche de Halloween', theme: 'terror' });
+  // 31 de octubre, feriado de las iglesias evangélicas (se corre hasta 3 días). Halloween no: pedido del usuario (31-12)
+  if (md >= 1025 && md <= 1102) out.push({ id: 'fe', title: 'Día de las Iglesias Evangélicas', ids: seasonList('fe') });
   return out;
 }

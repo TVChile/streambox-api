@@ -319,8 +319,8 @@ O sea, antes el gusto en series no servía más que ordenar por conocidas. Qué 
 año»): un calendario con sus días y sus filas, en el inicio de todos y en el de cada perfil (la primera, lo primero de todo; ordenadas a
 su gusto; en un perfil de niños solo si quedan títulos para ellos). Fin de año (26-12 al 10-01: «Para despedir el año» / «Para esperar
 las 12» / «¡Feliz 2027!», «Lo mejor de 2026», «Para prender la fiesta», «Año nuevo, vida nueva»), San Valentín, Semana Santa, Día de la
-Madre, del Padre y del Niño, Fiestas Patrias, Halloween; Navidad arriba hasta el 25 y después más abajo hasta el 31. Buscar «año
-nuevo», «semana santa» o «día de la madre» trae esas listas. Para otra fecha: agregarla a `seasons`.
+Madre, del Padre y del Niño, Fiestas Patrias, Día de las Iglesias Evangélicas (31-10; Halloween no, pedido del usuario); Navidad arriba hasta el 25 y después más abajo hasta el 31. Buscar «año
+nuevo», «semana santa», «películas cristianas» o «día de la madre» trae esas listas. Para otra fecha: agregarla a `seasons`.
 
 **Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
 palabras, sin Workers AI): la película que era sale primera en 24 y entre las 10 primeras en 39; con las frases escritas a mano,
