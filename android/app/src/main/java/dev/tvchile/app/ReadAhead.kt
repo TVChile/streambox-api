@@ -61,7 +61,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         const val HLS_PARALLEL_MAX = 8
         // 1.9.279: con menos de esto cargado en el reproductor, el adelanto baja de a un trozo (ver stepHls)
         const val LOW_BUFFER_MS = 25_000L
-        private const val SHY_AHEAD = ParallelHttpDataSource.SHY_CONNS - 2
+        private const val SHY_START = 4 // Vidara: antes de la 1.ª imagen (cada trozo tarda 3–6 s en empezar a llegar)
         private const val WIDE_AHEAD = 4
         private const val CALM_READY_MS = 120_000L
         private const val FULL_PCT = 80 // % de la memoria de la app
@@ -80,6 +80,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         /** [got]: cuánto hay bajado; si en 4 s no llegó nada más (conexión muerta), no se espera y lo pide el reproductor. */
         fun awaitIfFetching(uri: String, maxMs: Long, got: () -> Long = { -1 }) {
             val f = fetching[uri] ?: return
+            if (WholeStream.active(uri)) return // 31-12: el reproductor lee lo que ya llegó de ese mismo trozo
             val end = System.nanoTime() + maxMs * 1_000_000; var last = got(); var at = System.nanoTime()
             while (System.nanoTime() < end) {
                 if (runCatching { f.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(true)) return
@@ -130,6 +131,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     @Volatile private var durationMs = 0L
     @Volatile private var stopped = false
     private var length = -1L
+    private var asks = 0; private var askedAt = 0L
     // 1.9.202: lo que se está bajando ahora (para dejarlo si se salta lejos) y hasta cuándo se le cede la conexión
     // al reproductor tras un salto
     @Volatile private var writer: CacheWriter? = null
@@ -315,12 +317,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
         // 07-12: servidor que castiga muchas conexiones a la vez (Vidara): el adelanto va de a UN trozo, en orden (de a
         // uno rinde más que 8 a la vez; ver ParallelHttpDataSource.isCrowdShy)
-        // 26-12: ese «castigo» era la conexión HTTP/2 compartida (ver SHY_CONNS): ahora 4 a la vez (más los del reproductor, 6
-        // en total). En modo ancho las partes de todos los trozos comparten 16 conexiones: 4 trozos bastan para llenarlas. Un
+        // 26-12: ese «castigo» era la conexión HTTP/2 compartida (ver isCrowdShy). 31-12: de 4 a 8 según lo que rinde cada una (más los del reproductor
+        // y los 3 que siguen). En modo ancho las partes de todos los trozos comparten 16 conexiones: 4 trozos bastan para llenarlas. Un
         // servidor que pidió calma (403/429/503), 1 por 3 min
         val segHost = lists.values.firstOrNull()?.firstOrNull()?.uri?.let { android.net.Uri.parse(it).host }
         val room = if (gentle) 1 else HostGate.room(segHost, playerLoading) // 29-12: lo que acepta el servidor, dejándole una al reproductor
-        val max = minOf(room, if (gentle || calm() || full() || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) 2 else if (shy) SHY_AHEAD
+        val max = minOf(room, if (gentle || calm() || full() || ParallelHttpDataSource.isCool(segHost)) 1 else if (!firstFrame) (if (shy) SHY_START else 2) else if (shy) parallel()
             else if (ParallelHttpDataSource.isWide(segHost, headers)) WIDE_AHEAD else if (low) lowParallel() else parallel())
         // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
         // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
@@ -401,7 +403,13 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private fun stepDirect(): Boolean {
         val dur = durationMs
         if (dur <= 0) return false
-        if (length < 0) length = runCatching { contentLength() }.getOrDefault(0L)
+        // 31-12: el tamaño que ya sabe el reproductor; si no, se pregunta. Un servidor con todas sus conexiones ocupadas (mp4upload)
+        // rechazaba esa pregunta y el adelanto quedaba apagado toda la película: ahora se vuelve a intentar
+        if (length <= 0) {
+            length = FileParts.sizeOf(url)
+            val t = System.nanoTime() / 1_000_000
+            if (length <= 0 && asks < 8 && (asks == 0 || t - askedAt > 3_000)) { asks++; length = runCatching { contentLength() }.getOrDefault(-1L); askedAt = System.nanoTime() / 1_000_000 }
+        }
         if (length <= 0) return false
         val bps = length.toDouble() / dur
         val frontier = (maxOf(bufferedMs, positionMs) * bps).toLong()
@@ -545,6 +553,6 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val c = URL(url).openConnection() as java.net.HttpURLConnection
         c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
         c.setRequestProperty("User-Agent", ua); headers.forEach { (k, v) -> c.setRequestProperty(k, v) } // el mismo agente que el reproductor
-        return try { c.contentLengthLong } finally { c.disconnect() }
+        return try { if (c.responseCode in 200..299) c.contentLengthLong else -1L } finally { c.disconnect() }
     }
 }

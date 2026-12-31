@@ -98,7 +98,7 @@ object VideoStart {
             dataSpec.uri.toString().let { u -> dev.tvchile.app.ReadAhead.awaitIfFetching(u, 30_000) { got(u) } }
             // 22-11 / 30-12: si el comienzo guardado (al abrir la ficha) o el arranque en paralelo está bajando esto mismo (lista,
             // clave o trozo), se espera (máx. 6 s) y se lee del disco, en vez de pedirlo aparte por otra conexión
-            if (dataSpec.position == 0L) inflight[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+            if (dataSpec.position == 0L && !WholeStream.active(dataSpec.uri.toString())) inflight[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
             return inner.open(dataSpec)
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
@@ -235,6 +235,9 @@ object VideoStart {
         // llama avise que la lista está: así el reproductor los espera en vez de pedirlos aparte
         fun afterList(uri: String, text: String?) {
             val (extra, seg) = text?.let { firstOf(uri, it) } ?: (emptyList<String>() to null)
+            // 31-12 (GnulaHD «se pega»): en Vidara cada trozo tarda varios segundos en empezar a llegar: los primeros se piden juntos
+            // apenas se conoce la lista; el reproductor se suma a ellos (WholeStream: no se piden dos veces)
+            if (text != null && ParallelHttpDataSource.isCrowdShy(headers)) hold(ctx, urisFrom(uri, text, startSec, 14.0).take(4), ua, headers, 0, 12_000)
             // 1.9.289: el TROZO entero no se baja aquí (el reproductor lo esperaba ENTERO antes de recibir nada); con clave o
             // comienzo aparte, solo su primer pedazo (256 KB): lo demás lo pide el reproductor a medida que lo necesita
             val want = extra.distinct() + listOfNotNull(seg?.takeIf { extra.isNotEmpty() })
@@ -269,6 +272,23 @@ object VideoStart {
             } catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
             finally { release(url, mLatch) }
         } }.onFailure { release(url, masterLatch) }
+    }
+
+    // Empieza a bajar estos trozos a la vez y los mantiene [ms] aunque nadie los esté leyendo todavía. Devuelve cómo soltarlos antes
+    private val holder by lazy { java.util.concurrent.Executors.newSingleThreadScheduledExecutor(Bg.factory("trozos-listos")) }
+    private fun hold(ctx: Context, uris: List<String>, ua: String, headers: Map<String, String>, prio: Int, ms: Long): (Long) -> Unit {
+        val all = uris.filter { !fullyCached(ctx, it) }.map { WholeStream.join(DataSpec(Uri.parse(it)), ua, headers, prio) }
+        val left = java.util.concurrent.atomic.AtomicBoolean(true)
+        fun drop() { if (left.compareAndSet(true, false)) all.forEach { it.release() } }
+        fun later(t: Long) { runCatching { holder.schedule({ drop() }, t, java.util.concurrent.TimeUnit.MILLISECONDS) }.onFailure { drop() } }
+        later(ms)
+        return { t -> if (t <= 0) drop() else later(t) }
+    }
+    // Los trozos desde [startSec] que suman [sec] segundos
+    private fun urisFrom(base: String, playlist: String, startSec: Double, sec: Double): List<String> {
+        val out = ArrayList<String>()
+        segments(base, playlist, startSec, { u, _, _ -> out += u; 1 }, sec)
+        return out.distinct()
     }
 
     // 12-12 (el usuario: «las imágenes y los pósters del catálogo tardan un exceso»): [stop] = la preparación ya no es la
@@ -370,7 +390,14 @@ object VideoStart {
             essential = false
             if (!afterFirst()) return
             images()
-            segments(vUri, vText, startSec, ::write)
+            // 31-12: en Vidara (GnulaHD) los trozos del comienzo se bajan a la vez (de a uno, 10 s de video tardaban ~20 s y al tocar
+            // Reproducir no estaban) y, con wifi, 20 s: lo que demora en empezar a llegar lo que sigue. Si se toca Reproducir a
+            // medio bajar no se cortan: el reproductor se suma
+            val shy = ParallelHttpDataSource.isCrowdShy(headers)
+            val weak = dev.tvchile.app.tv.LiveLight.weakDevice(ctx)
+            val goal = if (shy && !calm && !weak && unmetered(ctx)) 20.0 else TARGET_SEC
+            val held = if (shy && !calm && budget > 0 && !stop()) hold(ctx, urisFrom(vUri, vText, startSec, goal).take(if (weak) 3 else 8), ua, headers, 1, 60_000) else null
+            try { segments(vUri, vText, startSec, ::write, goal) } finally { held?.invoke(if (myGen != precacheGen.get() && !stop()) 10_000 else 0) }
             // El latino, ~10 s; los otros audios (el original) solo su 1.er trozo: el reproductor lo baja al prepararse y
             // después lo deja (suena el latino)
             for ((n, at) in aTexts.withIndex()) segments(at.first, at.second, startSec, ::write, if (n == 0) TARGET_SEC else 0.001)

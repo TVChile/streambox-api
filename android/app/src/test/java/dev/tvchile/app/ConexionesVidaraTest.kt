@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 // 26-12: Vidara demora 3–6 s en empezar cada trozo: de a 2 a la vez no alcanzaba (se pegaba) y con 6 sí (medido: 104 Mb/s
-// sostenidos, sin rechazos). Con su Referer la app abre hasta 6 a la vez, nunca más, aunque se pidan 9 trozos juntos
+// sostenidos, sin rechazos). 31-12: con 12, 87 Mb/s: los trozos pedidos juntos bajan todos a la vez
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ConexionesVidaraTest {
@@ -71,9 +71,10 @@ class ConexionesVidaraTest {
         return peak.get()
     }
 
-    @Test fun vidaraHastaSeisConexiones() {
+    // 31-12: medido con conexiones separadas, 12 a la vez rinden 87 Mb/s sin rechazos: ya no hay tope propio (si se queja, HostGate)
+    @Test fun vidaraTodasALaVez() {
         val p = seisALaVez(mapOf("Referer" to "https://vidara.to/e/abc"))
-        assertTrue("con Vidara hubo $p conexiones a la vez", p in 4..6)
+        assertTrue("con Vidara hubo $p conexiones a la vez", p > 6)
     }
 
     @Test fun otrosServidoresSiguenEnParalelo() {

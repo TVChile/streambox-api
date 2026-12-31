@@ -119,9 +119,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   varios a la vez (4–8 según lo que rinde una conexión; con poco cargado, los más cercanos). **Archivos directos: varios
   pedazos de 4 MB a la vez (nuevo 15-12; antes de a uno)**, partiendo 8 MB más allá de lo que baja el reproductor.
 - **Servidores con mañas** (se marcan una vez y valen para todas las fuentes que los usen):
-  - Vidara: hasta 6 trozos enteros a la vez en toda la app, sin pedidos de respaldo (`isCrowdShy`, `SHY_CONNS`; hasta la
-    1.9.510 eran 2: el «castigo» medido el 07-12 era la conexión HTTP/2 compartida, no el servidor). Cada trozo demora 3–6 s en empezar.
-  - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
+  - Vidara: trozos enteros, sin tope propio de conexiones (31-12: 12 a la vez rinden 87 Mb/s sin rechazos; si se queja, `HostGate`).
+  - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo), por `WholeStream`: cada trozo se baja UNA vez
+    para el reproductor, los 3 que siguen, el adelanto y la ficha, y se lee a medida que llega; uno mudo o a gotas se pide otra vez
+    sobre el mismo búfer. **Nunca esperar un trozo entero para entregarlo ni para pedir los siguientes.**
   - Responde 200 aunque entregue solo la parte pedida (ok.ru: RetroTVE, DoramasFlix): manda el `Content-Range`, no el
     código (`isWhole`, 25-12). Antes se perdía el resto de cada trozo y el video «se adelantaba solo».
   - Nuve+: **modo tranquilo** (una conexión, como un navegador; REGLA 4).

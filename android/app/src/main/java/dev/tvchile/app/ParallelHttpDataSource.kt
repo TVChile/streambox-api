@@ -112,8 +112,6 @@ class ParallelHttpDataSource(
             return if (a == 0 && z == b.size) b else b.copyOfRange(a, z)
         }
 
-        // El trozo entero de un pedido; el mismo trozo pedido a la vez por varias partes se baja una sola vez
-        private val wholeMemo = LinkedHashMap<String, FutureTask<ByteArray>>()
         // ---------- Servidores que castigan muchas conexiones a la vez (07-12, el usuario: «El lobo de Wall Street de
         // GnulaHD se pega y se demora en avanzar y retroceder») ----------
         // Medido desde la sesión con Vidara (m1-s1001604.97bf1.com, 1080p de 3 Mb/s): de a UN trozo baja a 4–11 Mb/s;
@@ -121,20 +119,13 @@ class ParallelHttpDataSource(
         // La app medía cada conexión lenta y abría MÁS (adelanto hasta 8 + los 2 del reproductor + pedidos de respaldo):
         // círculo vicioso, y al adelantar el trozo pedido quedaba en la fila detrás de todos. Con estos servidores: como
         // mucho 2 conexiones a la vez en toda la app (en orden de llegada) y sin pedidos de respaldo (serían otra conexión)
-        // 26-12 (el usuario: «siguen fuentes pegándose, yo quiero que ninguna se pegue»): el «castigo» era la conexión HTTP/2
-        // compartida (todos los trozos por una sola). Medido desde la sesión con conexiones separadas (HTTP/1.1, 1.9.510) y dos
-        // películas de s8-s251300.s1q2105.com: cada trozo tarda 3–6 s en EMPEZAR a llegar (lo va a buscar a su origen), así que
-        // 1 a la vez da 3,2 Mb/s, 2 → 3,8, 4 → 9,6, 8 → 10,8; y 6 sostenidas 41 s dieron 104 Mb/s sin un solo rechazo.
-        // El tope de 2 era lo que lo trababa: ahora 6
-        internal const val SHY_CONNS = 6
-        private val shyGates = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
+        // 26-12: el «castigo» era la conexión HTTP/2 compartida (todos los trozos por una sola): con conexiones separadas no existe.
+        // 31-12: medido otra vez desde la sesión con «La isla olvidada» (s10-s501740.97bf1.com): 1 conexión 12 Mb/s, 6 → 26, 12 → 87,
+        // sin un rechazo. Ya no hay tope propio de 6: cada trozo va por WholeStream (se lee a medida que llega y con respaldo si se
+        // cuelga) y, si el servidor se queja, HostGate le baja las conexiones solo
+        internal const val SHY_NEXT = 3 // trozos que el reproductor pide a la vez que el actual
         internal fun isCrowdShy(headers: Map<String, String>) =
             headers.entries.any { (k, v) -> k.equals("Referer", true) && v.contains("vidara", true) }
-        private fun <T> shyGate(s: DataSpec, job: () -> T): T {
-            val g = shyGates.getOrPut(domainOf(s)) { java.util.concurrent.Semaphore(SHY_CONNS, true) }
-            try { g.acquire() } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
-            try { return job() } finally { g.release() }
-        }
 
         // ---------- Modo ancho: servidores lejanos que entregan poco POR CONEXIÓN (26-12) ----------
         // El usuario: «siguen fuentes pegándose, yo quiero que ninguna se pegue» (videoapi.la, Gravity Falls: 27 s parado con
@@ -254,36 +245,14 @@ class ParallelHttpDataSource(
         }
 
         private fun wholeShared(s: DataSpec, ua: String, headers: Map<String, String>, prio: Int = 0): ByteArray {
-            val key = s.uri.toString()
-            val shy = isCrowdShy(headers)
-            val task = synchronized(wholeMemo) {
-                wholeMemo.getOrPut(key) { FutureTask(Callable {
-                    if (shy) shyGate(s) {
-                        // Un solo intento más si se corta (sin respaldo en paralelo)
-                        runCatching { fetchWhole(s, ua, headers) {}.first.bytes }.getOrElse { e ->
-                            if (e is HttpDataSource.InvalidResponseCodeException || e is InterruptedIOException) throw e
-                            fetchWhole(s, ua, headers) {}.first.bytes
-                        }
-                    } else hedgedJob(s, prio = prio) { onConn -> fetchWhole(s, ua, headers, onConn) }.first.bytes
-                }) }
-                    .also { while (wholeMemo.size > 2) wholeMemo.remove(wholeMemo.keys.first()) }
-            }
-            task.run() // si otro ya lo está bajando, no hace nada y se espera abajo
-            return try {
-                task.get()
-            } catch (e: ExecutionException) {
-                synchronized(wholeMemo) { if (wholeMemo[key] === task) wholeMemo.remove(key) }
-                throw e.cause as? IOException ?: IOException(e.cause)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt(); throw InterruptedIOException()
-            } finally {
-                if (task.isDone) synchronized(wholeMemo) { if (wholeMemo[key] === task) wholeMemo.remove(key) }
-            }
+            val w = WholeStream.join(s, ua, headers, prio)
+            return try { w.all() } finally { w.release() }
         }
 
         // Un trozo entero sin rango. «identity» es lo que manda el reproductor (misma entrada de su caché); si ahí quedó
         // una parte, otra entrada de su caché con un «Accept-Encoding» propio (llega del servidor de origen, entero)
-        private fun fetchWhole(s: DataSpec, ua: String, headers: Map<String, String>, onConn: (HttpURLConnection) -> Unit): Pair<Part, Long> {
+        // [stream]: lee la respuesta a medida que llega (si viene entera y dice su tamaño); entonces devuelve null. Si no, los bytes
+        internal fun fetchWhole(s: DataSpec, ua: String, headers: Map<String, String>, onConn: (HttpURLConnection) -> Unit, stream: (java.io.InputStream, Int) -> Unit): ByteArray? {
             var partial: Pair<ByteArray, Long>? = null
             for (enc in listOf("identity", "identity, x-tv${(1000..999_999).random()}")) {
                 val conn = try {
@@ -307,11 +276,13 @@ class ParallelHttpDataSource(
                         throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                     }
                     val gz = conn.getHeaderField("Content-Encoding")?.contains("gzip", true) == true
+                    val size = conn.contentLengthLong
+                    if (!gz && size in 1..(64L shl 20) && isWhole(code, conn.getHeaderField("Content-Range"))) { conn.inputStream.use { stream(it, size.toInt()) }; return null }
                     val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { readCounted(it, if (gz) -1 else conn.contentLengthLong) }
-                    if (isWhole(code, conn.getHeaderField("Content-Range"))) return Part(bytes, true) to bytes.size.toLong()
+                    if (isWhole(code, conn.getHeaderField("Content-Range"))) return bytes
                     val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
                     val total = cr?.get(3)?.toLongOrNull()
-                    if (cr == null || (cr[1] == "0" && total != null && bytes.size.toLong() == total)) return Part(bytes, true) to bytes.size.toLong()
+                    if (cr == null || (cr[1] == "0" && total != null && bytes.size.toLong() == total)) return bytes
                     // Su caché tiene solo una parte en esta entrada: se prueba la otra (y se guarda el comienzo por si no hay más)
                     if (cr[1] == "0" && bytes.isNotEmpty() && (partial == null || bytes.size > partial!!.first.size)) partial = bytes to (total ?: -1L)
                 } catch (e: HttpDataSource.HttpDataSourceException) {
@@ -325,7 +296,7 @@ class ParallelHttpDataSource(
             // 1.9.254 (reporte: «Hamlet» quedó 116 s parado en Vidara con esto): su caché guardó solo el comienzo del trozo
             // y ese servidor no separa por Accept-Encoding, así que el resto no se puede conseguir. Se sigue con lo que hay
             // (un salto corto en la imagen) en vez de quedarse pegado reintentando para siempre
-            partial?.let { (b, total) -> android.util.Log.w("ParallelHttp", "${s.uri.host}: trozo incompleto (${b.size} de $total bytes), se sigue igual"); return Part(b, true) to b.size.toLong() }
+            partial?.let { (b, total) -> android.util.Log.w("ParallelHttp", "${s.uri.host}: trozo incompleto (${b.size} de $total bytes), se sigue igual"); return b }
             throw RangeIgnored("el servidor solo entrega una parte del trozo")
         }
 
@@ -591,7 +562,9 @@ class ParallelHttpDataSource(
 
         // Un trozo entero (para bajarlo por adelantado)
         fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
-            val (parts, size) = plan(DataSpec(Uri.parse(url)), ua, headers, pool, 1)
+            val spec = DataSpec(Uri.parse(url))
+            if (isWholeOnly(spec, headers)) return wholeShared(spec, ua, headers, 1)
+            val (parts, size) = plan(spec, ua, headers, pool, 1)
             val out = ByteArray(size.toInt().coerceAtLeast(0)); var at = 0
             try {
                 for (p in parts) { val b = p.get(); val n = minOf(b.size, out.size - at); System.arraycopy(b, 0, out, at, n); at += n }
@@ -615,6 +588,8 @@ class ParallelHttpDataSource(
     private var curPos = 0
     private var remaining = 0L
     private var started = false
+    private var stream: WholeStream? = null // el trozo se lee a medida que llega (servidores que solo entregan trozos enteros)
+    private var streamPos = 0L
 
     override fun open(dataSpec: DataSpec): Long {
         val path = dataSpec.uri.path.orEmpty()
@@ -636,6 +611,26 @@ class ParallelHttpDataSource(
         // Mb/s: elegía 720p con ~5 Mb/s reales y se trababa. Y el reloj parte ANTES de bajar la 1.ª parte (antes la
         // dejaba fuera y la velocidad salía inflada)
         metered = ready == null
+        if (isWholeOnly(dataSpec, headers) && ready?.isDone != true) {
+            // 31-12: lo que ya viene en camino (los que siguen, el adelanto o la ficha) se lee a medida que llega, y los trozos que
+            // siguen se piden YA, a la vez que este (antes, recién cuando este llegaba entero: el video partía y se pegaba)
+            if (WholeStream.active(url)) metered = false
+            if (metered) { transferInitializing(dataSpec); transferStarted(dataSpec); started = true }
+            lastHost = dataSpec.uri.host
+            val w = WholeStream.join(dataSpec, ua, headers, prio)
+            stream = w; streamPos = dataSpec.position
+            if (whole) prefetcher.after(url, SHY_NEXT) { u -> downloadWhole(u, ua, headers, prefetcher.pool) }
+            try {
+                val left = (w.size() - dataSpec.position).coerceAtLeast(0L)
+                remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) left else minOf(left, dataSpec.length)
+            } catch (e: Exception) {
+                stream = null; w.release()
+                if (started) { started = false; transferEnded() }
+                throw e as? HttpDataSource.HttpDataSourceException ?: e as? InterruptedIOException
+                    ?: HttpDataSource.HttpDataSourceException.createForIOException(e as? IOException ?: IOException(e), dataSpec, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+            }
+            return remaining
+        }
         if (ready != null) {
             parts = arrayListOf(ready)
             remaining = Long.MAX_VALUE // se sabe al leerlo
@@ -666,6 +661,15 @@ class ParallelHttpDataSource(
         }
         if (length == 0) return 0
         if (remaining <= 0) return C.RESULT_END_OF_INPUT
+        stream?.let { w ->
+            val n = try { w.read(streamPos, buffer, offset, minOf(length.toLong(), remaining).toInt()) } catch (e: InterruptedIOException) { throw e } catch (e: IOException) {
+                throw e as? HttpDataSource.HttpDataSourceException ?: HttpDataSource.HttpDataSourceException.createForIOException(e, spec!!, HttpDataSource.HttpDataSourceException.TYPE_READ)
+            }
+            if (n < 0) return C.RESULT_END_OF_INPUT
+            streamPos += n; remaining -= n
+            if (metered) bytesTransferred(n)
+            return n
+        }
         var c = cur
         while (c == null || curPos >= c.size) {
             if (curIdx >= parts.size) return C.RESULT_END_OF_INPUT
@@ -704,6 +708,7 @@ class ParallelHttpDataSource(
             it.close()
             return
         }
+        stream?.release(); stream = null
         parts.forEach { it?.cancel(true) }
         parts = ArrayList()
         cur = null
@@ -752,14 +757,14 @@ class HlsPrefetcher {
 
     /** Lo mismo que after, pasado un momento (se cancela si antes se supo el trozo actual). */
     fun soon(ms: Long, url: String, download: (String) -> ByteArray): Future<*>? = runCatching {
-        coordinator.submit { try { Thread.sleep(ms); after(url, download) } catch (_: InterruptedException) {} }
+        coordinator.submit { try { Thread.sleep(ms); after(url, download = download) } catch (_: InterruptedException) {} }
     }.getOrNull()
 
-    fun after(url: String, download: (String) -> ByteArray) {
+    fun after(url: String, count: Int = PREFETCH, download: (String) -> ByteArray) {
         val list = playlists.values.firstOrNull { it.contains(url) } ?: return
         val i = list.indexOf(url)
         synchronized(ready) {
-            for (next in list.drop(i + 1).take(PREFETCH)) {
+            for (next in list.drop(i + 1).take(count)) {
                 if (ready.containsKey(next) || skip?.invoke(next) == true) continue
                 ready[next] = coordinator.submit(Callable { download(next) })
             }
@@ -898,6 +903,8 @@ internal class FileParts private constructor(private val url: String, private va
                 if (all.size > KEEP && old != null) { all.remove(old.key); old.value.clear() }
             }
         }
+        /** El tamaño del archivo si el reproductor ya lo sabe (-1 si no). 0 pedidos. */
+        fun sizeOf(url: String): Long = synchronized(all) { all[url] }?.size ?: -1L
         fun drop(fp: FileParts) { synchronized(all) { all.entries.removeAll { it.value === fp } }; fp.clear() }
         /** Se salió del reproductor o se cambió de video: lo que venía en camino se corta. [except]: el que se va a ver ahora (lo que
          *  ya bajó la ficha se aprovecha; 31-12: antes se tiraba al tocar Reproducir). */

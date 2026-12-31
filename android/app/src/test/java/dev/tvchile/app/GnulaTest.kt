@@ -214,12 +214,33 @@ class GnulaTest {
             routes.remove("/g/") // la búsqueda ya no respondería
             assertEquals("https://cdn.example/hls/vd/master.m3u8", Gnula.resolve(info()).url)
             assertTrue("no debe buscar en el sitio", seen["/g/"] == null)
-            // si la página ya no sirve, se olvida y se busca de nuevo
+            assertTrue("con el token recordado no abre ni la página", seen["/g/ver/interestelar/"] == null)
+            // si el token y la página ya no sirven, se olvidan y se busca de nuevo
+            routes["/g/wp-json/gnrd/v1/player?id=206802&t=tok2"] = routes.remove("/g/wp-json/gnrd/v1/player?id=206802&t=tok1")!!
             routes.remove("/g/ver/interestelar/")
             routes["/g/"] = card("interestelar-2", "Interestelar", 2014)
-            routes["/g/ver/interestelar-2/"] = """<div style="background:url('https://image.tmdb.org/t/p/w1280/8sNiAPPYU14PUepFNeSNGUTiHW.jpg')"></div><script>var _gnrdPid = 206802; var _gnrdTok = "tok1";</script>"""
+            routes["/g/ver/interestelar-2/"] = """<div style="background:url('https://image.tmdb.org/t/p/w1280/8sNiAPPYU14PUepFNeSNGUTiHW.jpg')"></div><script>var _gnrdPid = 206802; var _gnrdTok = "tok2";</script>"""
             assertEquals("https://cdn.example/hls/vd/master.m3u8", Gnula.resolve(info()).url)
             assertTrue("volvió a buscar", seen["/g/"] != null)
+        } finally { Gnula.resetPages() }
+    }
+
+    // 31-12: primero el buscador liviano (JSON); la página de resultados solo si ahí no está. Y al pasar al capítulo siguiente ya no
+    // se abre la página de la serie (su token quedó recordado)
+    @Test fun buscadorLivianoYCapituloSiguienteDirecto() {
+        Gnula.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        try {
+            fun serie(e: Int) = info("series").put("season", 1).put("episode", e)
+            routes["/g/wp-json/gnrd/v1/search"] = JSONObject().put("results", JSONArray().put(JSONObject().put("title", "Interestelar").put("url", "$base/ver/interestelar/").put("year", "2014"))).toString()
+            routes["/g/ver/interestelar/"] = "8sNiAPPYU14PUepFNeSNGUTiHW" + (1..3).joinToString("") { "<a class=\"gnrd-epc\" data-s=\"1\" data-e=\"$it\" data-id=\"90$it\" data-t=\"tk$it\">" }
+            for (e in 1..3) routes["/g/wp-json/gnrd/v1/player?id=90$e&t=tk$e"] = pack(langs("Latino" to listOf("https://vidara.to/e/CAP$e")))
+            routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/hls/vd/master.m3u8"}"""
+            Gnula.resolve(serie(1))
+            assertTrue("bajó la página de resultados", seen["/g/"] == null)
+            seen.clear()
+            Gnula.resolve(serie(2))
+            assertEquals("CAP2", JSONObject(seen["/vd/api/stream"]!!).getString("filecode"))
+            assertTrue(seen["/g/ver/interestelar/"] == null && seen["/g/wp-json/gnrd/v1/search"] == null)
         } finally { Gnula.resetPages() }
     }
 

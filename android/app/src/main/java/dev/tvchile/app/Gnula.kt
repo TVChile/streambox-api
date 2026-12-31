@@ -46,10 +46,20 @@ object Gnula {
                 lastResort: ((Server) -> Video?)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         val type = info.optString("type")
-        val (pid, tok, page) = locate(info, base, type)
-        val (code, body) = http("$base/wp-json/gnrd/v1/player?id=$pid&t=" + URLEncoder.encode(tok, "UTF-8"), mapOf("Referer" to page, "Accept" to "application/json"))
+        fun ask(pid: String, tok: String, page: String): Pair<Int, String> {
+            val (code, body) = http("$base/wp-json/gnrd/v1/player?id=$pid&t=" + URLEncoder.encode(tok, "UTF-8"), mapOf("Referer" to page, "Accept" to "application/json"))
+            return code to (if (code == 200) runCatching { JSONObject(body).optString("p") }.getOrDefault("") else "")
+        }
+        // 31-12 (el usuario: «Gnula podría abrir un poco más rápido»): el id y el token del título (o del capítulo) no cambian: con
+        // ellos recordados se va directo a sus servidores (1 pedido en vez de 3). Si ya no sirven, el camino de siempre
+        val known = knownToken(info)
+        var got = known?.let { ask(it.first, it.second, it.third) }
+        if (got == null || got.second.isEmpty()) {
+            if (known != null) forgetToken(info)
+            got = locate(info, base, type).let { ask(it.first, it.second, it.third) }
+        }
+        val (code, p) = got
         if (code != 200) throw IOException("GnulaHD servidores HTTP $code")
-        val p = runCatching { JSONObject(body).optString("p") }.getOrDefault("")
         if (p.isEmpty()) throw NotFound("no trae servidores")
         val servers = latinServers(unpack(p))
         if (servers.isEmpty()) throw NotFound("no lo tiene en latino")
@@ -74,11 +84,32 @@ object Gnula {
     private fun rememberPage(info: JSONObject, url: String) {
         val p = pages ?: return
         runCatching {
-            if (p.all.size > 300) p.edit().clear().apply()
+            if (p.all.size > 800) p.edit().clear().apply()
             p.edit().putString(pageKey(info), "${System.currentTimeMillis()} $url").apply()
         }
     }
     private fun forgetPage(info: JSONObject) { pages?.edit()?.remove(pageKey(info))?.apply() }
+    private fun tokenKey(info: JSONObject, season: Int = info.optInt("season"), ep: Int = info.optInt("episode")) = "t|${pageKey(info)}" + (if (info.optString("type") == "series") "|$season|$ep" else "")
+    private fun knownToken(info: JSONObject): Triple<String, String, String>? {
+        val v = pages?.getString(tokenKey(info), null)?.split(' ') ?: return null
+        if (v.size != 4 || System.currentTimeMillis() - (v[0].toLongOrNull() ?: 0L) > PAGE_KEEP_MS) return null
+        return Triple(v[1], v[2], v[3])
+    }
+    private fun forgetToken(info: JSONObject) { pages?.edit()?.remove(tokenKey(info))?.apply() }
+    // Lo de este título (en una serie, también los 3 capítulos que siguen: al pasar al siguiente ya no se abre la página)
+    private fun rememberToken(info: JSONObject, page: String, url: String, own: Pair<String, String>) {
+        val p = pages ?: return
+        runCatching {
+            val e = p.edit(); val now = System.currentTimeMillis()
+            fun put(k: String, v: Pair<String, String>) { if (' ' !in v.first && ' ' !in v.second) e.putString(k, "$now ${v.first} ${v.second} $url") }
+            put(tokenKey(info), own)
+            if (info.optString("type") == "series") {
+                val s = info.optInt("season"); val n = info.optInt("episode")
+                for (i in 1..3) episode(page, s, n + i)?.let { put(tokenKey(info, s, n + i), it) }
+            }
+            e.apply()
+        }
+    }
     /** Solo para las pruebas: olvida todo y apaga la memoria de páginas. */
     internal fun resetPages() { pages?.edit()?.clear()?.commit(); pages = null }
 
@@ -95,7 +126,7 @@ object Gnula {
         knownPage(info)?.let { url ->
             val r = runCatching {
                 val (pc, page) = http(url, mapOf("Referer" to "$base/"))
-                if (pc == 200) fromPage(page, info, type)?.let { Triple(it.first, it.second, url) } else null
+                if (pc == 200) fromPage(page, info, type)?.let { rememberToken(info, page, url, it); Triple(it.first, it.second, url) } else null
             }
             r.getOrNull()?.let { return it }
             // Un episodio que la página no trae todavía sigue siendo «no lo tiene» (la página es la buena)
@@ -109,11 +140,15 @@ object Gnula {
         val tried = HashSet<String>()
         for (q in listOf(name, original).filter { it.isNotEmpty() }.distinct()) {
             if (tried.size >= 2) break
-            val (code, html) = http("$base/?s=" + URLEncoder.encode(q, "UTF-8"), mapOf("Referer" to "$base/"))
-            if (code != 200) throw IOException("GnulaHD buscador HTTP $code")
-            // 1.9.205: si la página no trae tarjetas (GnulaHD cambió su diseño el 18-11: «gnrd-card gnrd-ta»), su buscador
-            // JSON, que no depende del diseño (1 pedido chico)
-            val found = parseCards(html).ifEmpty { jsonCards(base, q) }
+            // 31-12: primero su buscador JSON (0,4 KB y la mitad del tiempo que la página de resultados, ~200 KB); la página, solo si
+            // ahí no está (18-11: el JSON tampoco depende del diseño de la página)
+            for (light in listOf(true, false)) {
+            if (tried.size >= 2) break
+            val found = if (light) jsonCards(base, q) else {
+                val (code, html) = http("$base/?s=" + URLEncoder.encode(q, "UTF-8"), mapOf("Referer" to "$base/"))
+                if (code != 200) throw IOException("GnulaHD buscador HTTP $code")
+                parseCards(html)
+            }
             val cards = found.filter { (year == null || it.year == null || Math.abs(it.year - year) <= 1) && it.url !in tried }
                 .sortedByDescending { same(it.title, name) || same(it.title, original) }
             for (k in cards.take(2 - tried.size)) {
@@ -123,7 +158,8 @@ object Gnula {
                 val sameArt = images.any { page.contains(it) }
                 if (!sameArt && !((same(k.title, name) || same(k.title, original)) && k.year == year)) continue
                 rememberPage(info, k.url) // es la página del título (también si ese episodio aún no está)
-                fromPage(page, info, type)?.let { return Triple(it.first, it.second, k.url) }
+                fromPage(page, info, type)?.let { rememberToken(info, page, k.url, it); return Triple(it.first, it.second, k.url) }
+            }
             }
         }
         throw NotFound("no lo tiene")

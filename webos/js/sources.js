@@ -381,7 +381,7 @@ var Src = (function () {
   function gnula(info) {
     var base = String(info.base || '').replace(/\/$/, ''); if (!base) return Promise.reject(nf('sin datos'));
     var names = [info.name, info.original].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
-    var year = info.year || 0, images = info.images || [], tried = {}, triedN = 0, qi = 0;
+    var year = info.year || 0, images = info.images || [], tried = {}, triedLight = {}, triedN = 0, qi = 0;
     var H = { 'User-Agent': CHROME, 'Accept-Language': 'es-419,es;q=0.9' };
     function hh(extra) { var o = {}; for (var k in H) o[k] = H[k]; for (k in extra) o[k] = extra[k]; return o; }
     function same(a, b) { return !!b && norm(a) === norm(b); }
@@ -409,30 +409,44 @@ var Src = (function () {
     var PK = 'gnula_pages', pkey = [info.type, info.name, info.original, info.year || 0].join('|');
     function pages() { try { return JSON.parse(localStorage.getItem(PK) || '{}') || {}; } catch (e) { return {}; } }
     function knownPage() { var e = pages()[pkey]; return e && Date.now() - e[0] < 30 * 864e5 ? e[1] : null; }
-    function rememberPage(url) { try { var m = pages(); if (Object.keys(m).length > 300) m = {}; m[pkey] = [Date.now(), url]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
+    function rememberPage(url) { try { var m = pages(); if (Object.keys(m).length > 800) m = {}; m[pkey] = [Date.now(), url]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
     function forgetPage() { try { var m = pages(); delete m[pkey]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
     function fromPage(text) {
       if (info.type === 'series') { var ep = episode(text, info.season, info.episode); if (!ep) throw nf('GnulaHD no tiene ese episodio'); return ep; }
       var pid = (/_gnrdPid\s*=\s*(\d+)/.exec(text) || [])[1], tok = (/_gnrdTok\s*=\s*"([^"]+)"/.exec(text) || [])[1];
       return pid && tok ? [pid, tok] : null;
     }
+    // 31-12 (como Gnula.kt): el id y el token del título o del capítulo (y los 3 que siguen) también se recuerdan: se va directo a
+    // sus servidores, sin abrir la página
+    function tkey(e) { return 't|' + pkey + (info.type === 'series' ? '|' + info.season + '|' + e : ''); }
+    function rememberToken(text, url, own) {
+      try {
+        var m = pages(); m[tkey(info.episode)] = [Date.now(), url, own[0], own[1]];
+        if (info.type === 'series') for (var n = 1; n <= 3; n++) { var ep = episode(text, info.season, info.episode + n); if (ep) m[tkey(info.episode + n)] = [Date.now(), url, ep[0], ep[1]]; }
+        localStorage.setItem(PK, JSON.stringify(m));
+      } catch (e) {}
+    }
+    function knownToken() { var e = pages()[tkey(info.episode)]; return e && e[2] && Date.now() - e[0] < 30 * 864e5 ? [e[2], e[3], e[1]] : null; }
+    function forgetToken() { try { var m = pages(); delete m[tkey(info.episode)]; localStorage.setItem(PK, JSON.stringify(m)); } catch (e) {} }
     function locateKnown() {
       var url = knownPage();
       if (!url) return locate();
       return get(url, hh({ Referer: base + '/' }), 15000).then(function (p) {
         var r = p.status === 200 ? fromPage(p.text) : null;
         if (!r) throw new Error('página vieja');
+        rememberToken(p.text, url, r);
         return [r[0], r[1], url];
       }).catch(function (e) { if (e && e.notFound) throw e; forgetPage(); return locate(); });
     }
     function locate() {
       if (qi >= names.length || triedN >= 2) return Promise.reject(nf('GnulaHD no lo tiene'));
-      var q = names[qi++];
-      return get(base + '/?s=' + encodeURIComponent(q), hh({ Referer: base + '/' }), 15000).then(function (r) {
+      // 31-12 (como Gnula.kt): primero su buscador JSON (0,4 KB, la mitad del tiempo); la página de resultados solo si ahí no está
+      var q = names[qi], light = !triedLight[q];
+      if (light) triedLight[q] = 1; else qi++;
+      return (light ? jsonCards(q) : get(base + '/?s=' + encodeURIComponent(q), hh({ Referer: base + '/' }), 15000).then(function (r) {
         if (r.status !== 200) throw new Error('GnulaHD buscador HTTP ' + r.status);
-        var c = cards(r.text);
-        return c.length ? c : jsonCards(q);
-      }).then(function (found) {
+        return cards(r.text);
+      })).then(function (found) {
         var list = found.filter(function (k) { return (!year || !k.year || Math.abs(k.year - year) <= 1) && !tried[k.url]; })
           .sort(function (a, b) { return (same(b.title, info.name) || same(b.title, info.original) ? 1 : 0) - (same(a.title, info.name) || same(a.title, info.original) ? 1 : 0); })
           .slice(0, 2 - triedN), i = 0;
@@ -445,17 +459,24 @@ var Src = (function () {
             if (!sameArt && !((same(k.title, info.name) || same(k.title, info.original)) && k.year === year)) return card();
             rememberPage(k.url);
             var r = fromPage(p.text);
+            if (r) rememberToken(p.text, k.url, r);
             return r ? [r[0], r[1], k.url] : card();
           });
         }
         return card();
       });
     }
-    return locateKnown().then(function (l) {
+    function ask(l) {
       return get(base + '/wp-json/gnrd/v1/player?id=' + l[0] + '&t=' + encodeURIComponent(l[1]), hh({ Referer: l[2], Accept: 'application/json' })).then(function (r) {
         if (r.status !== 200) throw new Error('GnulaHD servidores HTTP ' + r.status);
         var p = ''; try { p = JSON.parse(r.text).p || ''; } catch (e) {}
         if (!p) throw nf('GnulaHD: sin servidores');
+        return p;
+      });
+    }
+    var kt = knownToken();
+    return (kt ? ask(kt).catch(function () { forgetToken(); return locateKnown().then(ask); }) : locateKnown().then(ask)).then(function (p) {
+      return Promise.resolve().then(function () {
         var b = atob(p), k = [103, 78, 55, 100], bytes = new Uint8Array(b.length);
         for (var i = 0; i < b.length; i++) bytes[i] = b.charCodeAt(i) ^ k[i & 3];
         var data = JSON.parse(new TextDecoder('utf-8').decode(bytes)), servers = [];

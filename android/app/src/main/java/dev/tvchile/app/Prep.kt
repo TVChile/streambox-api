@@ -765,6 +765,8 @@ object Prep {
             val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }
             val head = String(b, Charsets.ISO_8859_1).trimStart().take(15).lowercase()
             val good = b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
+            // 31-12: una lista principal chica que llegó entera sirve para el reproductor: un viaje menos (GnulaHD: ~1 s)
+            if (good && b.size < 4096 && head.startsWith("#extm3u")) String(b).let { m -> if (m.contains("#EXT-X-STREAM-INF")) MasterMemo.put(url, m) }
             // Solo se usa la final si el salto quedó en el mismo tipo de enlace (https); si no, la original
             if (!good) { real(true); null } else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
         } catch (x: java.net.UnknownHostException) { real(true); null
