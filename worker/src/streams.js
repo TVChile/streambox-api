@@ -1,4 +1,5 @@
 import { sideSubs } from './sidesubs.js';
+import { dbDown } from './dbguard.js';
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
 import { filmFilter, langFilter } from './audiolang.js';
@@ -231,6 +232,7 @@ async function keepLink(c, s, check, titleKey) {
 
 // INSERT OR IGNORE: solo escribe la primera vez que se ve ese video para ese título
 export async function saveLink(c, titleKey, url, poolId, s) {
+  if (dbDown()) return;
   const info = { name: s.stream.name || null, title: s.stream.title || null, ...s.info };
   await c.db
     .prepare('INSERT OR IGNORE INTO saved_links (title_key, url, pool, info) VALUES (?, ?, ?, ?)')
@@ -653,7 +655,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // 25-12: Mi fuente y los datos de Nuve+ (solo D1) también parten a la vez que lo demás (antes, uno detrás de otro)
     const minePromise = round === 0 && !disabled?.has(MIFUENTE_ID) ? checked(mifuenteCandidates(c, type, id, { tg }).catch(() => [])) : null;
     const [mbReady, fcReady, vcReady, avReady, laReady] = [mbPromise, fcPromise, vcPromise, avPromise, laPromise].map(checked);
-    const savedRows = c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
+    const savedRows = c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all().catch((e) => { if (dbDown()) return { results: [] }; throw e; });
     savedRows.catch(() => {});
     const nvPromise = round === 0 && nv && !disabled?.has(NUVE_ID) ? nuveCandidate(c, type, id).catch(() => []) : null;
     // 29-12 (onEarly, prep=1&stream=1): los datos de las fuentes que saca el teléfono salen apenas se saben (~0,3 s), sin

@@ -9,6 +9,7 @@
 // 6 llamadas de verificación (cada una con su propio cupo), con tope de LIVE_DEADLINE_MS para las búsquedas.
 // Resultados en memoria; en D1 solo se escriben los títulos nuevos que funcionan y su verificación.
 import { fetchJson, getPools } from './accounts.js';
+import { dbDown } from './dbguard.js';
 import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize, STOP } from './text.js';
 import { isTrusted, playable, unreleased, QUICK_CHECK_MS, statuses, trust, verifyMany } from './verify.js';
@@ -95,7 +96,8 @@ export async function liveSearch(c, q, type) {
       await addTitles(c, sure).then(() => trust(c, sure)).catch(() => {});
     }
     const st = await statuses(c, fresh);
-    const unknown = fresh.filter((i) => !i.trusted && !st.get(`${i.type}:${i.id}`)?.checked).slice(0, MAX_VERIFY);
+    // Sin D1 (31-12) no se verifica nada: solo lo que se podía ver al armar el índice
+    const unknown = dbDown() ? [] : fresh.filter((i) => !i.trusted && !st.get(`${i.type}:${i.id}`)?.checked).slice(0, MAX_VERIFY);
     const verified = await verifyMany(c, unknown, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS });
     if (verified.size < unknown.length) cut = true; // alguno se sigue verificando: se vuelve a buscar pronto
     return fresh.filter((i) => {
@@ -106,7 +108,7 @@ export async function liveSearch(c, q, type) {
   const groups = await Promise.all([
     capped(settled(fromSources)).then(accept),
     capped(within(tmdbSearch(c, text, types))).then((l) => accept(l)),
-    capped(settled(types.map((t) => within(cinemetaPage(c, t, 'top', 0, `search=${term}`))))).then((l) => accept(l.slice(0, CHECK_TOP))),
+    capped(settled(types.map((t) => within(cinemetaPage(c, t, 'top', 0, `search=${term}`))))).then((l) => accept(dbDown() ? l : l.slice(0, CHECK_TOP))),
   ]);
   const items = groups.flat().map(({ trusted, ...i }) => i);
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);

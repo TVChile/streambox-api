@@ -1,3 +1,4 @@
+import { dbDown } from './dbguard.js';
 import { sha1 } from './cache.js';
 import { parseMkvHeader } from './mkv-info.js';
 
@@ -269,7 +270,7 @@ export function lightCheck(c, stream, { playlists = false } = {}) {
 
 export async function isDecoyFp(db, fp) {
   if (!fp) return false;
-  return Boolean(await db.prepare('SELECT 1 FROM decoys WHERE fp = ?').bind(fp).first());
+  return Boolean(await db.prepare('SELECT 1 FROM decoys WHERE fp = ?').bind(fp).first().catch((e) => { if (dbDown()) return null; throw e; }));
 }
 
 // Verificación con caché. shouldRun se evalúa justo antes de verificar (ej. cuenta en pausa).

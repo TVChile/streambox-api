@@ -2,6 +2,7 @@ import { getConfig } from './config.js';
 import { epgmanAdmin, epgmanList, epgmanFile, epgmanImage } from './epgman.js';
 import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
+import { guarded, dbDown } from './dbguard.js';
 import { getPools } from './accounts.js';
 import { morePage } from './mas.js';
 import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } from './daily.js';
@@ -138,7 +139,8 @@ function tagged(req, text, maxAge, etag = etagOf(text)) {
 
 function context(env, ctx) {
   const cfg = getConfig(env);
-  return { env, ctx, cfg, db: env.DB, cache: createCache(env.DB, ctx) };
+  const db = guarded(env.DB); // 31-12: sin lecturas de D1 la API sigue andando (dbguard.js)
+  return { env, ctx, cfg, db, cache: createCache(db, ctx) };
 }
 
 // videoapi.la se trata como Nuve+ (excepción de la REGLA 2): su catálogo solo lista lo que tiene video, y su
@@ -213,7 +215,7 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     const body = await req.json();
     // Lo corto (el «no lo tengo» de cada fuente) solo en memoria: ver LEAN_MS en cache.js (13-12, escrituras de D1)
-    return json(await verifyLocal({ ...c, cache: createCache(c.env.DB, c.ctx, { lean: true }) }, body.items || [], body.checkMs));
+    return json(await verifyLocal({ ...c, cache: createCache(c.db, c.ctx, { lean: true }) }, body.items || [], body.checkMs));
   }
   // videoapi.la (videoapi.js): una página de su catálogo o una búsqueda, con el cupo de esta invocación
   if (path === '/v1/internal/videoapi') {
@@ -626,6 +628,8 @@ async function route(req, c) {
       return personalHome(c, prof.id, s, ver, memo.rows, memo.etag, disabled, { name: prof.house || prof.isDevice ? '' : prof.name, v3 }).catch((e) => { console.error('[perfil]', e.message); return null; });
     };
     const hit = homeMemo.get(memoKey);
+    // Sin D1 (31-12) saldría un inicio con dos filas y la app lo guardaría encima del suyo: con un error sigue con el que tiene
+    if (dbDown()) return fail(503, 'db', 'La base descansa: sigue con el inicio guardado');
     if (hit && Date.now() - hit.at < HOME_MEMO_MS) {
       const own = await personal(hit);
       return own ? tagged(req, own.text, 0, own.etag) : tagged(req, hit.text, 300, hit.etag);
@@ -651,6 +655,7 @@ async function route(req, c) {
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
     const text = JSON.stringify({ rows: out });
+    if (dbDown()) return fail(503, 'db', 'La base descansa: sigue con el inicio guardado');
     const memo = { text, etag: etagOf(text), at: Date.now(), rows: out };
     if (homeMemo.size > 16) homeMemo.clear();
     homeMemo.set(memoKey, memo);
@@ -662,6 +667,7 @@ async function route(req, c) {
   if (path === '/v1/home/more') {
     const page = Math.min(20, Math.max(1, Number(q.get('page')) || 1));
     const opts = { disabled, edits: await editsVersion(c).catch(() => '') };
+    if (dbDown()) return fail(503, 'db', 'La base descansa');
     const pid = q.get('p');
     const dev = pid ? await deviceOf(c, req).catch(() => null) : null;
     const prof = dev ? await profileFor(c, dev, pid, q.get('t')).catch(() => null) : null;
