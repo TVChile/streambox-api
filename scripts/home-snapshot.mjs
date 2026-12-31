@@ -39,24 +39,37 @@ async function fromPages(rel, file) {
 
 /** Escribe home/ en outDir (la web que se publica). keepDir: dónde quedan los pósters entre vueltas. */
 export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-copias/p') {
-  let home;
-  try {
-    const r = await fetch(`${apiBase.replace(/\/$/, '')}/v1/home?limit=20&key=${encodeURIComponent(apiKey)}`, { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    home = await r.json();
-    if (!Array.isArray(home?.rows) || !home.rows.length) throw new Error('sin filas');
-  } catch (err) {
-    console.warn('[inicio] sin copia del inicio:', err.message);
-    return;
-  }
+  // 31-12: publicar con la API caída (límite diario de D1) dejaba la web SIN esta copia, justo cuando la app la necesita.
+  // La última buena queda guardada (.home-copias) y se vuelve a publicar
   mkdirSync(join(outDir, 'home'), { recursive: true });
-  writeFileSync(join(outDir, 'home', 'home.json'), JSON.stringify(home));
+  mkdirSync(keepDir, { recursive: true });
+  const copyOf = async (query, name) => {
+    const kept = join(keepDir, '..', name);
+    try {
+      const r = await fetch(`${apiBase.replace(/\/$/, '')}/v1/home?limit=20${query}&key=${encodeURIComponent(apiKey)}`, { headers: { Accept: 'application/json' } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const h = await r.json();
+      if (!Array.isArray(h?.rows) || !h.rows.length) throw new Error('sin filas');
+      writeFileSync(kept, JSON.stringify(h));
+      writeFileSync(join(outDir, 'home', name), JSON.stringify(h));
+      return h;
+    } catch (err) {
+      let h = null;
+      try { h = JSON.parse(readFileSync(kept, 'utf8')); } catch { /* no hay */ }
+      if (!h) { // la que está publicada ahora
+        try { const r = await fetch(`${WEB_URL}/home/${name}`); if (/json/.test(r.headers.get('content-type') || '')) h = await r.json(); } catch { /* tampoco */ }
+      }
+      console.warn(`[inicio] ${name}: ${err.message}; ${h?.rows?.length ? 'se publica la última buena' : 'sin copia'}`);
+      if (!h?.rows?.length) return null;
+      writeFileSync(join(outDir, 'home', name), JSON.stringify(h));
+      return h;
+    }
+  };
+  const old = await copyOf('', 'home.json');
   // 14-12: también el de las apps nuevas (v=3: nombres finales de la API; app 1.9.449+ / LG 1.11.31+), 1 pedido más
-  try {
-    const r3 = await fetch(`${apiBase.replace(/\/$/, '')}/v1/home?limit=20&v=3&key=${encodeURIComponent(apiKey)}`, { headers: { Accept: 'application/json' } });
-    const h3 = r3.ok ? await r3.json() : null;
-    if (Array.isArray(h3?.rows) && h3.rows.length) writeFileSync(join(outDir, 'home', 'home3.json'), JSON.stringify(h3));
-  } catch (err) { console.warn('[inicio] sin copia v3:', err.message); }
+  const home = old || await copyOf('&v=3', 'home3.json');
+  if (old) await copyOf('&v=3', 'home3.json');
+  if (!home) return;
 
   // 01-12 (pedido del usuario: portadas en español): la copia sale de la portada que entrega la API (la española de TMDB
   // cuando existe); si no es de TMDB, de la oficial de Cinemeta. Cada id recuerda de dónde salió (src): si cambia, se rehace

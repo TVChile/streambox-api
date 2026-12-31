@@ -17,9 +17,9 @@
 //   - significado: bge-m3 (multilingüe) sobre título, géneros, etiquetas, sinopsis y personas de cada título.
 // Aquí, cada día: se baja el catálogo de la API (/v1/rec/dump), se ubican los títulos nuevos (con la tabla de palabras: no
 // hace falta ningún modelo), se suman las notas y votos de IMDb (archivo público) y se arma todo de nuevo.
-// Consumo: 1 vez cada ~20 h: ~80 peticiones a la API (~95.000 filas leídas de D1), 1 archivo de IMDb (8 MB); GitHub ~1 min.
+// Consumo: 1 vez cada ~20 h: ~80 peticiones a la API (~120.000 filas leídas de D1; el catálogo bajado se guarda: dailyCatalog), 1 archivo de IMDb (8 MB); GitHub ~1 min.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
@@ -37,9 +37,31 @@ import { chileNow } from './chile.mjs';
 const DATOS = new URL('./rec-datos/', import.meta.url).pathname;
 const D = 96, S = 128, K = 24;
 const EVERY = 20 * 3600 * 1000;
+const DUMP_V = 1; // subirlo si /v1/rec/dump entrega datos nuevos que el índice necesita ya (si no, se bajan al otro día)
+const RETRY = 3 * 3600 * 1000; // si el catálogo no se pudo bajar, no se insiste antes de esto
 const JUNTOS = (process.env.JUNTOS || '0.6,0.2').split(',').map(Number); // cuánto suma «lo ven las mismas personas» a los parecidos: series, películas
 
 // ---------- Lectura ----------
+// Las candidatas de TMDB llegan en dos listas (ids y cuáles son de la saga): «tt1* tt2 tt3» (* = saga)
+export const withCands = ({ cs, ...r }) => ({ ...r, c: Array.isArray(r.c) ? r.c.map((id, i) => (id ? id + (cs?.[i] ? '*' : '') : '')).filter(Boolean).join(' ') : r.c });
+// El catálogo se le pide a la API UNA vez cada ~20 h, aunque el índice se arme varias veces (cambió su código o sus
+// datos): el 30 y 31-12 se armó 6 veces en 7 horas y las lecturas gratis de D1 del día se acabaron
+export async function dailyCatalog(saved, base, key, load = dumpCatalog) {
+  const file = `${saved}/catalogo.json.gz`, failF = `${saved}/catalogo-falla.txt`;
+  let had = null;
+  try { had = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')); } catch { /* no hay */ }
+  if (had && had.v === DUMP_V && Date.now() - had.at < EVERY) { console.log(`[rec] catálogo guardado de ${new Date(had.at).toISOString()}: ${had.rows.length} títulos`); return had.rows; }
+  let failed = 0;
+  try { failed = Number(readFileSync(failF, 'utf8')) || 0; } catch { /* no falló */ }
+  if (Date.now() - failed < RETRY) throw new Error('el catálogo no se pudo bajar hace poco: se intenta más tarde');
+  try {
+    const rows = await load(base, key);
+    if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
+    writeFileSync(file, gzipSync(JSON.stringify({ v: DUMP_V, at: Date.now(), rows })));
+    rmSync(failF, { force: true });
+    return rows;
+  } catch (e) { writeFileSync(failF, String(Date.now())); throw e; }
+}
 export async function dumpCatalog(base, key, log = console.log) {
   const cuts = [0, 5e9, 1.5e10, 5e10, 1.2e11, 9e15]; // por popularidad (va en el rowid): 5 recorridos a la vez
   const rows = new Map();
@@ -52,7 +74,7 @@ export async function dumpCatalog(base, key, log = console.log) {
         j = await fetch(`${base}/v1/rec/dump?after=${after}&limit=400`, { headers: { 'x-api-key': key }, signal: AbortSignal.timeout(40000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       }
       if (!j?.rows) throw new Error(`catálogo: no respondió desde ${after}`);
-      for (const r of j.rows) rows.set(`${r.t}:${r.id}`, r);
+      for (const r of j.rows) rows.set(`${r.t}:${r.id}`, withCands(r));
       after = j.last;
       if (!j.n || j.n < 400 || after >= end) break;
     }
@@ -414,8 +436,7 @@ export async function buildRecIndex(out, saved, base, key) {
   const infoF = `${out}/rec/info.json`;
   const old = existsSync(infoF) ? JSON.parse(readFileSync(infoF, 'utf8')) : null;
   if (old && old.sig === recSig() && Date.now() - Date.parse(old.at) < EVERY && !process.env.REC_FORCE) return console.log(`[rec] al día (${old.at})`);
-  const rows = await dumpCatalog(base, key);
-  if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
+  const rows = await dailyCatalog(saved, base, key);
   const ratings = await imdbRatings(new Set(rows.map((r) => r.id)), `${saved}/ratings.json`);
   const now = await chileNow(saved, DATOS, new Set(rows.map((r) => numOf(r.t, r.id))), `${out}/top10/cl.json`).catch((e) => { console.warn('[chile] sin lo de ahora:', e.message); return new Map(); });
   const r = await build(rows, ratings, { now });

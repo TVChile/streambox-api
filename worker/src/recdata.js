@@ -5,12 +5,19 @@
 //        de TMDB). El JSON lo arma D1 (json_group_array): el Worker no lo lee, solo lo pasa.
 //   POST /v1/rec/embed {texts:[…]}   el «significado» de cada texto en números (Workers AI, bge-m3, multilingüe), en
 //        enteros de 8 bits y base64. El mismo modelo se usa en la búsqueda (semantic.js) para lo que se escribe.
-// Consumo: dump, una vez al día ~3 filas por título (≈95.000 lecturas); embed, solo títulos nuevos (≈0,13 neuronas cada
+// Consumo: dump, una vez al día ~4 filas por título (≈120.000 lecturas; medido con el contador de D1). El 30 y 31-12 gastó
+// ~1,5 millones CADA vuelta y agotó las lecturas del día (toda la API caída hasta la medianoche UTC), por dos cosas que
+// no hay que volver a hacer: 1) D1 manda los números con decimales y FTS5 solo usa como límite un rowid ENTERO: sin el
+// CAST, cada página volvía a leer el índice desde el comienzo; 2) json_each cuenta una fila leída por cada elemento (las
+// 20 candidatas de cada título): se sacan por su lugar con json_extract. Embed, solo títulos nuevos (≈0,13 neuronas cada
 // uno; el catálogo entero, una vez, ≈4.000 de las 10.000 gratis del día).
 import { aiOff, aiPauseIf } from './translate.js';
 
 export const EMBED_MODEL = '@cf/baai/bge-m3';
 export const DIMS = 1024;
+
+// Las 20 candidatas de TMDB de un título (MAX_CANDS en related.js), por su lugar: 0 filas leídas (D1: 32 argumentos máx.)
+const CANDS = (f) => `json(json_extract(r.value, ${Array.from({ length: 20 }, (_, i) => `'$.cands[${i}].${f}'`).join(', ')}))`;
 
 export async function recDump(c, after, limit = 400) {
   const r = await c.db.prepare(`SELECT json_group_array(json(x.j)) AS rows, max(x.rowid) AS last, count(*) AS n FROM (
@@ -21,13 +28,12 @@ export async function recDump(c, after, limit = 400) {
       'la', json_extract(m.value, '$.language'), 'dt', json_extract(m.value, '$.title'),
       'cast', json(coalesce(json_extract(m.value, '$.cast'), '[]')), 'dir', json(coalesce(json_extract(m.value, '$.directors'), '[]')),
       'cr', json(coalesce(json_extract(m.value, '$.creators'), '[]')), 'rel', json_extract(m.value, '$.released'),
-      'c', (SELECT group_concat(json_extract(j.value, '$.id') || CASE WHEN json_extract(j.value, '$.saga') = 1 THEN '*' ELSE '' END, ' ')
-            FROM json_each(r.value, '$.cands') j)) AS j
+      'c', ${CANDS('id')}, 'cs', ${CANDS('saga')}) AS j
     FROM search_fts f
     LEFT JOIN titles t ON t.type = f.type AND t.id = f.id
     LEFT JOIN kv m ON m.key = 'meta:es5:' || f.type || ':' || f.id
     LEFT JOIN kv r ON r.key = 'related3:' || f.type || ':' || f.id AND json_type(r.value) = 'object'
-    WHERE f.rowid > ? ORDER BY f.rowid LIMIT ?) x`)
+    WHERE f.rowid > CAST(? AS INTEGER) ORDER BY f.rowid LIMIT ?) x`)
     .bind(after, limit).first();
   return `{"n":${r?.n || 0},"last":${r?.last ?? 'null'},"rows":${r?.rows || '[]'}}`;
 }
