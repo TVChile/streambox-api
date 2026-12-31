@@ -831,7 +831,7 @@ async function route(req, c) {
       const es = new Map(live.filter((r) => r._es).map((r) => [k(r), r.title]));
       const named = (r) => (es.has(k(r)) && es.get(k(r)) !== r.title ? { ...r, title: es.get(k(r)), _names: `${r._names || ''} | ${r.title}` } : r);
       // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
-      return remember(rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: !!found.topical }).slice(0, limit + va.length));
+      return remember(rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: found.topical === 'brand' ? 'brand' : !!found.topical }).slice(0, limit + va.length));
       function remember(results) {
         // Incompleta (algo no alcanzó a llegar): se recuerda solo 1 min (lo que faltaba sigue de fondo y queda en sus memorias)
         if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);

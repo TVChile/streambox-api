@@ -454,9 +454,16 @@ function correction(top, groups, parsed, q) {
 // ¿Se buscó un género, un país, una persona o un estudio («acción», «comedia», «tom cruise», «pixar») y no un título?
 // (21-11) Así index.js no deja solo los títulos que tienen esa palabra en el nombre («acción» traía solo «Acción
 // Policial», «Tropa Acción»… y quitaba todas las películas de acción). Se mira en lo ya leído: 0 lecturas.
+// Estudios y marcas (31-12, el usuario con foto: «disney» traía solo 5 títulos que tienen «Disney» en el nombre):
+// están en las etiquetas del índice (Wikidata: estudio, P272), así que es un tema, no un nombre
+const BRANDS = new Set('disney pixar marvel dreamworks ghibli lucasfilm illumination nickelodeon netflix hbo warner paramount universal'.split(' '));
+const isBrand = (groups) => groups.length > 0 && groups.length <= 2 && groups.some((g) => BRANDS.has(g.text)) &&
+  groups.every((g) => BRANDS.has(g.text) || g.text === 'walt' || g.text === 'studio' || g.text === 'studios');
+
 function topical(rows, groups) {
   if (!groups.length) return false;
   if (groups.every((g) => SYNONYMS.has(g.text))) return true;
+  if (isBrand(groups)) return 'brand';
   const top = rows.slice(0, 12);
   let other = 0;
   for (const r of top) {
@@ -503,7 +510,9 @@ export async function search(c, q, { type, limit = 30 } = {}) {
     rows = await runQuery(c, groups.map(groupExpr).join(' OR '), type);
     partial = true;
   }
-  const ranked = rank(rows, groups, parsed, { partial, type });
+  let ranked = rank(rows, groups, parsed, { partial, type });
+  // Un estudio: lo más conocido primero, lo tenga o no en el nombre («Lego Disney Princess» no le gana a El rey león)
+  if (isBrand(groups)) ranked = [...ranked].sort((a, b) => (b.pop || 0) - (a.pop || 0));
   // partial: solo coincidencias con parte de las palabras (resultados flojos)
   const value = { results: ranked.slice(0, limit).map(toItem), corrected: correction(ranked[0], groups, parsed, q), partial, topical: topical(ranked, groups) };
 

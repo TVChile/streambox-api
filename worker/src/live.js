@@ -159,6 +159,8 @@ function titleScorer(q) {
 // keepAll (21-11): búsqueda de un género, persona o estudio (search.js: topical): no se quita nada y lo que no se
 // parece por el nombre queda en el orden del índice (género + popularidad)
 export function rankByTitle(q, items, { keepAll = false } = {}) {
+  // Un estudio («disney», search.js: topical = 'brand'): el orden del índice (lo más conocido) tal cual
+  if (keepAll === 'brand') return items;
   const score = bestScorer(q);
   // Con todos sus nombres (index.js: _names), no solo el que se muestra: "mi pobre angelito" encuentra
   // "Home Alone" igual de bien que "Mi Angelito Favorito"
