@@ -5,7 +5,7 @@
 //        de TMDB). El JSON lo arma D1 (json_group_array): el Worker no lo lee, solo lo pasa.
 //   POST /v1/rec/embed {texts:[…]}   el «significado» de cada texto en números (Workers AI, bge-m3, multilingüe), en
 //        enteros de 8 bits y base64. El mismo modelo se usa en la búsqueda (semantic.js) para lo que se escribe.
-// Consumo: dump, una vez al día ~4 filas por título (≈120.000 lecturas; medido con el contador de D1). El 30 y 31-12 gastó
+// Consumo: dump, cada ~3 días, ~4 filas por título (≈120.000 lecturas, ≈40.000 al día; medido con el contador de D1). El 30 y 31-12 gastó
 // ~1,5 millones CADA vuelta y agotó las lecturas del día (toda la API caída hasta la medianoche UTC), por dos cosas que
 // no hay que volver a hacer: 1) D1 manda los números con decimales y FTS5 solo usa como límite un rowid ENTERO: sin el
 // CAST, cada página volvía a leer el índice desde el comienzo; 2) json_each cuenta una fila leída por cada elemento (las

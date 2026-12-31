@@ -2,13 +2,14 @@
 // cambia el nombre, la sinopsis, el póster, el fondo o el logo (subiendo una imagen o pegando su dirección). La API los
 // pone encima de los datos originales en la ficha, las filas y la búsqueda.
 //
-// Consumo (REGLA 1): son pocos títulos, así que TODOS los cambios viven en memoria 5 min por instancia (1 lectura de
-// la tabla chica, sin imágenes). Un título sin cambios: 0 lecturas. Guardar: 1–2 escrituras. Las imágenes subidas se
+// Consumo (REGLA 1): son pocos títulos, así que TODOS los cambios viven en memoria 5 min por instancia (1 lectura:
+// la copia en una fila, snap.js; sin imágenes). Un título sin cambios: 0 lecturas. Guardar: 1–2 escrituras. Las imágenes subidas se
 // entregan con versión (?v=) y caché de un año: cada equipo las baja una vez.
 
 import { GENERIC_EPISODE, getDetails, tmdbGet, tmdbPng } from './catalog.js';
 import { withDisney } from './disney.js';
 import { RECENT_KEY } from './epmap.js';
+import { snapDrop, snapGet, snapRows } from './snap.js';
 
 const TTL_MS = 5 * 60 * 1000;
 const KINDS = ['poster', 'background', 'logo', 'keyart']; // keyart (15-12): carátula vertical sin texto del carrusel del celular
@@ -31,18 +32,24 @@ async function all(c, must = false) {
   // lo original y borraban sus fichas guardadas: Los Simpson no abría): sigue lo que se sabía y /v1/edits responde error
   let got;
   try {
-    got = await Promise.all([
-      c.db.prepare('SELECT type, id, name, overview, poster, background, logo, keyart, updated FROM title_edits').all(),
-      c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value'),
+    // Todo en un viaje; los cambios vienen en UNA fila (snap.js; antes ~800 lecturas por carga)
+    const [snap, ver, recent] = await c.db.batch([
+      snapGet(c.db, 'edits'),
+      c.db.prepare("SELECT value FROM state WHERE key = 'editsv'"),
       // 12-12: series a las que les cambió la numeración de capítulos (epmap.js): van en /v1/edits (1 lectura más)
-      c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value'),
+      c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY),
     ]);
+    const rows = await snapRows(c.db, 'edits', snap.results?.[0]);
+    got = [
+      rows.map(([type, id, name, overview, poster, background, logo, keyart, updated]) => ({ type, id, name, overview, poster, background, logo, keyart, updated })),
+      ver.results?.[0]?.value ?? null, recent.results?.[0]?.value ?? null,
+    ];
   } catch (e) {
     if (memo) return memo.map;
     if (must) throw e;
     return new Map();
   }
-  const [{ results }, v, ren] = got;
+  const [results, v, ren] = got;
   let renumbered = {};
   try { renumbered = ren ? JSON.parse(ren) : {}; } catch { /* vacío */ }
   memo = { at: now, checked: now, v, map: new Map(results.map((r) => [r.id, r])), renumbered };
@@ -323,7 +330,7 @@ export const editActions = {
       // Imágenes subidas que ya no se usan: se borran
       for (const k of KINDS) if (cur?.[k] === 'up' && row[k] !== 'up') stmts.push(c.db.prepare('DELETE FROM title_edit_imgs WHERE type = ? AND id = ? AND kind = ?').bind(type, id, k));
     }
-    stmts.push(bumpVersion(c, now));
+    stmts.push(snapDrop(c.db, 'edits'), bumpVersion(c, now));
     await c.db.batch(stmts);
     memo = null;
     for (const k of KINDS) imgMemo.delete(`${type}:${id}:${k}`);
@@ -343,6 +350,7 @@ export const editActions = {
     await c.db.batch([
       c.db.prepare('INSERT OR REPLACE INTO title_edit_imgs (type, id, kind, mime, data, updated) VALUES (?, ?, ?, ?, ?, ?)').bind(type, id, kind, m[1], m[2], now),
       c.db.prepare(`INSERT INTO title_edits (type, id, ${kind}, updated) VALUES (?, ?, 'up', ?) ON CONFLICT (type, id) DO UPDATE SET ${kind} = 'up', updated = excluded.updated`).bind(type, id, now),
+      snapDrop(c.db, 'edits'),
       bumpVersion(c, now),
     ]);
     memo = null;

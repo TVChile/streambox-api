@@ -20,6 +20,7 @@ import { normalize } from './text.js';
 import { videoapiSearch } from './videoapi.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
+import { snapDrop, snapGet, snapRows } from './snap.js';
 import { setPlayable, TRUSTED } from './verify.js';
 import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors, probePart } from './s3.js';
 import { editActions } from './edits.js';
@@ -69,11 +70,12 @@ async function buckets(c, fresh = false) {
   // Vacío: se vuelve a mirar al minuto (otra instancia pudo agregar el primero). Con algo: cada 5 min
   const ttl = memo.list.length || memo.links ? MEMO_MS : 60000;
   if (!fresh && Date.now() - memo.at < ttl) return memo.list;
-  const [{ results }, links] = await c.db.batch([
+  const [{ results }, snap] = await c.db.batch([
     c.db.prepare('SELECT id, name, host, region, kind, bucket, key_id, secret FROM my_buckets ORDER BY id'),
-    // La tabla es chica (lo asignado a mano): se lee entera cada 5 min por instancia, 2 columnas
-    c.db.prepare('SELECT title_key, bucket FROM my_videos'),
+    // Lo asignado a mano, entero cada 5 min por instancia: viene en UNA fila (snap.js; antes ~345 lecturas)
+    snapGet(c.db, 'mine'),
   ]);
+  const links = await snapRows(c.db, 'mine', snap.results?.[0]); // [título, bucket]
   const list = await Promise.all(
     results.map(async (r) => {
       // Si el secreto del Worker cambió, la clave del bucket ya no se puede leer: el bucket queda sin usar (hay que
@@ -83,11 +85,11 @@ async function buckets(c, fresh = false) {
     }),
   );
   const keys = new Set();
-  for (const r of links.results) {
-    keys.add(r.title_key);
-    keys.add(r.title_key.split(':').slice(0, 2).join(':')); // la serie entera, para la verificación
+  for (const [key] of links) {
+    keys.add(key);
+    keys.add(key.split(':').slice(0, 2).join(':')); // la serie entera, para la verificación
   }
-  memo = { at: Date.now(), list, links: links.results.some((r) => r.bucket === LINKS || r.bucket === TELEGRAM), rows: null, keys };
+  memo = { at: Date.now(), list, links: links.some(([, b]) => b === LINKS || b === TELEGRAM), rows: null, keys };
   return list;
 }
 
@@ -197,8 +199,7 @@ export const isMifuenteCatalog = (id) => /^mifuente~(movie|series)$/.test(id);
 export async function mifuenteRows(c) {
   if (!(await active(c))) return [];
   if (memo.rows) return memo.rows;
-  const { results } = await c.db.prepare('SELECT DISTINCT title_key FROM my_videos').all();
-  const keys = [...new Set(results.map((r) => r.title_key.split(':').slice(0, 2).join(':')))].map((k) => {
+  const keys = [...memo.keys].filter((k) => k.split(':').length === 2).map((k) => { // de memoria: 0 lecturas
     const [type, id] = k.split(':');
     return { type, id };
   });
@@ -267,10 +268,10 @@ async function save(c, body, bucket, path) {
   const { type, id } = titleOf(body);
   const key = titleKeyOf({ type, id, season: body.season, episode: body.episode });
   const title = String(body.title || '').slice(0, 200) || id;
-  await c.db
-    .prepare('INSERT OR REPLACE INTO my_videos (title_key, bucket, path, name) VALUES (?, ?, ?, ?)')
-    .bind(key, bucket, path, title)
-    .run();
+  await c.db.batch([
+    c.db.prepare('INSERT OR REPLACE INTO my_videos (title_key, bucket, path, name) VALUES (?, ?, ?, ?)').bind(key, bucket, path, title),
+    snapDrop(c.db, 'mine'),
+  ]);
   await addTitles(c, [{ type, id, title, year: Number(body.year) || null, poster: body.poster || null }]);
   await setPlayable(c, type, id, 1, true);
   return key;
@@ -399,6 +400,7 @@ const actions = {
     const { results } = await c.db.prepare('SELECT title_key FROM my_videos WHERE bucket = ?').bind(id).all();
     await c.db.batch([
       c.db.prepare('DELETE FROM my_videos WHERE bucket = ?').bind(id),
+      snapDrop(c.db, 'mine'),
       c.db.prepare('DELETE FROM my_buckets WHERE id = ?').bind(id),
     ]);
     memo.at = 0;
@@ -547,7 +549,7 @@ const actions = {
     await deleteObject(b, path);
     const { results } = await c.db.prepare('SELECT title_key FROM my_videos WHERE bucket = ? AND path = ?').bind(b.id, path).all();
     if (results.length) {
-      await c.db.prepare('DELETE FROM my_videos WHERE bucket = ? AND path = ?').bind(b.id, path).run();
+      await c.db.batch([c.db.prepare('DELETE FROM my_videos WHERE bucket = ? AND path = ?').bind(b.id, path), snapDrop(c.db, 'mine')]);
       memo.at = 0;
       await recheck(c, results.map((r) => r.title_key));
     }
@@ -642,7 +644,7 @@ const actions = {
 
   async unassign(c, body) {
     const key = String(body.titleKey || '');
-    await c.db.prepare('DELETE FROM my_videos WHERE title_key = ? AND bucket = ? AND path = ?').bind(key, Number(body.bucket), String(body.path || '')).run();
+    await c.db.batch([c.db.prepare('DELETE FROM my_videos WHERE title_key = ? AND bucket = ? AND path = ?').bind(key, Number(body.bucket), String(body.path || '')), snapDrop(c.db, 'mine')]);
     await recheck(c, [key]);
     memo.at = 0;
     return { ok: true };
