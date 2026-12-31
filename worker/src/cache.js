@@ -1,6 +1,8 @@
 // Caché en dos niveles: memoria de la instancia (gratis) → tabla kv de D1 → origen.
 // Regla del proyecto: leer D1 solo por clave y escribir solo cuando el dato cambia.
 
+import { dbDown, nextDay } from './dbguard.js';
+
 const mem = new Map(); // key -> { value, fresh, expires }
 // 22-11 (optimización extrema): 1.500 (antes 400). Las fichas, filas y catálogos se empujaban entre sí y cada vez había
 // que leer la base (D1, en EE. UU.: ~150 ms por lectura desde Chile). ~20 KB de promedio: ~30 MB de los 128 de la instancia
@@ -49,7 +51,8 @@ export function createCache(db, ctx, { lean = false } = {}) {
     const now = Date.now();
     const m = mem.get(key);
     if (m && m.expires > now) return m;
-    const row = await readRow(key);
+    // 31-12: sin lecturas de D1 por hoy, lo guardado cuenta como «no está» (se arma en el momento) en vez de fallar todo
+    const row = await readRow(key).catch((e) => { if (dbDown()) return null; throw e; });
     if (!row || row.expires <= now) return null;
     const entry = { value: JSON.parse(row.value), fresh: row.fresh, expires: row.expires };
     memSet(key, entry);
@@ -70,6 +73,8 @@ export function createCache(db, ctx, { lean = false } = {}) {
   async function set(key, value, freshMs, keepMs = freshMs) {
     const now = Date.now();
     const entry = { value, fresh: now + freshMs, expires: now + Math.max(freshMs, keepMs) };
+    // Sin D1 (31-12): solo en memoria y hasta que vuelva. Se armó sin poder leer lo de antes: escribirlo podría pisar algo bueno
+    if (dbDown()) { memSet(key, { ...entry, expires: Math.min(entry.expires, nextDay(now)) }); return; }
     memSet(key, entry);
     if (lean && freshMs <= LEAN_MS) return;
     await db
@@ -80,6 +85,7 @@ export function createCache(db, ctx, { lean = false } = {}) {
 
   async function del(key) {
     mem.delete(key);
+    if (dbDown()) return;
     await db.prepare('DELETE FROM kv WHERE key = ?').bind(key).run();
   }
 
@@ -117,7 +123,7 @@ export function createCache(db, ctx, { lean = false } = {}) {
       if (m && m.expires > now) out.set(k, m); else miss.push(k);
     }
     if (miss.length) {
-      const { results } = await db.prepare(`SELECT key, value, fresh, expires FROM kv WHERE key IN (${miss.map(() => '?').join(',')})`).bind(...miss).all();
+      const { results } = await db.prepare(`SELECT key, value, fresh, expires FROM kv WHERE key IN (${miss.map(() => '?').join(',')})`).bind(...miss).all().catch((e) => { if (dbDown()) return { results: [] }; throw e; });
       for (const row of results || []) {
         if (row.expires <= now) continue;
         const entry = { value: JSON.parse(row.value), fresh: row.fresh, expires: row.expires };
@@ -131,8 +137,10 @@ export function createCache(db, ctx, { lean = false } = {}) {
   // Varias claves con UNA consulta (27-12, mas.js): [[clave, valor], …]
   async function setMany(list, freshMs, keepMs = freshMs) {
     const now = Date.now();
-    const fresh = now + freshMs, expires = now + Math.max(freshMs, keepMs);
+    const down = dbDown();
+    const fresh = now + freshMs, expires = down ? Math.min(now + Math.max(freshMs, keepMs), nextDay(now)) : now + Math.max(freshMs, keepMs);
     for (const [key, value] of list) memSet(key, { value, fresh, expires });
+    if (down) return;
     await db
       .prepare("INSERT OR REPLACE INTO kv (key, value, fresh, expires) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?, ? FROM json_each(?)")
       .bind(fresh, expires, JSON.stringify(list.map(([key, value]) => [key, JSON.stringify(value)])))

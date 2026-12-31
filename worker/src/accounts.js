@@ -1,4 +1,5 @@
 import { sha1 } from './cache.js';
+import { dbDown } from './dbguard.js';
 
 // Estado compartido por la instancia (gratis) para no leer D1 en cada petición
 const ids = new Map(); // url -> id
@@ -214,7 +215,7 @@ class Pool {
 
 async function loadStates(db) {
   if (Date.now() - states.at < STATES_MEMO_MS) return states.rows;
-  const { results } = await db.prepare('SELECT id, paused_until, failures, last_error FROM accounts').all();
+  const { results } = await db.prepare('SELECT id, paused_until, failures, last_error FROM accounts').all().catch((e) => { if (dbDown()) return { results: [...states.rows.values()] }; throw e; });
   states = { at: Date.now(), rows: new Map(results.map((r) => [r.id, r])) };
   return states.rows;
 }

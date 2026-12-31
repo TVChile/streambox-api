@@ -17,6 +17,8 @@
 // Coste por título: 1-2 listas + hasta 3 verificaciones de 1 byte; 1 escritura en D1 (la verificación).
 import { suspendedIds } from './srchealth.js';
 import { fetchJson, getPools } from './accounts.js';
+import { dbDown } from './dbguard.js';
+import { recIndex, numOfKey } from './gustos.js';
 import { addTitles } from './catalog.js';
 import { streamAllowed, lightCheck } from './health.js';
 import { knownLangs, checkLang, filmFilter, okLang } from './audiolang.js';
@@ -103,7 +105,10 @@ export async function statuses(c, items) {
     const { results } = await c.db
       .prepare(`SELECT type, id, ok, checked, poster FROM titles WHERE (type, id) IN (VALUES ${part.map(() => '(?, ?)').join(', ')})`)
       .bind(...part.flatMap((i) => [i.type, i.id]))
-      .all();
+      .all()
+      .catch((e) => { if (dbDown()) return { results: null }; throw e; });
+    // Sin D1 (31-12): lo que se podía ver al armar el índice de recomendaciones (cada día, en Pages); no se recuerda
+    if (!results) { await fromIndex(c, missing.slice(k), out); break; }
     const found = new Map(results.map((r) => [keyOf(r), r]));
     for (const i of part) {
       const r = found.get(keyOf(i)) || { ok: 0, checked: 0, poster: null };
@@ -112,6 +117,15 @@ export async function statuses(c, items) {
     }
   }
   return out;
+}
+
+async function fromIndex(c, items, out) {
+  const ix = await recIndex(c, 4000).catch(() => null);
+  for (const i of items) {
+    const old = memo.get(keyOf(i));
+    const p = ix ? ix.pos.get(numOfKey(keyOf(i))) : undefined;
+    out.set(keyOf(i), old || { ok: p !== undefined && ix.flags[p] & 1 ? 1 : 0, checked: p === undefined ? 0 : 1, poster: null });
+  }
 }
 
 // Solo los verificados (catálogo, filas, búsqueda). Con disabled (Set de pool IDs) se ocultan además

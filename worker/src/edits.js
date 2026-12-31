@@ -19,7 +19,7 @@ const imgMemo = new Map(); // "type:id:kind" → { mime, bin, updated }
 // la memoria de 5 min de OTRAS instancias quedaba atrasada. Al guardar se anota una versión (state 'editsv') y cada
 // instancia la revisa como mucho cada 15 s (1 lectura de 1 fila): si cambió, vuelve a leer los cambios
 const CHECK_MS = 15 * 1000;
-async function all(c) {
+async function all(c, must = false) {
   const now = Date.now();
   if (memo && now - memo.at < TTL_MS) {
     if (now - memo.checked < CHECK_MS) return memo.map;
@@ -27,12 +27,22 @@ async function all(c) {
     memo.checked = now;
     if (String(v ?? '') === String(memo.v ?? '')) return memo.map;
   }
-  const [{ results }, v, ren] = await Promise.all([
-    c.db.prepare('SELECT type, id, name, overview, poster, background, logo, keyart, updated FROM title_edits').all().catch(() => ({ results: [] })),
-    c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value').catch(() => null),
-    // 12-12: series a las que les cambió la numeración de capítulos (epmap.js): van en /v1/edits (1 lectura más)
-    c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value').catch(() => null),
-  ]);
+  // 31-12: si la base falla NO se recuerda «no hay cambios» (las apps creían que los ~1.400 títulos cambiados habían vuelto a
+  // lo original y borraban sus fichas guardadas: Los Simpson no abría): sigue lo que se sabía y /v1/edits responde error
+  let got;
+  try {
+    got = await Promise.all([
+      c.db.prepare('SELECT type, id, name, overview, poster, background, logo, keyart, updated FROM title_edits').all(),
+      c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value'),
+      // 12-12: series a las que les cambió la numeración de capítulos (epmap.js): van en /v1/edits (1 lectura más)
+      c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value'),
+    ]);
+  } catch (e) {
+    if (memo) return memo.map;
+    if (must) throw e;
+    return new Map();
+  }
+  const [{ results }, v, ren] = got;
   let renumbered = {};
   try { renumbered = ren ? JSON.parse(ren) : {}; } catch { /* vacío */ }
   memo = { at: now, checked: now, v, map: new Map(results.map((r) => [r.id, r])), renumbered };
@@ -48,7 +58,7 @@ export async function editsVersion(c) {
 
 /** GET /v1/edits: qué títulos tienen cambios y cuándo (la app borra lo que tenga guardado de los que cambiaron). */
 export async function editsIndex(c) {
-  const map = await all(c);
+  const map = await all(c, true);
   const items = {};
   for (const r of map.values()) items[r.id] = r.updated;
   // Series renumeradas (12-12): la app borra su ficha guardada y, desde la 1.9.433, lo guardado para reproducirlas
