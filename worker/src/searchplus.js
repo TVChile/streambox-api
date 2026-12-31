@@ -221,7 +221,7 @@ export async function withMeaning(c, queries, results, topOf, disabled) {
   const ix = await recIndex(c, IX_WAIT);
   if (!ix) return results;
   // Lo que calza de verdad: ni muy lejos del que mejor calza ni casi nada (medido: los buenos tienen 0,31 o más)
-  const cut = Math.max(0.27, 0.45 * Math.max(...top.map((x) => x.m)));
+  const cut = Math.max(0.27, 0.45 * Math.max(...top.map((x) => x.m0 ?? x.m)));
   let list = top.filter((x) => x.m >= cut).map((x) => ix.pos.get(x.num)).filter((i) => i != null);
   if (!list.length) return results;
   const own = lead(ix, qs[0]), yes = own ? list.filter(own) : [];
@@ -248,7 +248,7 @@ export async function byTopic(c, req, pid, ticket, queries, results, disabled, t
   if (!ix || !top?.length) return null;
   const P = await scoresFor(c, req, pid, ticket, ix);
   const nameOf = (r) => Math.max(0, ...[r.title, ...(r._names ? String(r._names).split(' | ') : [])].filter(Boolean).map((n) => matchScore(qs, n)));
-  const cut = Math.max(0.3, 0.5 * Math.max(...top.map((x) => x.m)));
+  const cut = Math.max(0.3, 0.5 * Math.max(...top.map((x) => x.m0 ?? x.m)));
   const by = new Map(top.filter((x) => x.m >= cut).map((x) => [x.num, x.s]));
   const have = new Set(results.map((r) => numOfKey(`${r.type}:${r.id}`)));
   const more = await items(c, ix, [...by.keys()].filter((n) => !have.has(n)).map((n) => ix.pos.get(n)).filter((i) => i != null), disabled);

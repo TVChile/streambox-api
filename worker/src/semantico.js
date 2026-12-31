@@ -123,7 +123,8 @@ export async function queryOf(c, q0) {
   const [big, ...got] = await Promise.all([Promise.race([modelVector(c, q), late]), ...need.map((s) => recFile(c, `w/${String(s).padStart(2, '0')}.bin`, parseWords))]);
   if (got.some((x) => !x)) return null;
   const by = new Map(need.map((s, i) => [s, got[i]]));
-  const out = { ai: !!big, v: big || textVector(q, (w) => by.get(shard(w))?.get(w)), roots: [...new Set(stems(words.join(' ')))].map((r) => by.get(wordShard(r))?.titles(r) || null) };
+  const names = [...new Set(stems(words.join(' ')))];
+  const out = { names, ai: !!big, v: big || textVector(q, (w) => by.get(shard(w))?.get(w)), roots: names.map((r) => by.get(wordShard(r))?.titles(r) || null) };
   if (qMemo.size > 200) qMemo.delete(qMemo.keys().next().value);
   qMemo.set(key, out);
   return out;
@@ -166,12 +167,41 @@ export async function meaningOf(c, q) {
 }
 // Lo leído con la tabla de palabras: menos su centro (lo del modelo ya viene así)
 const centered = (sem, x) => (x.ai ? x.v : x.v.map((y, d) => y - sem.cw[d]));
+// CÓMO LO DIRÍA LA GENTE (30-12): frases escritas a mano para lo más conocido («un barco enorme choca con un iceberg y se
+// hunde» → Titanic; scripts/rec-datos/frases.txt → rec/frases.json). Así funciona aunque se acabe el cupo del modelo grande.
+// Devuelve posición → 0 a 1: cuánto se parecen lo escrito y su mejor frase (raíces en común, las raras pesan más)
+async function saidLike(c, sem, names) {
+  const F = await recFile(c, 'frases.json', (buf) => { const h = JSON.parse(new TextDecoder().decode(buf)); return { idf: h.idf, list: h.list.map(([num, t]) => { const r = t.split(' '); return [num, r, r.reduce((x, w) => x + (h.idf[w] || 6) ** 2, 0)]; }) }; });
+  const out = new Map();
+  if (!F || !names?.length) return out;
+  const Q = new Set(names), q2 = names.reduce((x, w) => x + (F.idf[w] || 6) ** 2, 0);
+  for (const [num, r, r2] of F.list) {
+    let same = 0;
+    for (const w of r) if (Q.has(w)) same += (F.idf[w] || 6) ** 2;
+    const v = same / Math.sqrt(q2 * r2);
+    if (v < 0.4) continue;
+    const i = sem.pos.get(num);
+    if (i != null && v > (out.get(i) || 0)) out.set(i, v);
+  }
+  return out;
+}
 // Los títulos que mejor calzan con lo escrito: [{ num, s, m }] (num = número de IMDb × 2 + 1 si es serie; m = cuánto calza
 // sin contar lo conocido que es). type: solo ese tipo; known: cuánto pesa lo conocido; cap: tope a cuánto suma calzar
 export async function semanticTop(c, q, { type, limit = 40, known = 0.45, cap = 9 } = {}) {
   const [sem, x] = await prepare(c, q);
   if (!sem || !x?.v) return [];
-  const v = centered(sem, x);
-  return sem.core.top(v, wordMatch(sem, x.roots), { kind: type ? (type === 'series' ? 1 : 0) : 2, cap, known, limit });
+  const v = centered(sem, x), kind = type ? (type === 'series' ? 1 : 0) : 2;
+  // Las frases primero: entre top y match no se puede esperar nada (otra búsqueda usaría la misma memoria del núcleo)
+  const said = await saidLike(c, sem, x.names);
+  const top = sem.core.top(v, wordMatch(sem, x.roots), { kind, cap, known, limit });
+  if (!said.size) return top;
+  const by = new Map(top.map((t) => [t.num, t]));
+  for (const [i, w] of said) {
+    const num = sem.ids[i];
+    if (!(sem.flags[i] & 1) || (kind < 2 && (num & 1) !== kind)) continue;
+    const m0 = sem.core.match(i), m = m0 + 0.6 * w;
+    by.set(num, { num, m, m0, s: Math.min(m, cap + 0.6 * w) + (known * sem.votes[i]) / 255 });
+  }
+  return [...by.values()].sort((a, b) => b.s - a.s).slice(0, limit);
 }
 export const keyOfNum = (n) => `${n & 1 ? 'series' : 'movie'}:tt${String(n >>> 1).padStart(7, '0')}`;

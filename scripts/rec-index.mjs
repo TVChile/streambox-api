@@ -251,7 +251,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   const semb = bundle({ v: 1, at: head.at, n: N, s: S }, { ids, sid, spos, v: V8, flags, votes, cw });
   // Para leer lo escrito con el modelo grande (semantico.js, modelVector): su centro (1.024) y sus 128 ejes
   const proj = bundle({ v: 1 }, { mu: pj.subarray(0, 1024), p: pj.subarray(1024, 1024 + 1024 * S), cm: pj.subarray(1024 + 1024 * S + S) });
-  return { core, proj, sem: semb, shards: wordShards(words, rows, ids, told), info: { at: head.at, titulos: N, visibles: M, conGusto: cf, nuevos: fresh, temas: themes.length, kb: [core.length >> 10, semb.length >> 10], s: (Date.now() - t0) / 1000 | 0 }, rows, sims, simw, idx };
+  return { core, proj, sem: semb, said: saidFile(datos, rows, told), shards: wordShards(words, rows, ids, told), info: { at: head.at, titulos: N, visibles: M, conGusto: cf, nuevos: fresh, temas: themes.length, kb: [core.length >> 10, semb.length >> 10], s: (Date.now() - t0) / 1000 | 0 }, rows, sims, simw, idx };
 }
 
 const len = (A, i, d) => { let s = 0; for (let q = i * d; q < i * d + d; q++) s += A[q] * A[q]; return Math.sqrt(s) || 1; };
@@ -358,6 +358,20 @@ function wordShards(words, rows, ids, told) {
   });
 }
 
+// Cómo lo diría la gente (scripts/rec-datos/frases.txt, a mano: «0120338 un barco enorme choca con un iceberg / …», con una s
+// si es serie): las raíces de cada frase y cuánto dice cada raíz (las que traen pocos títulos dicen más)
+function saidFile(datos, rows, told) {
+  const list = [];
+  for (const l of readFileSync(`${datos}frases.txt`, 'utf8').split('\n')) {
+    const x = /^(\d{7,8})(s?) (.+)$/.exec(l.trim());
+    if (x) for (const t of x[3].split(' / ')) { const r = [...new Set(stems(t))]; if (r.length) list.push([Number(x[1]) * 2 + (x[2] ? 1 : 0), r.join(' ')]); }
+  }
+  const use = new Set(list.flatMap((x) => x[1].split(' '))), df = new Map();
+  for (const r of rows) for (const w of new Set(stems(`${docOf(r).split(' Con ')[0]} ${(told[`${r.t}:${r.id}`] || '').replaceAll('|', ' ')}`))) if (use.has(w)) df.set(w, (df.get(w) || 0) + 1);
+  const idf = Object.fromEntries([...use].map((w) => [w, Math.round(100 * Math.min(6, Math.log(1 + (rows.length + 0.5) / ((df.get(w) || 0) + 0.5)))) / 100]));
+  return Buffer.from(JSON.stringify({ idf, list }));
+}
+
 // Huella de lo que arma el índice (datos y este archivo): si cambia, se arma de nuevo aunque el guardado sea de hoy
 export function recSig() {
   const h = createHash('sha1');
@@ -376,7 +390,7 @@ export async function buildRecIndex(out, saved, base, key) {
   const r = await build(rows, ratings);
   const dir = `${out}/rec`;
   rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
-  writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj);
+  writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj); writeFileSync(`${dir}/frases.json`, r.said);
   r.shards.forEach((b, i) => writeFileSync(`${dir}/w/${String(i).padStart(2, '0')}.bin`, b));
   writeFileSync(infoF, JSON.stringify({ ...r.info, sig: recSig() }));
   console.log('[rec]', JSON.stringify(r.info));

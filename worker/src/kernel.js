@@ -71,6 +71,7 @@ export function matcher(h, d) {
   const bm = room(Float32Array, n), idx = room(Uint16Array, 128), S = room(Float32Array, 128), C = room(Float32Array, 128);
   return {
     dot: e.dot,
+    match: (i) => e.out.v[i] / 400 + 0.3 * bm.v[i], // cuánto calza uno, justo después de `top`
     top(v, words, { kind = 2, cap = 9, known = 0.45, limit = 40 }) {
       e.dot(v); bm.v.set(words);
       const k = x.semtop(n, e.out.at, bm.at, M.votes, M.flags, M.kinds, kind, cap, known, Math.min(limit, 128), idx.at, S.at, C.at);

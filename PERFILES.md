@@ -277,6 +277,9 @@ comando que trae arriba.
   significado (sinopsis y etiquetas de la gente), las palabras por su raíz (BM25) y lo conocido que es. Entiende palabras de
   aquí (`LOCAL`: chanchito, polola, auto, arrancarse). Lo escrito lo lee el modelo grande de Workers AI si hay cupo y contesta
   en 0,45 s; si no, la tabla de palabras: nunca depende del cupo;
+- **cómo lo diría la gente** (`saidLike`): ~380 de los títulos más conocidos llevan frases escritas a mano («un barco enorme que se
+  hunde» → Titanic; `scripts/rec-datos/frases.txt` → `rec/frases.json`, 33 KB). Lo escrito que se parece a una sube ese título. Para
+  sumar otra: agregarla al archivo (el índice se rearma solo al publicar);
 - **un género y de qué trata** (`lead`): «documentales de animales», «comedias con perros», «película coreana de zombies»: primero lo
   que cumple el género, el país o la década y trata de eso; el género tiene que ir adelante («una niña poseída» no pide
   películas de niños);
@@ -293,12 +296,13 @@ contra 0,09. El método anterior (géneros + sugerencias de TMDB) daba 0,10 con 
 de qué tratan, 0,13; por conocidas, 0,12 (entre 30: 0,37 / 0,25 / 0,24). Por eso se sumó Amazon.
 
 **Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
-palabras): la película que era sale primera en 26 y entre las 10 primeras en 40; antes no se podía buscar así.
+palabras, sin Workers AI): la película que era sale primera en 24 y entre las 10 primeras en 39; con las frases escritas a mano,
+40 y 45 (esa medida es optimista: quien escribió las frases conocía las descripciones). De 16 descripciones nuevas, 15 primeras.
 
 **Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
 le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad), con cuánto puso cada parte del
-puntaje (`partes`) y `&w={"casa":0}` para probar otros pesos sin publicar. 30-12, 98 casos: series, de lugar 327 a ~60 al sumar
-los otros hogares (por popularidad, 174); películas, ~140 (por popularidad, 444).
+puntaje (`partes`) y `&w={"casa":0}` para probar otros pesos sin publicar. 30-12, 98 casos: (31-12, ya publicado): series, de lugar 277 a 95 al
+sumar los otros hogares (por popularidad, 157) y entre las 50 primeras el 39 % (sin eso, 17 %); películas, 171 (por popularidad, 444).
 
 ### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
 

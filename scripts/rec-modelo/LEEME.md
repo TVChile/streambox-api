@@ -14,6 +14,7 @@ solo con la tabla de palabras. Conviene rehacerlo cada varios meses (o si el cat
 | `proj.bin` | Cómo pasar lo que lee el modelo grande (1.024 números) a los 128, y el centro de lo que se escribe |
 | `etiquetas.json.gz` | Las etiquetas que la gente les puso a 8.800 películas en MovieLens, en español: temas y palabras para buscar |
 | `cinemeta.json.gz` | Sinopsis (en español), géneros, duración y reparto de Cinemeta para los que aún no tienen ficha en la API |
+| `frases.txt` | Cómo describiría la gente los títulos más conocidos, escrito a mano: «id de IMDb[s] frase / frase» (s = serie). Se puede editar directo |
 
 Pasos: `ml1.py` y `ease.py` (matriz de MovieLens) → `gustos.py` (parecidos de MovieLens) → `amazon/`
 (`meta.py`, `map.py`, `ui.py`, `GA=2.3 joint.py final`: películas y series en un solo espacio, ~3 min) → `docs.mjs` (texto de cada título) →
