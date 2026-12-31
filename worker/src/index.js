@@ -137,6 +137,23 @@ function tagged(req, text, maxAge, etag = etagOf(text)) {
   return new Response(text, { status: 200, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
+// El último inicio bueno de todos, publicado en la web (scripts/home-snapshot.mjs), para cuando D1 no responde (31-12).
+// No trae lo del perfil: vuelve solo con la base. 1 subpetición a Pages cada 10 min por instancia, 0 D1
+const HOME_COPY = 'https://tvchile.pages.dev/home/home3.json';
+let homeCopyMemo = null; // { at, rows }
+async function homeCopy(req, v3) {
+  if (!homeCopyMemo || Date.now() - homeCopyMemo.at > 10 * 60 * 1000) {
+    try {
+      const r = await fetch(HOME_COPY, { signal: AbortSignal.timeout(6000) });
+      const rows = r.ok ? (await r.json()).rows : null; // sin copia, Pages responde su página HTML: falla aquí
+      if (rows?.length >= 8) homeCopyMemo = { at: Date.now(), rows };
+    } catch (e) { console.error('[inicio] copia', e.message); }
+  }
+  if (!homeCopyMemo) return fail(503, 'db', 'La base descansa: sigue con el inicio guardado');
+  // Los que piden una versión anterior no conocen la portada del día sin nombre
+  return tagged(req, JSON.stringify({ rows: v3 ? homeCopyMemo.rows : homeCopyMemo.rows.filter((r) => r.title) }), 0);
+}
+
 function context(env, ctx) {
   const cfg = getConfig(env);
   const db = guarded(env.DB); // 31-12: sin lecturas de D1 la API sigue andando (dbguard.js)
@@ -628,8 +645,9 @@ async function route(req, c) {
       return personalHome(c, prof.id, s, ver, memo.rows, memo.etag, disabled, { name: prof.house || prof.isDevice ? '' : prof.name, v3 }).catch((e) => { console.error('[perfil]', e.message); return null; });
     };
     const hit = homeMemo.get(memoKey);
-    // Sin D1 (31-12) saldría un inicio con dos filas y la app lo guardaría encima del suyo: con un error sigue con el que tiene
-    if (dbDown()) return fail(503, 'db', 'La base descansa: sigue con el inicio guardado');
+    // Sin D1 (31-12) saldría un inicio con dos filas y la app lo guardaría encima del suyo (pasó esa madrugada: «solo
+    // aparecen esas filas»): va la copia completa publicada en la web; sin copia, un error y la app sigue con el que tiene
+    if (dbDown()) return homeCopy(req, v3);
     if (hit && Date.now() - hit.at < HOME_MEMO_MS) {
       const own = await personal(hit);
       return own ? tagged(req, own.text, 0, own.etag) : tagged(req, hit.text, 300, hit.etag);
@@ -655,7 +673,7 @@ async function route(req, c) {
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
     const text = JSON.stringify({ rows: out });
-    if (dbDown()) return fail(503, 'db', 'La base descansa: sigue con el inicio guardado');
+    if (dbDown()) return homeCopy(req, v3);
     const memo = { text, etag: etagOf(text), at: Date.now(), rows: out };
     if (homeMemo.size > 16) homeMemo.clear();
     homeMemo.set(memoKey, memo);
