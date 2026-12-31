@@ -425,6 +425,25 @@ function saidFile(datos, rows, told) {
   return Buffer.from(JSON.stringify({ idf, list }));
 }
 
+// Copia del buscador para cuando D1 no responde (31-12, worker/src/search.js: offlineQuery): lo que se puede ver, de lo
+// más conocido a lo menos (rows ya viene así), con nombres, personas y etiquetas normalizados como en search_fts.
+// Dos textos (una línea por título) para que el Worker lo lea de una vez y busque con indexOf
+export function searchCopy(rows) {
+  const year = new Date().getFullYear();
+  const clean = (s) => String(s || '').replace(/[\t\n\r]+/g, ' ');
+  const field = (list) => list.filter(Boolean).map((x) => normalize(String(x))).filter(Boolean).join(' | ');
+  const hay = [], meta = [];
+  for (const r of rows) {
+    if (r.ok !== 1 || r.y > year || !/^tt\d+$/.test(r.id)) continue;
+    const names = r.names ? clean(r.names) : field([r.n, r.dt]);
+    const people = field([...String(r.people || '').split(' | '), ...(r.cast || []), ...(r.dir || [])]);
+    const tags = r.tags ? clean(r.tags) : field(r.g || []);
+    hay.push(`${names}\t${people}\t${tags}`);
+    meta.push(`${r.t}\t${r.id}\t${clean(r.n || r.dt)}\t${r.y || ''}\t${r.pop || 0}`);
+  }
+  return JSON.stringify({ at: Date.now(), hay: hay.join('\n'), meta: meta.join('\n') });
+}
+
 // Huella de lo que arma el índice (datos y este archivo): si cambia, se arma de nuevo aunque el guardado sea de hoy
 export function recSig() {
   const h = createHash('sha1');
@@ -445,6 +464,7 @@ export async function buildRecIndex(out, saved, base, key) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
   writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj); writeFileSync(`${dir}/frases.json`, r.said);
   r.shards.forEach((b, i) => writeFileSync(`${dir}/w/${String(i).padStart(2, '0')}.bin`, b));
+  writeFileSync(`${dir}/buscar.json`, searchCopy(r.rows));
   writeFileSync(infoF, JSON.stringify({ ...r.info, sig: recSig() }));
   console.log('[rec]', JSON.stringify(r.info));
 }
