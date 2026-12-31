@@ -664,6 +664,13 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       Promise.all([p, noMine]).then(([v, ok]) => { if (ok) for (const x of of(v)) if (x?.pool && !seen.miss.has(x.pool.id) && !disabled?.has(x.pool.id)) onEarly({ source: x.pool.name, sourceId: x.pool.id, [key]: x[{ netmirror: 'nmExtract', gnula: 'gnExtract', vidrift: 'vrExtract', cinecalidad: 'ccExtract', hoster: 'hsExtract' }[key]] }); }).catch(() => {});
       return p;
     };
+    // 31-12 (el usuario: «que cargue prácticamente instantáneo»): Mi fuente va siempre primera (REGLA 5), así que apenas se
+    // sabe que tiene el título se adelanta su video, sin esperar a las demás (medido: 0,45 s contra 1,2–1,4). La app lo comprueba
+    // desde la casa; las demás opciones llegan igual al final, por si falla. 0 lecturas ni subpeticiones nuevas
+    if (onEarly && round === 0 && attempt === 0 && minePromise) minePromise.then((l) => {
+      const m = rank(l, codecs, maxq, kbps, uhd, web, type).filter(isUsable)[0];
+      if (m) onEarly({ mine: true, source: m.pool.name, sourceId: m.pool.id, url: m.check?.finalUrl || m.stream.url, contentType: m.check?.contentType || null, headers: m.headers || null, telegram: m.tgExtract || null });
+    }).catch(() => {});
     early(ccPromise, 'cinecalidad', (l) => l);
     early(hsPromise, 'hoster', (l) => l.filter((s) => s.hsExtract && !needsNewer(s, hs)));
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([

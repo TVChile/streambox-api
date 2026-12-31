@@ -781,7 +781,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("sourceId", sb.optString("sourceId")).put("attempt", attempt).put("remaining", (total - attempt - 1).coerceAtLeast(0))
         else {
             val tA = SystemClock.elapsedRealtime()
-            val (code, body) = try { httpGet(apiUrl("play") + q) } finally { tApiMs += SystemClock.elapsedRealtime() - tA }
+            // 31-12: sin nada preparado, la respuesta se lee por partes: lo que la API adelanta se va sacando ya (askInParts)
+            val inParts = attempt == 0 && !freshPass && forcedSource == null && prepDead?.first != item
+            val got = try { if (inParts) askInParts(apiUrl("play") + q + "&stream=1") else httpGet(apiUrl("play") + q) } finally { tApiMs += SystemClock.elapsedRealtime() - tA }
+            if (got == null) { // ganó una adelantada (Mi fuente o NetMirror): si falla, next() empieza con la API
+                fromPrep = true; tVia = "adelantada"
+                return earlyWin!!.let { w -> pendingSource = w.source; pendingSourceId = w.sourceId; latinoHint = w.link?.latino; w.link }
+            }
+            val (code, body) = got
             fillStage(0.15f)
             if (!fromPrep) tVia = "api"
             val j = JSONObject(body)
@@ -992,6 +999,52 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         return Link(url, hls, headers, if (extract != null) DESKTOP_UA else UA, player)
     }
 
+    // ---------- Sin nada preparado: la API por partes (31-12, el usuario: «que cargue prácticamente instantáneo») ----------
+    // La API sabe en ~0,4 s que el título es de Mi fuente o cómo sacarlo de NetMirror, GnulaHD, VidRift…, pero respondía recién con
+    // TODO armado (1,2–1,7 s) y ahí partía la carrera. Ahora manda cada una apenas la sabe (stream=1) y se van sacando mientras
+    // llega el resto; la carrera usa lo ya empezado (startRun). Si es de Mi fuente (va siempre primera, REGLA 5) o NetMirror (la
+    // que sigue) y ya está lista, se reproduce sin esperar nada más. Ninguna otra gana antes: la prioridad no cambia
+    private val earlyRuns = java.util.concurrent.ConcurrentHashMap<String, RaceRun>()
+    @Volatile private var earlyWin: RaceRun? = null
+
+    private fun earlyKey(e: JSONObject): String? = when {
+        e.optString("sourceId") == "mifuente" -> if (e.optJSONObject("telegram") != null) "tg" else e.optString("url").substringBefore('?').ifEmpty { null }
+        e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null || e.optJSONObject("vidrift") != null -> e.optString("sourceId").ifEmpty { null }
+        // Los que pueden necesitar la ventana escondida esperan su turno en la carrera
+        else -> e.optJSONObject("hoster")?.takeIf { it.optString("host") !in setOf("filemoon", "voe", "vidhide") }?.let { it.optString("host") + ":" + it.optString("code") }
+    }
+
+    /** La respuesta del play (código y cuerpo), o null si antes quedó lista una adelantada que va primera (`earlyWin`). */
+    private fun askInParts(url: String): Pair<Int, String>? {
+        earlyRuns.clear(); earlyWin = null
+        val item = itemKey()
+        val pinned = SourceMemory.pinned(this, showKey()) != null
+        val answer = java.util.concurrent.atomic.AtomicReference<Result<Pair<Int, String>>>()
+        BgThread {
+            answer.set(runCatching {
+                val rq = okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()
+                httpClient.newCall(rq).execute().use { r ->
+                    var last = ""
+                    r.body()?.charStream()?.buffered()?.forEachLine { l ->
+                        val e = if (l.startsWith("{\"early\"")) runCatching { JSONObject(l).getJSONObject("early") }.getOrNull() else null
+                        if (e == null) { if (l.isNotBlank()) last += l }
+                        else if (earlyWin == null && itemKey() == item) earlyKey(e)?.takeIf { e.optString("sourceId") !in sessionSkip }?.let { k -> if (!earlyRuns.containsKey(k)) earlyRuns[k] = startRun(e) }
+                    }
+                    val j = if (r.code() == 200) runCatching { JSONObject(last) }.getOrNull() else null
+                    if (earlyWin != null) j?.takeIf { !it.has("error") }?.let { full -> ui.post { if (itemKey() == item) { planCandidate = full; noteSources(full) } } }
+                    (if (j?.has("error") == true) 503 else r.code()) to last.ifEmpty { "{}" }
+                }
+            })
+        }.start()
+        while (true) {
+            if (!pinned) earlyRuns.values.firstOrNull { r -> r.done && r.link != null && (r.entry.optBoolean("mine") || r.entry.optJSONObject("netmirror") != null) && !SlowHosts.isSlowUrl(r.link!!.url) }
+                ?.let { earlyWin = it; return null }
+            answer.get()?.let { return it.getOrThrow() }
+            if (isFinishing) throw IOException("cerrada")
+            Thread.sleep(20)
+        }
+    }
+
     // Título y episodio para la memoria de fuentes: la película o la serie, y el episodio aparte
     private fun showKey() = req.optString("path")
     private fun itemKey() = showKey() + (if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else "")
@@ -1107,6 +1160,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     }
 
     private fun startRun(e: JSONObject): RaceRun {
+        // 31-12: ya partió con lo que adelantó la API (el número de intento es el de la respuesta entera)
+        if (e.has("attempt")) earlyKey(e)?.let { earlyRuns.remove(it) }?.let { r -> r.entry.put("attempt", e.optInt("attempt")); return r }
         val run = RaceRun(e)
         BgThread {
             run.link = try { resolveEntry(e, run) } catch (_: Throwable) { unsure = true; extractFailed = true; null }
@@ -1501,7 +1556,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         speedUrl = if (vod && l.url.startsWith("http")) l.url else null
         abrState = FastAbr.State().also { it.startFirst = !(again && keptBps > 0) }
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
-        if (aside == null) { readAhead?.stop(); FileParts.clearAll() } // lo que venía en camino del video anterior no le quita internet a este
+        if (aside == null) { readAhead?.stop(); FileParts.clearAll(l.url) } // lo que venía en camino del video anterior no le quita internet a este
         if (aside == null) VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
@@ -1548,6 +1603,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (l.torrent == null) BgThread { Torrent.release() }.start()
         if (l.telegram == null) Telegram.release() // otra fuente: lo bajado de Telegram se borra
         val torrent = l.torrent
+        // 31-12: un archivo sigue con las partes que ya bajó la ficha, ahora a toda marcha; retomando a mitad, del comienzo solo la cabecera
+        if (aside == null && vod && !l.hls && !quiet && l.drm == null && ParallelFileDataSource.shares(l.url, l.headers))
+            FileParts.of(l.url, l.ua, l.headers).go(at > 1_000, VideoStart.headOnDisk(this, l.url))
         val http = OkDataSource.Factory()
             .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)

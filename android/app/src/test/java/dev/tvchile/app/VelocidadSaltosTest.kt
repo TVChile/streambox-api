@@ -238,6 +238,6 @@ class VelocidadSaltosTest {
         val got = readAll(0)
         assertArrayEquals(body, got)
         assertTrue(ParallelFileDataSource.isSerial("127.0.0.1"))
-        assertFalse("no se bajó el archivo entero de más (${requests.get()} pedidos)", requests.get() > 2)
+        assertFalse("no se bajó el archivo entero de más (${requests.get()} pedidos)", requests.get() > 7) // 31-12: el arranque pide varias partes a la vez; sin rangos se cortan en la cabecera, sin leerlas
     }
 }

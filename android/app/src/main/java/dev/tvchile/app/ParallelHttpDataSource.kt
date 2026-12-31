@@ -812,6 +812,9 @@ class ParallelFileDataSource(
     companion object {
         private val serial: MutableSet<String> = ConcurrentHashMap.newKeySet()
         fun isSerial(host: String?) = host != null && host in serial
+        /** ¿Este archivo se baja por partes compartidas (FileParts)? Entonces lo que baja la ficha le sirve al reproductor tal cual. */
+        fun shares(url: String, headers: Map<String, String>): Boolean = Uri.parse(url).host.let { h ->
+            url.startsWith("http") && !isSerial(h) && !ParallelHttpDataSource.isCrowdShy(headers) && HostGate.limit(h) > 2 }
         @androidx.annotation.VisibleForTesting internal fun forget() = serial.clear()
     }
 
@@ -825,8 +828,7 @@ class ParallelFileDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val host = dataSpec.uri.host
         val len = dataSpec.length
-        if (dataSpec.uri.scheme?.startsWith("http") != true || isSerial(host) || ParallelHttpDataSource.isCrowdShy(headers) ||
-            HostGate.limit(host) <= 2) return openSerial(dataSpec)
+        if (!shares(dataSpec.uri.toString(), headers)) return openSerial(dataSpec)
         val fp = FileParts.of(dataSpec.uri.toString(), ua, headers)
         spec = dataSpec
         val total = try { fp.open(dataSpec) } catch (e: ParallelHttpDataSource.Companion.RangeIgnored) { -1L }
@@ -887,7 +889,7 @@ internal class FileParts private constructor(private val url: String, private va
         private const val QUICK = 256L shl 10 // lo primero que se necesita tras abrir, si la parte es más grande
         private const val BEHIND = 2 // partes ya leídas que se dejan (el lector de MP4 a veces vuelve un poco atrás)
         private const val IDLE_MS = 10_000L
-        private const val KEEP = 2
+        private const val KEEP = 3
         private val all = LinkedHashMap<String, FileParts>()
         fun of(url: String, ua: String, headers: Map<String, String>): FileParts = synchronized(all) {
             (all.remove(url) ?: FileParts(url, ua, headers)).also { fp ->
@@ -897,8 +899,30 @@ internal class FileParts private constructor(private val url: String, private va
             }
         }
         fun drop(fp: FileParts) { synchronized(all) { all.entries.removeAll { it.value === fp } }; fp.clear() }
-        /** Se salió del reproductor o se cambió de video: lo que venía en camino se corta. */
-        fun clearAll() { synchronized(all) { all.values.toList().also { all.clear() } }.forEach { it.clear() } }
+        /** Se salió del reproductor o se cambió de video: lo que venía en camino se corta. [except]: el que se va a ver ahora (lo que
+         *  ya bajó la ficha se aprovecha; 31-12: antes se tiraba al tocar Reproducir). */
+        fun clearAll(except: String? = null) { synchronized(all) { all.filterKeys { it != except }.also { all.keys.removeAll(it.keys) }.values.toList() }.forEach { it.clear() } }
+
+        /** Dónde está el índice del archivo, que el reproductor lee antes de mostrar nada: [desde, hasta) o null si no se sabe.
+         *  MP4: la caja `moov`; MKV: lo que el SeekHead dice que está después del video (`Cues`, pistas). [b] = el comienzo */
+        internal fun indexAt(b: ByteArray, total: Long): Pair<Long, Long>? = runCatching {
+            if (b.size >= 4 && (b[0].toInt() and 0xFF) == 0x1A && (b[1].toInt() and 0xFF) == 0x45)
+                return@runCatching MkvTracksFix.tailStart(b)?.takeIf { it < total }?.let { it to total }
+            fun u32(o: Int): Long { var v = 0L; for (i in 0 until 4) v = (v shl 8) or (b[o + i].toLong() and 0xFF); return v }
+            var pos = 0L
+            while (pos + 16 <= b.size) {
+                val o = pos.toInt()
+                val type = String(b, o + 4, 4, Charsets.ISO_8859_1)
+                var size = u32(o)
+                if (size == 1L) size = (u32(o + 8) shl 32) or u32(o + 12)
+                if (size == 0L) size = total - pos
+                if (size < 8 || type.any { it.code !in 32..126 }) return@runCatching null
+                if (type == "moov") return@runCatching pos to minOf(total, pos + size)
+                if (type == "mdat") return@runCatching (pos + size).takeIf { it < total }?.let { it to total }
+                pos += size
+            }
+            null
+        }.getOrNull()
 
         private val IA = Regex("""^ia([68])(\d{5}\..+\.archive\.org)$""")
         @androidx.annotation.VisibleForTesting @Volatile internal var testTwin: ((String) -> String?)? = null
@@ -925,6 +949,52 @@ internal class FileParts private constructor(private val url: String, private va
     private val rates = ConcurrentHashMap<String, DoubleArray>()
     private val parts = HashMap<Long, Future<ByteArray>>() // número de parte → sus bytes (con candado de esta clase)
     @Volatile private var usedAt = 0L
+
+    // ---------- Partir antes (31-12, el usuario: «que cargue prácticamente instantáneo») ----------
+    // «Ana de las tejas verdes» (mp4upload) tardó 14 s desde el enlace hasta la imagen. Casi todo MP4/MKV trae su índice al FINAL:
+    // el reproductor leía el comienzo, iba al final (y ahí se cortaba lo que venía bajando del comienzo), volvía y lo pedía de
+    // nuevo: tres esperas al servidor, una detrás de otra. Ahora, apenas llegan los primeros bytes se sabe dónde está el índice y
+    // se pide A LA VEZ que el comienzo; y el comienzo, el índice y el punto donde se retoma quedan fijos (`pins`) hasta que el
+    // video ya anda. Mismos bytes que antes (menos: nada se pide dos veces)
+    private val pins = HashSet<Long>() // con candado de `parts`
+    /** Cuántas partes por delante como mucho (la ficha, mientras espera sus imágenes: 2). El reproductor lo quita. */
+    @Volatile var cap = Int.MAX_VALUE
+    /** Hasta dónde se pide (la ficha: lo que va a guardar y nada más). El reproductor lo quita. */
+    @Volatile var until = Long.MAX_VALUE
+    /** Se parte a mitad del video («Continuar viendo»): del comienzo solo hace falta la cabecera. */
+    @Volatile var resume = false
+    /** Tamaño del archivo (-1 si todavía no se sabe). */
+    val size get() = total
+
+    /** Se tocó Reproducir: desde ahora a toda marcha. [onDisk]: hasta dónde está el comienzo en el disco (eso no se pide otra vez). */
+    fun go(resume: Boolean, onDisk: Long) {
+        cap = Int.MAX_VALUE; until = Long.MAX_VALUE; this.resume = resume
+        if (total <= 0 || resume) return
+        synchronized(parts) {
+            for (k in onDisk / part until minOf(window.toLong(), (total - 1) / part + 1)) {
+                pins.add(k)
+                if (parts[k]?.isCancelled != false) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
+            }
+        }
+    }
+    private val first = java.util.concurrent.locks.ReentrantLock()
+    private fun ahead(at: Long) = if (resume && at == 0L) 1 else minOf(window, cap.coerceAtLeast(1))
+
+    /** Deja pedido y fijo este tramo (el punto donde se retoma). */
+    fun pin(from: Long, to: Long) {
+        if (total <= 0 || from >= total) return
+        synchronized(parts) {
+            for (k in from / part..minOf(from / part + 15, (minOf(to, total) - 1) / part)) {
+                pins.add(k)
+                if (parts[k]?.isCancelled != false) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
+            }
+        }
+    }
+
+    private fun pinStart(bytes: ByteArray) {
+        synchronized(parts) { for (k in 0 until ahead(0)) pins.add(k.toLong()) }
+        indexAt(bytes, total)?.let { (a, b) -> pin(a, minOf(b, a + (8L shl 20))) }
+    }
 
     private fun nowMs() = System.nanoTime() / 1_000_000
     private fun key(s: DataSpec) = s.uri.host + ":" + s.uri.port
@@ -966,9 +1036,38 @@ internal class FileParts private constructor(private val url: String, private va
     /** Deja pedidas las partes desde donde se abre y devuelve el tamaño del archivo (-1 si no se sabe). */
     fun open(s: DataSpec): Long {
         usedAt = nowMs()
+        if (total > 0) return openAt(s)
+        // La primera vez, de a uno: si la ficha y el reproductor lo abren a la vez, el segundo espera y usa lo del primero
+        try { first.lockInterruptibly() } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
+        try { return openAt(s) } finally { first.unlock() }
+    }
+
+    private fun openAt(s: DataSpec): Long {
         val i = s.position / part
         val s0 = s.position
-        if (total <= 0 && twin == null && part > QUICK) {
+        if (total <= 0 && twin == null && part > QUICK && s0 == 0L) {
+            // El comienzo de un archivo: los primeros 256 KB (dicen el tamaño y dónde está el índice) y, a la vez, lo que sigue
+            val hf = FutureTask(Callable { ParallelHttpDataSource.filePart(main, ua, headers, 0, QUICK - 1) })
+            val many = !HostGate.limited(main.uri.host)
+            synchronized(parts) {
+                if (many) for (k in 1L until minOf(4, ahead(0))) if (parts[k] == null) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
+                parts[0] = ParallelHttpDataSource.wideRun(0) {
+                    val rest = if (many) ParallelHttpDataSource.filePart(main, ua, headers, QUICK, part - 1).first else null
+                    val h = hf.get().first
+                    if (h.size < QUICK) h else h + (rest ?: ParallelHttpDataSource.filePart(main, ua, headers, QUICK, part - 1).first)
+                }
+            }
+            val (bytes, size, last) = try { hf.run(); hf.get() } catch (e: Exception) {
+                clear()
+                if (e is InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
+                throw (e as? ExecutionException)?.cause ?: e
+            }
+            if (size <= 0) { clear(); return -1 }
+            if (last != null && last != url) main = DataSpec(Uri.parse(last))
+            total = size
+            head = Head(0, bytes.size.toLong(), FutureTask(Callable { bytes }).also { it.run() })
+            pinStart(bytes)
+        } else if (total <= 0 && twin == null && part > QUICK) {
             // La primera vez: solo el comienzo de lo que se necesita (de aquí salen el tamaño y la dirección final)
             val (bytes, size, last) = ParallelHttpDataSource.filePart(main, ua, headers, s0, s0 + QUICK - 1)
             if (size <= 0) return -1
@@ -999,21 +1098,22 @@ internal class FileParts private constructor(private val url: String, private va
             }
             total = size
             synchronized(parts) { parts[i] = FutureTask(Callable { bytes }).also { it.run() } }
+            if (i == 0L) pinStart(bytes)
         }
-        fill(i, moved = true)
+        fill(i)
         return total
     }
 
-    private fun fill(at: Long, moved: Boolean = false) {
+    private fun fill(at: Long) {
         val last = (total - 1) / part
         synchronized(parts) {
             val it = parts.entries.iterator()
             while (it.hasNext()) {
                 val (k, f) = it.next()
                 // Lo ya visto se suelta; y tras un salto, lo que quedó lejos (nunca lo de más adelante de la misma ventana)
-                if (k < at - BEHIND || k > at + window) { f.cancel(true); it.remove() }
+                if ((k < at - BEHIND || k > at + window) && k !in pins) { f.cancel(true); it.remove() }
             }
-            for (k in at..minOf(last, at + window - 1)) if (parts[k] == null) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
+            for (k in at..minOf(last, at + ahead(at) - 1, maxOf(at, (until - 1) / part))) if (parts[k] == null) parts[k] = ParallelHttpDataSource.wideRun(0) { load(k).first }
         }
     }
 
@@ -1042,6 +1142,7 @@ internal class FileParts private constructor(private val url: String, private va
         if (off >= b.size) throw HttpDataSource.HttpDataSourceException.createForIOException(java.io.EOFException("parte corta"), spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
         val n = minOf(length, b.size - off)
         System.arraycopy(b, off, buffer, offset, n)
+        if (off + n >= b.size) synchronized(parts) { if (i !in pins) pins.clear() } // el video ya anda: lo fijo del arranque se suelta
         if (off + n >= b.size) fill(i + 1) // se terminó esta parte: se pide una más al final de la ventana
         return n
     }
@@ -1055,5 +1156,5 @@ internal class FileParts private constructor(private val url: String, private va
         }, IDLE_MS)
     }
 
-    private fun clear() { synchronized(parts) { parts.values.forEach { it.cancel(true) }; parts.clear(); head?.f?.cancel(true); head = null } }
+    private fun clear() { synchronized(parts) { parts.values.forEach { it.cancel(true) }; parts.clear(); pins.clear(); head?.f?.cancel(true); head = null } }
 }

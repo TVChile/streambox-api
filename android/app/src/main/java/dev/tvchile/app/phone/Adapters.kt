@@ -500,7 +500,9 @@ class HomeAdapter(
         // «Reproducir» de la portada parta al instante. Solo el enlace (sin bajar video) y nunca Nuve+ (Prep)
         private var heroes: List<Card> = emptyList()
         private val prep = Runnable { if (visible) heroes.getOrNull(page)?.let { onHeroShown(it) } }
-        private fun prepSoon() { ui.removeCallbacks(prep); if (visible) ui.postDelayed(prep, 3000) }
+        // 31-12: el enlace a los 1,5 s (antes 3) y, si sigue ahí, a los 4 s lo esencial del video (Prep.essential)
+        private val prepBytes = Runnable { if (visible) heroes.getOrNull(page)?.let { dev.tvchile.app.tv.PlayLauncher.prepareStart(itemView.context, it.type, it.id) } }
+        private fun prepSoon() { ui.removeCallbacks(prep); ui.removeCallbacks(prepBytes); if (visible) { ui.postDelayed(prep, 1500); ui.postDelayed(prepBytes, 4000) } }
 
         /** 30-12 (como Netflix): al bajar, la imagen se mueve más lento que las filas y el logo y los botones se apagan. */
         fun parallax(off: Int) {
@@ -510,7 +512,7 @@ class HomeAdapter(
             info.alpha = 1f - (o / (h * 0.62f)).coerceIn(0f, 1f)
         }
         fun start() { ui.removeCallbacks(next); if (count > 1 && visible) ui.postDelayed(next, HERO_EVERY_MS) }
-        fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep) }
+        fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep); ui.removeCallbacks(prepBytes) }
     }
 
     inner class RowVH(v: View) : RecyclerView.ViewHolder(v) {

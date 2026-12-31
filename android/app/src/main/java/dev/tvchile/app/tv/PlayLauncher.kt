@@ -39,15 +39,21 @@ object PlayLauncher {
     // quitaba el internet a los pósters de la pantalla. El comienzo se baja al abrir la ficha (prepareBest), después de
     // su fondo y su logo (VideoStart.holdForImages): Prep no repite el enlace, solo agrega esa bajada
     fun prepareQuick(ctx: Context, type: String, id: String, precache: Boolean = true) {
-        if (id.isEmpty() || id.startsWith("?")) return // «?»: resultado de búsqueda aún sin identificar
+        quickReq(ctx, type, id)?.let { dev.tvchile.app.Prep.prepare(ctx, it.put("precache", precache)) }
+    }
+
+    /** 31-12: el foco lleva un rato quieto en este título: también lo esencial para partir (Prep.essential). */
+    fun prepareStart(ctx: Context, type: String, id: String) { quickReq(ctx, type, id)?.let { dev.tvchile.app.Prep.essential(ctx, it) } }
+
+    private fun quickReq(ctx: Context, type: String, id: String): JSONObject? {
+        if (id.isEmpty() || id.startsWith("?")) return null // «?»: resultado de búsqueda aún sin identificar
         val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == id }
         val req = JSONObject().put("native", true).put("api", Api.base()).put("key", Api.key())
         if (type == "series") {
             // 1.9.193: una serie que no se ha visto parte casi siempre por el 1×1: se prepara ese sin esperar la ficha
             req.put("path", "/series/$id").put("season", cw?.optInt("season") ?: 1).put("episode", cw?.optInt("episode") ?: 1)
         } else req.put("path", "/movies/$id")
-        req.put("start", cw?.optDouble("pos", 0.0) ?: 0.0).put("precache", precache)
-        dev.tvchile.app.Prep.prepare(ctx, req)
+        return req.put("start", cw?.optDouble("pos", 0.0) ?: 0.0)
     }
 
     // Un episodio puntual (el foco quieto sobre su tarjeta en la ficha): queda preparado por si se elige

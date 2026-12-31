@@ -107,6 +107,7 @@ object Prep {
     )
 
     private val ready = ConcurrentHashMap<String, Ready>()
+    private val onTelegram = ConcurrentHashMap.newKeySet<String>() // Mi fuente en Telegram ya ubicada: no hay que esperar nada más
     // 16-12: títulos cuyo comienzo de video ya se bajó (o se está bajando) y los que lo piden mientras se prepara el enlace
     private val precached = ConcurrentHashMap.newKeySet<String>()
     private val wantPrecache = ConcurrentHashMap<String, Double>()
@@ -134,7 +135,7 @@ object Prep {
     fun await(item: String, maxMs: Long) {
         val end = SystemClock.elapsedRealtime() + maxMs
         urgent.add(item) // ya se tocó Reproducir: la ventana de la ficha no hace esperar (el reproductor abre la suya)
-        try { while (item in running && !ready.containsKey(item) && SystemClock.elapsedRealtime() < end) Thread.sleep(30) }
+        try { while (item in running && item !in onTelegram && !ready.containsKey(item) && SystemClock.elapsedRealtime() < end) Thread.sleep(30) }
         finally { urgent.remove(item) }
     }
 
@@ -352,7 +353,7 @@ object Prep {
             val mineBlocks = j?.optString("sid") != MIFUENTE && Api.mineIds?.contains(item.trim('/').substringBefore(':').replace('/', ':')) == true
             if (!mineBlocks && System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) good = true } // vence en más de 10 min: sirve
         started[item] = now
-        missed.remove(item)
+        missed.remove(item); onTelegram.remove(item)
         pendingWindow.remove(item)
         val app = ctx.applicationContext
         NetMirror.init(app)
@@ -382,9 +383,14 @@ object Prep {
     }
     private fun startOf(req: JSONObject, item: String) = wantPrecache.remove(item) ?: req.optDouble("start", 0.0)
 
+    // ¿Alguien quiere el video de este título (la ficha está abierta o ya se tocó Reproducir)? Desde qué segundo; null = no
+    // (nunca al preparar el capítulo siguiente: el que se está viendo tiene todo el internet)
+    private fun wanted(req: JSONObject, item: String): Double? = if (windowFor(item) != null) null else wantPrecache[item]
+        ?: req.optDouble("start", 0.0).takeIf { req.optBoolean("precache", true) || item in urgent }
+
     // Si se cortó por otra ficha, queda sin marcar: al volver a esta ficha se sigue (lo ya bajado está en el disco)
     private fun doPrecache(ctx: Context, item: String, r: Ready, start: Double, g: Int) {
-        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }) }
+        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }, calm = windowFor(item) != null) }
         finally { if (stale(g)) precached.remove(item) }
     }
 
@@ -395,6 +401,26 @@ object Prep {
         BgThread({
             runCatching { if (!stale(g)) doPrecache(app, item, r, req.optDouble("start", 0.0), g) else precached.remove(item) }
         }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
+    }
+
+    /**
+     * 31-12: el foco (o la portada) lleva un rato quieto en un título: además del enlace, lo esencial para partir (las listas o
+     * el índice y el primer trozo, ~1–3 MB). «Reproducir» del banner o de «Continuar viendo» no pasa por la ficha y partía sin
+     * nada bajado. Solo con wifi o cable, nunca en equipos débiles, y se corta apenas se pasa a otro título.
+     */
+    fun essential(ctx: Context, req: JSONObject) {
+        val app = ctx.applicationContext
+        if (dev.tvchile.app.tv.LiveLight.weakDevice(app) || FrameWatch.slowUi(app) || !VideoStart.unmetered(app)) return
+        val item = itemKey(req)
+        val g = gen.get()
+        BgThread({
+            val end = SystemClock.elapsedRealtime() + 6_000
+            while (item in running && !ready.containsKey(item) && !stale(g) && SystemClock.elapsedRealtime() < end) Thread.sleep(100)
+            val r = ready[item]
+            // Backblaze regala poca descarga al día: ahí el video se baja recién en la ficha
+            if (r != null && !stale(g) && r.url.startsWith("http") && item !in precached && !r.url.contains("backblazeb2.com"))
+                runCatching { VideoStart.precache(app, r.url, r.hls, r.headers, r.ua, req.optDouble("start", 0.0), r.latino, maxQuality(app), stop = { stale(g) }) { false } }
+        }, "preparar-comienzo").apply { priority = Thread.MIN_PRIORITY + 1 }.start()
     }
 
     // 1.9.192: ninguna fuente gratis lo tuvo al prepararlo: se avisa a la API (las que dijeron «no lo tengo»), así los
@@ -452,9 +478,17 @@ object Prep {
         // ya lo tiene, queda listo sin esperar el resto. Con otra fuente fijada a mano, no
         val early = Early(ctx, item, g)
         var won: Ready? = null
-        val canWin = SourceMemory.pinned(ctx, req.optString("path")) == null && !Api.isMine(ctx, req.optString("path"))
+        val free = SourceMemory.pinned(ctx, req.optString("path")) == null
+        val canWin = free && !Api.isMine(ctx, req.optString("path"))
+        // 31-12: Mi fuente en Telegram, adelantada por la API: se deja listo ya, sin esperar el resto de la respuesta
+        early.onTelegram = { e -> if (!stale(g)) {
+            rememberTelegram(ctx, item, e.getJSONObject("telegram"), e.optString("source").ifEmpty { null }, e.optString("sourceId").ifEmpty { null })
+            onTelegram.add(item); started.remove(item)
+            Telegram.prepare(ctx, e.getJSONObject("telegram"), req.getString("api"), req.optString("key"))
+        } }
         early.onLink = { e, l ->
-            val mine = canWin && e.optJSONObject("netmirror") != null && !stale(g) && !SlowHosts.isSlowUrl(l.url) &&
+            // 31-12: Mi fuente (va siempre primera, REGLA 5) también queda lista apenas la API la adelanta y responde
+            val mine = (if (e.optBoolean("mine")) free else canWin && e.optJSONObject("netmirror") != null) && !stale(g) && !SlowHosts.isSlowUrl(l.url) &&
                 synchronized(early) { if (won == null) { won = l; keepReady(ctx, item, l, since); true } else false }
             if (mine) { Log.i(TAG, "listo $item: ${l.source} (sin esperar a la API)"); if (wantsBytes(req, item)) doPrecache(ctx, item, l, startOf(req, item), g) }
         }
@@ -468,6 +502,7 @@ object Prep {
         // Mi fuente en Telegram (01-12): no se prepara otra fuente (va primero, REGLA 5). 05-12: además del encendido,
         // se dejan listos el comienzo, el índice y los primeros MB del video (Telegram.prepare): parte al instante
         r.optJSONObject("telegram")?.let { t ->
+            if (item in onTelegram) return // ya se dejó listo con lo adelantado
             rememberTelegram(ctx, item, t, r.optString("source").ifEmpty { null }, r.optString("sourceId").ifEmpty { null })
             Telegram.prepare(ctx, t, req.getString("api"), req.optString("key")); started.remove(item); return
         }
@@ -481,7 +516,7 @@ object Prep {
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
         synchronized(early) { won }?.let { savePlan(ctx, item, r); return }
-        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS, early) { stale(g) || synchronized(early) { won != null } }
+        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS, early, { wanted(req, item) }) { stale(g) || synchronized(early) { won != null } }
             ?: synchronized(early) { won }?.let { savePlan(ctx, item, r); return }
             ?: run { if (stale(g)) started.remove(item) else if (!pendingWindow.containsKey(item)) { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return } // 25-12: con uno de Filemoon pendiente no es «nadie lo tiene» (antes iba primero a Nuve+)
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
@@ -508,11 +543,14 @@ object Prep {
         val runs = java.util.concurrent.ConcurrentHashMap<String, Run>()
         @Volatile var onLink: ((JSONObject, Ready) -> Unit)? = null
         private val threads = java.util.Collections.synchronizedList(ArrayList<Thread>())
+        @Volatile var onTelegram: ((JSONObject) -> Unit)? = null
         fun key(e: JSONObject): String? = when {
+            e.optString("sourceId") == MIFUENTE -> if (e.optJSONObject("telegram") != null) null else MIFUENTE + ":" + e.optString("url").substringBefore('?')
             e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null || e.optJSONObject("vidrift") != null || e.optJSONObject("cinecalidad") != null -> e.optString("sourceId")
             else -> e.optJSONObject("hoster")?.let { h -> h.optString("host") + ":" + h.optString("code") }
         }
         fun offer(e: JSONObject) {
+            if (e.optJSONObject("telegram") != null) { if (e.optBoolean("mine")) runCatching { onTelegram?.invoke(e) }; return }
             val k = key(e)?.ifEmpty { null } ?: return
             if (k in SourceMemory.skipped(ctx, item) || runs.containsKey(k)) return
             // Lo que puede necesitar la ventana escondida espera su turno en la carrera
@@ -536,7 +574,35 @@ object Prep {
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }
 
-    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, early: Early? = null, stop: () -> Boolean = { false }): Ready? {
+    // 31-12 (el usuario: «que cargue prácticamente instantáneo… sin sacrificar que después se pegue»): mientras se espera a que una
+    // fuente de más prioridad diga si lo tiene (hasta 8 s: NetMirror, GnulaHD), de la mejor que YA está lista se va bajando lo
+    // esencial para partir (las listas o el índice y el primer trozo). Si termina ganando, la imagen sale al instante; si gana otra,
+    // se deja. La prioridad de las fuentes no cambia. Solo con wifi o cable, y si alguien quiere el video (la ficha abierta o ya se
+    // tocó Reproducir). Reporte: «Ana de las tejas verdes», su enlace listo a los 3,9 s y recién a los 8,6 empezó a bajar
+    private const val CAND_WAIT_MS = 300L
+    private class Advance(val ctx: Context, val start: () -> Double?) {
+        @Volatile private var cur: Ready? = null
+        @Volatile private var over = false
+        private var used = 0
+        fun offer(l: Ready) {
+            if (over || cur === l || used >= 2 || !l.url.startsWith("http") || !VideoStart.unmetered(ctx)) return
+            val at = start() ?: return
+            cur = l; used++
+            BgThread({
+                runCatching { VideoStart.precache(ctx, l.url, l.hls, l.headers, l.ua, at, l.latino, maxQuality(ctx), stop = { cur !== l }) { false } }
+            }, "adelanto-candidato").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
+        }
+        /** Terminó la carrera: si ganó otra, lo adelantado se corta. */
+        fun end(winner: Ready?) { over = true; if (winner !== cur) cur = null }
+    }
+
+    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, early: Early? = null, start: () -> Double? = { null }, stop: () -> Boolean = { false }): Ready? {
+        val adv = Advance(ctx, start)
+        var won: Ready? = null
+        try { return raceInner(ctx, entries, item, grace, early, adv, stop).also { won = it } } finally { adv.end(won) }
+    }
+
+    private fun raceInner(ctx: Context, entries: List<JSONObject>, item: String, grace: Long, early: Early?, adv: Advance, stop: () -> Boolean): Ready? {
         val runs = arrayOfNulls<Run>(entries.size)
         val decided = java.util.concurrent.atomic.AtomicBoolean(false)
         fun start(i: Int) {
@@ -548,6 +614,7 @@ object Prep {
         }
         val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift", "videoapi", "nasriplay").none { e.optJSONObject(it) != null } }
         entries.forEachIndexed { i, e -> if (i == 0 || direct(e) || early?.key(e)?.let { early.runs.containsKey(it) } == true) start(i) }
+        val n0 = System.nanoTime()
         val t0 = SystemClock.elapsedRealtime()
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) solo gana si no hay otro: se espera a los
         // demás (como mucho SLOW_WAIT_MS desde que quedó listo)
@@ -578,6 +645,8 @@ object Prep {
                     if (slowCand == null) { slowCand = l; slowSince = now }
                 }
             }
+            // La mejor de las que ya están listas (si no es de un servidor que hace poco no arrancó), mientras se espera a las de arriba
+            if (waiting && System.nanoTime() - n0 >= CAND_WAIT_MS * 1_000_000) runs.firstNotNullOfOrNull { r -> r?.link?.takeIf { !SlowHosts.isSlowUrl(it.url) } }?.let { adv.offer(it) }
             if (!waiting || (slowCand != null && now - slowSince >= SLOW_WAIT_MS)) return slowCand
             Thread.sleep(40)
         } } finally { decided.set(true) }
@@ -634,7 +703,7 @@ object Prep {
         val h = mutableMapOf<String, String>()
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
         val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
-        val ok = probe(url, h, UA) ?: return null
+        val ok = probeEx(url, h, UA, patient = sourceId == MIFUENTE).first ?: return null
         return Ready(ok, hls, h, UA, source, sourceId, null)
     }
 

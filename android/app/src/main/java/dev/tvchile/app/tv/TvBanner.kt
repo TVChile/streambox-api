@@ -82,7 +82,19 @@ class TvBanner(
     private val leftRun = Runnable { leftPending = false; move(-1, STEP) }
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
     var active = true
-        set(v) { field = v; schedule() }
+        set(v) { if (v && !field) seenAt = SystemClock.uptimeMillis(); field = v; schedule(); prepSoon() }
+
+    // 31-12 (el usuario: «que cargue prácticamente instantáneo»): «Reproducir» del banner no preparaba NADA y partía siempre de
+    // cero (la API, las fuentes y recién ahí el video). Ahora el título que queda quieto 1,2 s deja listo su enlace y, a los 3,2 s,
+    // lo esencial para partir (Prep; nunca Nuve+). Si el banner avanza solo y nadie lo toca hace 1 min, no se prepara nada
+    private var seenAt = SystemClock.uptimeMillis() // desde cuándo está a la vista
+    private val prepLink = Runnable { current()?.let { PlayLauncher.prepareQuick(act, it.type, it.id, precache = false) } }
+    private val prepBytes = Runnable { current()?.let { PlayLauncher.prepareStart(act, it.type, it.id) } }
+    private fun current() = if (active && !gone() && SystemClock.uptimeMillis() - maxOf(lastTouch, seenAt) < 60_000) items.getOrNull(logical()) else null
+    private fun prepSoon() {
+        ui.removeCallbacks(prepLink); ui.removeCallbacks(prepBytes)
+        if (active) { ui.postDelayed(prepLink, 1_200); ui.postDelayed(prepBytes, 3_200) }
+    }
 
     private val lm = object : LinearLayoutManager(act, HORIZONTAL, false) {
         override fun onLayoutCompleted(state: RecyclerView.State?) { super.onLayoutCompleted(state); effects() }
@@ -221,6 +233,7 @@ class TvBanner(
         if (clean.map { it.id } == items.map { it.id }) return
         val keep = items.getOrNull(logical())?.id
         items = clean
+        prepSoon()
         got.keys.retainAll(clean.map { it.id }.toSet())
         val start = clean.indexOfFirst { it.id == keep }.coerceAtLeast(0)
         pos = if (clean.size > 1) clean.size * (LOOP / 2) + start else 0
@@ -356,7 +369,7 @@ class TvBanner(
         if (abs(f - near) > 0.002f) { goTo(near, STEP); dragged = false; return }
         dragged = false
         if (near != pos) { pos = near; paintDots() }
-        schedule()
+        schedule(); prepSoon()
     }
 
     /** Lo que cambia en cada cuadro: la que se va por la izquierda se apaga hasta el negro; la que entra por la derecha
@@ -504,6 +517,7 @@ class TvBanner(
 
     private fun playCurrent() {
         val c = items.getOrNull(logical()) ?: return
+        PlayLauncher.prepareQuick(act, c.type, c.id, precache = false) // ya, en el mismo clic (no repite lo que esté listo o en curso)
         act.lifecycleScope.launch {
             val d = detailsOf(c) ?: runCatching { Api.details(c.type, c.id) }.getOrNull()
             if (gone()) return@launch

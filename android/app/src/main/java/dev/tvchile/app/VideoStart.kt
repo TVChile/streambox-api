@@ -118,6 +118,9 @@ object VideoStart {
         }.onFailure { Log.w(TAG, "lista: ${it.message}") }
     }
 
+    /** Cuánto del comienzo de este archivo está en el disco, de corrido. */
+    fun headOnDisk(ctx: Context, uri: String): Long = runCatching { cache(ctx).getCachedLength(uri, 0, Long.MAX_VALUE).coerceAtLeast(0L) }.getOrDefault(0L)
+
     /** ¿Este trozo está ENTERO en el disco? (se sabe su largo y está todo) */
     fun fullyCached(ctx: Context, uri: String): Boolean {
         val c = cache(ctx)
@@ -281,8 +284,9 @@ object VideoStart {
     fun holdForImages() { imagesUntil = System.currentTimeMillis() + 3000 }
     fun imagesDone() { imagesUntil = 0L }
 
-    /** [afterFirst]: se llama con lo esencial para partir ya en el disco (listas, clave y primer trozo); false = no bajar más. */
-    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }, afterFirst: () -> Boolean = { true }) {
+    /** [afterFirst]: se llama con lo esencial para partir ya en el disco (listas, clave y primer trozo); false = no bajar más.
+     *  [calm]: se está viendo otro video (se deja listo el capítulo siguiente): sin abrir muchas conexiones. */
+    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }, calm: Boolean = false, afterFirst: () -> Boolean = { true }) {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
@@ -291,9 +295,13 @@ object VideoStart {
         fun images() { while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50) }
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers).setGate(1)
+        // 31-12: un archivo, por las mismas partes que usa el reproductor (FileParts): si se toca Reproducir a medio bajar, sigue
+        // con ellas. Mientras se ve otro video ([calm]: el capítulo siguiente), por una sola conexión como antes
+        val parts = if (!hls && !calm && ParallelFileDataSource.shares(url, headers)) FileParts.of(url, ua, headers) else null
         // 26-12: los trozos HLS por varias conexiones, como el reproductor (antes por UNA: con un servidor lejano el comienzo no
         // alcanzaba a quedar listo antes de tocar Reproducir)
-        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(if (!hls) http else
+        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(if (parts != null)
+            androidx.media3.datasource.DataSource.Factory { ParallelFileDataSource(ua, headers, kickParts, http.createDataSource()) } else if (!hls) http else
             androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource(), prio = 1) })
         var budget = MAX_PER_TITLE
         val myGen = precacheGen.get()
@@ -301,13 +309,14 @@ object VideoStart {
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong(), list: Boolean = false): Long {
             if (budget <= 0 || myGen != precacheGen.get() || stop()) return 0
             // 30-12: lo mismo ya viene en camino (el arranque en paralelo): se espera y se sigue con lo que quedó en el disco
-            val latch = if (pos == 0L) reserve(uri) else null
-            if (pos == 0L && latch == null) { awaitInflight(uri, KICK_WAIT_MS); return cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).coerceAtLeast(0L) }
+            // (con partes compartidas no hace falta esperar: el reproductor lee las mismas partes a medida que llegan)
+            val latch = if (pos == 0L && parts == null) reserve(uri) else null
+            if (pos == 0L && parts == null && latch == null) { awaitInflight(uri, KICK_WAIT_MS); return cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).coerceAtLeast(0L) }
             var got = 0L
             try {
                 val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len)
                     .setFlags(if (list) DataSpec.FLAG_ALLOW_GZIP else 0).build(), null) { _, cached, _ -> got = cached }
-                activeWriter = w; activeEssential = list || essential
+                activeWriter = w; activeEssential = parts == null && (list || essential)
                 try { w.cache() } catch (e: java.io.InterruptedIOException) { budget = 0; return got } finally {
                     if (activeWriter === w) { activeWriter = null; activeEssential = false }
                 }
@@ -328,13 +337,21 @@ object VideoStart {
                 // antes de mostrar nada: en un MP4 sin «inicio rápido» está al final (moov) y en un MKV la tabla de saltos
                 // (Cues) suele ir al final. Sin esto, el reproductor iba al final del archivo y volvía: dos viajes más al
                 // servidor antes de la primera imagen (en la TV box, Mi fuente tardaba 3 s con el enlace listo al instante)
-                val head = if (startSec <= 1.0) DIRECT_BYTES else 512L * 1024
-                write(url, 0, minOf(head, 512L * 1024))
+                // 31-12 (el usuario: «que cargue prácticamente instantáneo»): el índice va JUSTO DESPUÉS de los primeros 512 KB (antes,
+                // recién tras 4 MB: con la ficha abierta 6 s todavía no estaba y se iba a buscar al tocar Reproducir) y, si se retoma a
+                // mitad («Continuar viendo»), también el video de ESE minuto: antes no se guardaba y era lo que más tardaba
+                val head = 512L * 1024
+                parts?.let { it.resume = startSec > 1.0; it.cap = 2; it.until = DIRECT_BYTES }
+                write(url, 0, head)
+                if (budget > 0) indexOf(ds, http, url, head, parts?.size ?: -1L)?.let { (pos, len) -> write(url, pos, len) }
+                val at = if (startSec > 1.0 && budget > 0) resumeAt(ds, url, startSec) else null
+                at?.let { (pos, len) -> parts?.until = pos + len; parts?.pin(pos, pos + minOf(len, 1L shl 20)); write(url, pos, minOf(len, 1L shl 20)) }
                 essential = false
                 if (!afterFirst()) return
                 images()
-                write(url, 0, head)
-                if (myGen == precacheGen.get()) indexOf(ds, http, url, head)?.let { (pos, len) -> write(url, pos, len) }
+                if (budget <= 0) return
+                parts?.cap = Int.MAX_VALUE
+                if (at != null) write(url, at.first, at.second) else if (startSec <= 1.0) write(url, 0, DIRECT_BYTES)
                 return
             }
             val saved = ConcurrentHashMap<String, String>().also { lists[url] = it }
@@ -363,41 +380,59 @@ object VideoStart {
     }
 
     // Dónde está el índice de un archivo directo que NO quedó en el comienzo guardado: (posición, largo), o null
-    private fun indexOf(ds: CacheDataSource.Factory, http: DataSource.Factory, url: String, head: Long): Pair<Long, Long>? = runCatching {
+    private fun indexOf(ds: CacheDataSource.Factory, http: DataSource.Factory, url: String, head: Long, size: Long): Pair<Long, Long>? = runCatching {
         // El largo total: si no quedó anotado (el comienzo se pidió por partes), se pregunta desde el final de lo guardado
         // sin leer nada (el servidor dice cuánto queda; se corta enseguida)
-        var total = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache!!.getContentMetadata(url))
+        var total = if (size > 0) size else androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache!!.getContentMetadata(url))
         if (total <= 0) total = http.createDataSource().let { d ->
             try { val left = d.open(DataSpec.Builder().setUri(Uri.parse(url)).setPosition(head).build()); if (left > 0) head + left else -1L } finally { runCatching { d.close() } }
         }
         if (total <= head) return@runCatching null
-        val b = DataSourceInputStream(ds.createDataSource(), DataSpec.Builder().setUri(Uri.parse(url)).setPosition(0).setLength(64L * 1024).build())
-            .use { s -> ByteArray(64 * 1024).let { buf -> var n = 0; while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) } }
-        if (b.size >= 4 && (b[0].toInt() and 0xFF) == 0x1A && (b[1].toInt() and 0xFF) == 0x45 && (b[2].toInt() and 0xFF) == 0xDF && (b[3].toInt() and 0xFF) == 0xA3) {
-            val len = minOf(2L * 1024 * 1024, total - head) // MKV: la cola (ahí suelen ir las Cues)
-            return@runCatching (total - len) to len
-        }
-        // MP4: las cajas de arriba. moov antes que mdat = ya está al comienzo (si no entró entero, lo que falta)
-        var pos = 0L
-        while (pos + 8 <= total) {
-            val hdr = if (pos + 16 <= b.size) b.copyOfRange(pos.toInt(), pos.toInt() + 16) else return@runCatching null
-            var size = u32(hdr, 0)
-            val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
-            if (size == 1L) size = (u32(hdr, 8) shl 32) or u32(hdr, 12)
-            if (size == 0L) size = total - pos
-            if (size < 8) return@runCatching null
-            when (type) {
-                "moov" -> return@runCatching if (pos + size <= head) null else head to minOf(pos + size - head, 8L * 1024 * 1024)
-                "mdat" -> { val at = pos + size; return@runCatching if (at >= total) null else at to minOf(total - at, 8L * 1024 * 1024) }
-            }
-            pos += size
-            if (pos >= b.size) return@runCatching null // la caja que sigue no está en lo leído (y no es mdat): no se sabe
-        }
-        null
+        val b = DataSourceInputStream(ds.createDataSource(), DataSpec.Builder().setUri(Uri.parse(url)).setPosition(0).setLength(head).build())
+            .use { s -> ByteArray(head.toInt()).let { buf -> var n = 0; while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) } }
+        val (from, to) = FileParts.indexAt(b, total) ?: return@runCatching if (b.size >= 2 && b[0].toInt() == 0x1A && b[1].toInt() == 0x45)
+            minOf(2L * 1024 * 1024, total - head).let { len -> (total - len) to len } else null // MKV que no dice dónde: la cola
+        if (to <= head) null else maxOf(from, head).let { p -> p to minOf(to - p, 8L * 1024 * 1024) }
     }.getOrNull()
 
-    private fun u32(b: ByteArray, o: Int): Long =
-        ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
+    // Dónde empieza en el archivo el minuto en que se retoma: (posición, bytes de ~12 s). Lo calculan los mismos lectores del
+    // reproductor con lo ya guardado (comienzo e índice): 0 pedidos. null si el archivo no trae índice
+    private fun resumeAt(ds: CacheDataSource.Factory, url: String, startSec: Double): Pair<Long, Long>? = runCatching {
+        val uri = Uri.parse(url)
+        var map: androidx.media3.extractor.SeekMap? = null
+        val out = object : androidx.media3.extractor.ExtractorOutput {
+            override fun track(id: Int, type: Int): androidx.media3.extractor.TrackOutput = androidx.media3.extractor.DiscardingTrackOutput()
+            override fun endTracks() {}
+            override fun seekMap(seekMap: androidx.media3.extractor.SeekMap) { map = seekMap }
+        }
+        val d = ds.createDataSource()
+        try {
+            var total = -1L
+            fun at(pos: Long): androidx.media3.extractor.DefaultExtractorInput {
+                runCatching { d.close() }
+                val left = d.open(DataSpec.Builder().setUri(uri).setPosition(pos).build())
+                if (left > 0) total = pos + left
+                return androidx.media3.extractor.DefaultExtractorInput(d, pos, total)
+            }
+            var input = at(0)
+            val ex = androidx.media3.extractor.DefaultExtractorsFactory().createExtractors(uri, emptyMap()).firstOrNull { e ->
+                try { e.sniff(input) } catch (_: java.io.EOFException) { false } finally { input.resetPeekPosition() } } ?: return@runCatching null
+            ex.init(out)
+            val ph = androidx.media3.extractor.PositionHolder()
+            for (n in 0 until 50_000) {
+                when (ex.read(input, ph)) {
+                    androidx.media3.extractor.Extractor.RESULT_SEEK -> input = at(ph.position)
+                    androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT -> break
+                }
+                if (map != null) break
+            }
+            val m = map?.takeIf { it.isSeekable } ?: return@runCatching null
+            val pos = m.getSeekPoints((startSec * 1_000_000).toLong()).first.position
+            val dur = m.durationUs / 1_000_000.0
+            val len = if (dur > 1 && total > 0) (total / dur * 12).toLong().coerceIn(1L shl 20, 8L shl 20) else 4L shl 20
+            if (total > 0 && pos >= total) null else pos to len
+        } finally { runCatching { d.close() } }
+    }.onFailure { Log.w(TAG, "retomar: ${it.message}") }.getOrNull()
 
     // Los trozos desde startSec hasta juntar ~10 s (y la clave AES y el trozo de inicio, si los hay)
     private fun segments(base: String, playlist: String, startSec: Double, write: (String, Long, Long) -> Long, targetSec: Double = TARGET_SEC) {

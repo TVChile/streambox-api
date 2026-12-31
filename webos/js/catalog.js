@@ -400,7 +400,7 @@ var Catalog = (function () {
     if (!bItems.length) return;
     Array.prototype.forEach.call($('catDots').children, function (d, i) { d.className = i === bIdx ? 'on' : ''; });
     bCards.forEach(function (bc) { var c = itemAt(bc.k); if (c && bc.id !== c.id) bBind(bc, c); });
-    bSchedule();
+    bSchedule(); bPrep();
   }
   // Arma una tarjeta: datos (sin un nombre suelto que después cambia por el logo: se ven recién con el logo o a 1,5 s),
   // el fondo elegido (el mismo de la ficha) y el logo
@@ -468,8 +468,30 @@ var Catalog = (function () {
     }, 8000);
   }
   function bPlay() { playCard(bItems[bIdx]); }
+  // 31-12 (como Android 1.9.590, el usuario: «que cargue prácticamente instantáneo»): «Reproducir» del banner no preparaba nada y
+  // partía siempre de cero. El título que queda quieto 1,2 s (o al apretar) deja listo su video (Prep: nunca Nuve+). Si nadie toca
+  // el control hace 1 min, el banner sigue pasando sin preparar nada
+  var bPrepT = null, bSeen = Date.now();
+  function prepCard(c) {
+    if (!c) return;
+    Cat.getDetail(c.type, c.id).then(function (d) {
+      var cw = Cat.cwOf(d.id), first = d.type === 'series' && d.seasons && d.seasons[0] && d.seasons[0].episodes && d.seasons[0].episodes[0];
+      var at = cw && cw.pos > 30 ? Math.max(0, cw.pos - 5) : 0;
+      if (d.type !== 'series') Prep.prepare(d, 0, 0, at);
+      else if (cw && cw.season) Prep.prepare(d, cw.season, cw.episode, at);
+      else if (first) Prep.prepare(d, first.season, first.episode, 0);
+    }, function () {});
+  }
+  function bPrep() {
+    clearTimeout(bPrepT);
+    bPrepT = setTimeout(function () {
+      if (heroAway || App.section() !== 'catalog' || Date.now() - Math.max(bTouch, bSeen) > 60000) return;
+      prepCard(bItems[bIdx]);
+    }, 1200);
+  }
   function playCard(c) {
     if (!c) return;
+    prepCard(c); // ya, en el mismo OK (no repite lo que esté listo o en curso)
     Cat.getDetail(c.type, c.id).then(function (d) {
       var cw = Cat.cwOf(d.id), first = d.type === 'series' && d.seasons && d.seasons[0] && d.seasons[0].episodes && d.seasons[0].episodes[0];
       if (d.type === 'series') {
@@ -671,7 +693,7 @@ var Catalog = (function () {
   function toBanner() {
     if (!bItems.length) return focusCard(false, true);
     zone = 'banner'; rowIdx = 0; bTouch = Date.now(); hold(false);
-    focusCard(false); bSchedule();
+    focusCard(false); bSchedule(); bPrep();
   }
   function openDetail(c) { App.go('detail', { type: c.type, id: c.id }); }
 
@@ -698,6 +720,7 @@ var Catalog = (function () {
 
   // ---------- carga ----------
   function load() {
+    bSeen = Date.now(); if (zone === 'banner' && bItems.length) bPrep(); // se volvió al Catálogo: el del banner queda listo
     // 14-12: si la API ocultó o devolvió títulos, Continuar viendo se vuelve a pintar (editsCheck es de fondo y compartido)
     Cat.editsCheck().then(function (ch) { if (ch.length && home) { bgRender(); moreRefresh(); } });
     // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas

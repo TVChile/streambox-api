@@ -79,23 +79,45 @@ var Prep = (function () {
   function isHls(l) { return /mpegurl/i.test(l.contentType || '') || /\.m3u8(\?|$)/i.test(l.url || '') || !!l.master; }
 
   // Una vuelta del play: { total, tried, opts: [{a, o, p}], unsure }. Las opciones ya empiezan a sacarse
+  // 31-12 (como Android): la API por partes (prep=1&stream=1): cada fuente se empieza a sacar apenas la API la sabe (~0,4 s), sin
+  // esperar la respuesta entera (~1,2–1,7 s). El orden y quién gana no cambian. Solo lo que no pide nada con cuenta
+  function earlyKey(o) {
+    if (o.sourceId === 'mifuente') return o.url && !o.telegram ? 'mifuente:' + String(o.url).split('?')[0] : null;
+    if (o.netmirror || o.gnula || o.vidrift) return o.sourceId || null;
+    return o.hoster ? o.hoster.host + ':' + o.hoster.code : null;
+  }
   function round(d, s, e, attempt, into) {
-    var st = into || { total: 0, tried: {}, opts: [], unsure: false };
-    return Api.get(Api.url(playPath(d) + '/play' + epPath(d, s, e) + query(attempt)), 30000).then(function (t) {
-      var r = JSON.parse(t);
+    var st = into || { total: 0, tried: {}, opts: [], unsure: false }, early = {};
+    function run(x) {
+      x.p = Src.resolve(x.o).then(function (v) { x.v = v; x.settled = true; return v; }, function (err) { x.err = err; x.settled = true; return null; });
+      return x;
+    }
+    // Mi fuente va siempre primera (REGLA 5): apenas la API la adelanta, con eso basta. Si fallara, el reproductor pide la opción 1
+    // en adelante (total = 2: queda algo por pedir)
+    var mineOk, mine = new Promise(function (ok) { mineOk = ok; });
+    var all = Api.lines(Api.url(playPath(d) + '/play' + epPath(d, s, e) + query(attempt) + '&prep=1&stream=1'), 30000, function (l) {
+      if (!l.early) return;
+      var o = l.early, k = earlyKey(o);
+      if (k && !early[k] && Src.supported(o)) early[k] = run({ a: -1, o: o, p: null, at: Date.now() });
+      if (k && o.mine && early[k] && attempt === 0 && !st.opts.length) { early[k].a = 0; st.tried[0] = 1; st.total = 2; st.unsure = true; st.opts.push(early[k]); mineOk(st); }
+    }).then(function (r) {
+      if (st.opts.length && st.opts[0].o.mine) return st; // ya se entregó con lo adelantado
+      if (!r || r.error) throw new Error('HTTP 503');
       st.total = Math.max(st.total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       [r].concat(r.race || []).forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;
         if (o.nuve || o.lamovie || o.peerflix) { st.unsure = true; return; } // Nuve+ (REGLA 4) y torrents nunca al preparar: solo al tocar Reproducir
         if (Src.supported(o)) {
-          var x = { a: a, o: o, p: null, at: Date.now() };
-          x.p = Src.resolve(o).then(function (v) { x.v = v; x.settled = true; return v; }, function (err) { x.err = err; x.settled = true; return null; });
+          var k = earlyKey(o), x = k && early[k];
+          if (x) { delete early[k]; x.a = a; for (var n in o) if (x.o[n] == null) x.o[n] = o[n]; }
+          else x = run({ a: a, o: o, p: null, at: Date.now() });
           st.opts.push(x);
         } else st.unsure = true; // Nuve+, torrents, Telegram: la LG no los abre (no se sabe si lo tiene)
       });
       SrcBad.sort(d.id, st.opts);
       return st;
     });
+    return Promise.race([all, mine]);
   }
 
   // De la mejor que salga, la lista principal ya leída (un viaje menos al tocar Reproducir) y su comienzo guardado
@@ -137,7 +159,8 @@ var Prep = (function () {
     if (!d || !Local.available()) return;
     var key = itemKey(d, s, e);
     if (ready && ready.key === key && Date.now() - ready.at < PREP_MS) return;
-    if (good(d, s, e)) return; // ya hay un enlace bueno guardado: no hace falta
+    var g = good(d, s, e);
+    if (g) return prepareGood(key, g, start || 0); // ya hay un enlace bueno guardado: no se pregunta a la API ni a las fuentes
     var me = ready = { key: key, start: start || 0, at: Date.now(), total: 0, tried: {}, opts: [], unsure: false, pending: true };
     me.promise = round(d, s, e, 0, me).then(function () { me.pending = false; if (ready === me) warmMaster(me); return me; },
       function () { me.pending = false; me.failed = true; if (ready === me) ready = null; return me; });
@@ -183,9 +206,28 @@ var Prep = (function () {
     Object.keys(all).forEach(function (key) { if (ofTitle(key)) { delete all[key]; any = true; } });
     if (any) try { localStorage.setItem('lastgood', JSON.stringify(all)); } catch (x) {}
   }
+  // 31-12 (como Android 1.9.278): el enlace bueno guardado también se deja listo al abrir la ficha: comprobado y con su comienzo
+  // bajado en el servicio (antes no se hacía nada y todo empezaba al tocar Reproducir). 0 pedidos a la API
+  var goodReady = null; // { key, url, at, l }
+  function prepareGood(key, g, start) {
+    if (goodReady && goodReady.key === key && goodReady.url === g.url && Date.now() - goodReady.at < PREP_MS) return;
+    var me = goodReady = { key: key, url: g.url, at: Date.now(), l: null };
+    me.p = verify(g).then(function (l) {
+      if (!l || goodReady !== me) return l;
+      var tracks = l.master ? Src.audios(l.master) : [];
+      l.pre = true; me.l = l;
+      Local.pre(l.url, l.headers, isHls(g), start, tracks.length > 1 ? pickAudio(tracks, l.latino) : null);
+      return l;
+    });
+  }
   // Comprobar el guardado antes de usarlo: una lista HLS con 1 pedido (y queda leída); un archivo, tal cual
   function check(g) {
-    if (!isHls(g)) return Promise.resolve(g);
+    var r = goodReady;
+    if (r && r.url === g.url && Date.now() - r.at < PREP_MS) { goodReady = null; return r.p; } // ya comprobado (o comprobándose) en la ficha
+    return verify(g);
+  }
+  function verify(g) {
+    if (!isHls(g)) { var c = {}; for (var j in g) c[j] = g[j]; return Promise.resolve(c); }
     return Local.text(g.url, g.headers || {}, { timeout: 5000 }).then(function (r) {
       if (r.status !== 200 || r.text.indexOf('#EXTM3U') !== 0) return null;
       var l = {}; for (var k in g) l[k] = g[k]; l.master = r.text; l.masterUrl = r.url; return l;

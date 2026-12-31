@@ -439,6 +439,8 @@ class TvActivity : FragmentActivity() {
             // que se pasaba dejaba bajando su fondo grande y los pósters a la vista esperaban)
             ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id, low = true) { spotCard == c.id && !isFinishing } }, TOKEN, SystemClock.uptimeMillis() + 500)
             ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
+            // 31-12: con el foco quieto 2,8 s, también lo esencial del video (mantener OK → Reproducir parte sin pasar por la ficha)
+            ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareStart(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + 2_800)
         }
     }
 

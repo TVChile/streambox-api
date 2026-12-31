@@ -70,6 +70,42 @@ class PrepTest {
         assertNull(Prep.take("/movies/tt1")) // se entrega una sola vez
     }
 
+    // 31-12: la fuente de arriba tarda en contestar y otra de más abajo ya está lista: mientras se decide se baja lo esencial de la
+    // que está lista (listas y primer trozo), pero gana la de arriba si lo tiene (la prioridad no cambia)
+    private fun candidate(topHasIt: Boolean): Pair<Prep.Ready?, List<Pair<Long, String>>> {
+        val hits = Collections.synchronizedList(mutableListOf<Pair<Long, String>>())
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")); val t0 = System.currentTimeMillis()
+        thread(isDaemon = true) { while (true) { val sock = runCatching { srv.accept() }.getOrNull() ?: break; thread(isDaemon = true) { runCatching { sock.use { so ->
+            val rd = so.getInputStream().bufferedReader(); val path = (rd.readLine() ?: return@use).split(" ")[1]; while ((rd.readLine() ?: "").isNotEmpty()) { }
+            hits += (System.currentTimeMillis() - t0) to path
+            val base = "http://127.0.0.1:${srv.localPort}"
+            fun link(n: String) = JSONObject().put("url", "$base/$n/video.m3u8").put("source", n).put("sourceId", n).put("contentType", "application/vnd.apple.mpegurl")
+            if (path.startsWith("/arriba")) Thread.sleep(2_000)
+            val ok = !path.startsWith("/arriba") || topHasIt
+            val b = when { path.startsWith("/v1/") -> link("arriba").put("race", org.json.JSONArray().put(link("abajo"))).toString().toByteArray()
+                path.endsWith(".m3u8") -> "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST\n".toByteArray(); else -> ByteArray(2000) { 71 } }
+            so.getOutputStream().write("HTTP/1.1 ${if (ok) "200 OK" else "404 No"}\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b)
+        } } } } }
+        VideoStart.testUnmetered = true
+        try {
+            val id = if (topHasIt) "tt71" else "tt72"
+            Prep.prepare(ctx, req(srv.localPort, id))
+            val r = waitFor("/movies/$id"); Thread.sleep(300)
+            return r to synchronized(hits) { hits.toList() }
+        } finally { VideoStart.testUnmetered = null; srv.close() }
+    }
+    @Test fun mientrasEsperaALaDeArribaBajaElComienzoDeLaLista() {
+        val (r, hits) = candidate(false)
+        assertEquals("abajo", r?.source)
+        val seg = hits.firstOrNull { it.second == "/abajo/seg0.ts" }?.first ?: -1
+        val top = hits.first { it.second.startsWith("/arriba") }.first
+        assertTrue("no adelantó el primer trozo: $hits", seg in 0..(top + 1_900))
+    }
+    @Test fun laPrioridadNoCambia() {
+        val (r, _) = candidate(true)
+        assertEquals("arriba", r?.source)
+    }
+
     @Test fun descartaNuve() {
         val port = server { _ -> JSONObject().put("url", "https://plus.example/x").put("source", "Nuve+")
             .put("nuve", JSONObject().put("base", "https://plus.example/cuenta")).toString() }

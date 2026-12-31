@@ -514,20 +514,43 @@ function handlePre(p, res) {
     });
     return;
   }
-  // Archivo directo: comienzo (4 MB) y final (2 MB)
-  getBin(u, h, 'bytes=0-4194303', function (b, r) {
-    if (gen !== preGen || !b || r.statusCode !== 206) return;
-    var total = parseInt(String(r.headers['content-range'] || '').split('/').pop(), 10);
-    if (!(total > 0)) return;
-    var f = preFiles[u] = { head: b, total: total, type: r.headers['content-type'] || 'video/mp4', at: now(), tail: null };
-    if (total <= b.length + 2097152) return;
-    var ts = total - 2097152;
-    getBin(u, h, 'bytes=' + ts + '-', function (t2, r2) { if (gen === preGen && t2 && r2.statusCode === 206 && t2.length === total - ts) f.tail = { start: ts, b: t2 }; });
+  // Archivo directo. 31-12 (como Android 1.9.590, el usuario: «que cargue prácticamente instantáneo»): primero 1 MB del comienzo,
+  // que ya sirve para partir (antes nada servía hasta tener los 4 MB, y si se tocaba Reproducir antes se pedía todo otra vez), y
+  // después, a la vez, el índice del final y el resto del comienzo. Lo que está bajando se espera (inflight), no se repite
+  var mineF = preStart(u);
+  getBin(u, h, 'bytes=0-1048575', function (b, r) {
+    var total = b && r.statusCode === 206 ? parseInt(String(r.headers['content-range'] || '').split('/').pop(), 10) : 0, f = null;
+    if (gen === preGen && total > 0) f = preFiles[u] = { head: b, total: total, type: r.headers['content-type'] || 'video/mp4', at: now(), tail: null };
+    if (mineF) preEnd(u);
+    if (!f || total <= b.length) return;
+    var ix = indexStart(b, total), ts = ix > 0 && total - ix <= 8388608 ? ix - 65536 /* el reproductor puede leer desde un poco antes */ : total - 2097152;
+    ts = Math.max(ts, b.length);
+    if (ix !== -1) getBin(u, h, 'bytes=' + ts + '-', function (t2, r2) { if (gen === preGen && t2 && r2.statusCode === 206 && t2.length === total - ts) f.tail = { start: ts, b: t2 }; });
+    if (at <= 1 || ix === -1) {
+      var from = b.length, to = Math.min(4194303, total - 1);
+      if (to >= from) getBin(u, h, 'bytes=' + from + '-' + to, function (b2, r2) { if (gen === preGen && b2 && r2.statusCode === 206 && b2.length === to - from + 1) f.head = Buffer.concat([f.head, b2]); });
+    }
   });
+}
+// Dónde está el índice de un MP4 (moov) según su comienzo: su posición si va después del video, -1 si ya está al comienzo, null = no se sabe
+function indexStart(b, total) {
+  var pos = 0;
+  while (pos + 16 <= b.length) {
+    var size = b.readUInt32BE(pos), type = b.toString('latin1', pos + 4, pos + 8);
+    if (!/^[ -~]{4}$/.test(type)) return null;
+    if (size === 1) size = b.readUInt32BE(pos + 8) * 4294967296 + b.readUInt32BE(pos + 12);
+    if (size === 0) size = total - pos;
+    if (size < 8) return null;
+    if (type === 'moov') return -1;
+    if (type === 'mdat') return pos + size < total ? pos + size : null;
+    pos += size;
+  }
+  return null;
 }
 // Un archivo con su comienzo/final guardados: se entrega de ahí y lo que falta se pide (desde donde termina lo guardado)
 function servePreFile(req, res, u, h, f) {
   var m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || 'bytes=0-'); if (!m) return false;
+  var hd = f.head; // el comienzo puede crecer mientras se responde
   var a = +m[1], z = m[2] ? Math.min(+m[2], f.total - 1) : f.total - 1, explicit = !!req.headers.range && req.headers.range !== 'bytes=0-';
   var base = { 'Content-Type': f.type, 'Accept-Ranges': 'bytes' };
   function send(code, slice, from, to) {
@@ -536,14 +559,14 @@ function servePreFile(req, res, u, h, f) {
     res.writeHead(code, hh); return hh;
   }
   if (f.tail && a >= f.tail.start) { send(206, null, a, z); res.end(f.tail.b.slice(a - f.tail.start, z - f.tail.start + 1)); return true; }
-  if (a >= f.head.length) return false;
-  if (z < f.head.length) { send(206, null, a, z); res.end(f.head.slice(a, z + 1)); return true; }
-  var preq = request(u, { headers: h, range: 'bytes=' + f.head.length + '-' + z, timeout: 30000 }, function (err, up) {
+  if (a >= hd.length) return false;
+  if (z < hd.length) { send(206, null, a, z); res.end(hd.slice(a, z + 1)); return true; }
+  var preq = request(u, { headers: h, range: 'bytes=' + hd.length + '-' + z, timeout: 30000 }, function (err, up) {
     if (err || up.statusCode !== 206) { if (up) up.resume(); if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
     send(explicit ? 206 : 200, null, a, z);
     var ef = embFeed(u, h, null); // desde `a`
-    if (ef) { ef = Emb.feed(u, a); ef.push(f.head.slice(a)); }
-    res.write(f.head.slice(a));
+    if (ef) { ef = Emb.feed(u, a); ef.push(hd.slice(a)); }
+    res.write(hd.slice(a));
     up.on('data', function (x) { res.write(x); if (ef) ef.push(x); });
     up.on('end', function () { res.end(); });
     up.on('error', function () { res.end(); });

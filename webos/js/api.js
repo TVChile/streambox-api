@@ -20,6 +20,28 @@ var Api = (function () {
     });
   }
 
+  /** Una respuesta por líneas JSON: [each] por cada una apenas llega; al final, la última. (Un JSON suelto también sirve.) */
+  function lines(url, ms, each) {
+    return new Promise(function (ok, fail) {
+      var x = new XMLHttpRequest(), seen = 0, last = null;
+      function eat(end) {
+        var t = x.responseText || '', i;
+        while ((i = t.indexOf('\n', seen)) >= 0 || (end && seen < t.length && (i = t.length))) {
+          var l = t.slice(seen, i).trim(); seen = i + 1;
+          if (!l) continue;
+          try { last = JSON.parse(l); } catch (e) { continue; }
+          try { each(last); } catch (e) {}
+        }
+      }
+      x.open('GET', url, true); x.timeout = ms || 15000;
+      x.onprogress = function () { if (x.status === 200) eat(false); };
+      x.onload = function () { if (x.status >= 200 && x.status < 300) { eat(true); ok(last); } else fail(new Error('HTTP ' + x.status)); };
+      x.onerror = function () { fail(new Error('red')); };
+      x.ontimeout = function () { fail(new Error('tiempo')); };
+      x.send();
+    });
+  }
+
   function url(path) {
     if (/^https?:/.test(path)) return path;
     return base.replace(/\/$/, '') + path + (key ? (path.indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(key) : '');
@@ -70,5 +92,5 @@ var Api = (function () {
     });
   }
 
-  return { get: get, url: url, live: live, liveSaved: liveSaved, web: WEB, ready: configDone };
+  return { get: get, lines: lines, url: url, live: live, liveSaved: liveSaved, web: WEB, ready: configDone };
 })();

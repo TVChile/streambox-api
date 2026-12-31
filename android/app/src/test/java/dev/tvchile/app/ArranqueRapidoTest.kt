@@ -46,6 +46,7 @@ class ArranqueRapidoTest {
     class Hit(val t: Long, val conn: Int, val path: String, val range: String?)
 
     /** Servidor HTTP/1.1 con conexiones que se reusan, demora al abrir cada una, demora por pedido y velocidad por conexión. */
+    private var inParts = false
     private inner class Lejos(val routes: (String) -> Pair<String, ByteArray>?) {
         val server = java.net.ServerSocket(0, 100, java.net.InetAddress.getByName("127.0.0.1"))
         val port get() = server.localPort
@@ -68,6 +69,14 @@ class ArranqueRapidoTest {
                 val range = lines.firstOrNull { it.startsWith("Range:", true) }?.substringAfter(':')?.trim()
                 hits.add(Hit(System.currentTimeMillis() - t0, id, path, range))
                 Thread.sleep(RTT_MS)
+                if (inParts && path.contains("/play")) {
+                    out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                    val v = JSONObject().put("url", "http://127.0.0.1:$port/hls/master.m3u8").put("contentType", "application/vnd.apple.mpegurl").put("source", "Mi fuente").put("sourceId", "mifuente")
+                    for ((wait, l) in listOf(0L to JSONObject().put("early", JSONObject(v.toString()).put("mine", true)), 3_000L to JSONObject(v.toString()).put("attempt", 0).put("remaining", 0).put("race", org.json.JSONArray()))) {
+                        Thread.sleep(wait); val b = "$l\n".toByteArray(); out.write("${b.size.toString(16)}\r\n".toByteArray() + b + "\r\n".toByteArray()); out.flush()
+                    }
+                    out.write("0\r\n\r\n".toByteArray()); out.flush(); continue
+                }
                 val r = routes(path)
                 if (r == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush(); continue }
                 val (type, body) = r
@@ -126,10 +135,13 @@ class ArranqueRapidoTest {
      * Abre el reproductor y mide hasta que queda listo. [prepare]: lo que se hace antes de tocar Reproducir (con la dirección
      * del video); [waitPrep]: si se espera a que eso termine antes de tocar Reproducir.
      */
-    private fun measure(name: String, prepare: ((Context, String) -> Unit)?, waitPrep: Boolean, remember: Boolean = false): Run {
+    private fun measure(name: String, prepare: ((Context, String) -> Unit)?, waitPrep: Boolean, remember: Boolean = false, parts: Boolean = false): Run {
         var port = 0
+        inParts = parts
         val srv = Lejos { path ->
             when {
+                // La API por partes: Mi fuente al tiro y la respuesta entera recién 3 s después (31-12)
+                parts && path.startsWith("/v1/movies/tt9/play") -> null
                 path.startsWith("/v1/movies/tt9/play") -> "application/json" to JSONObject().put("url", "http://127.0.0.1:$port/hls/master.m3u8")
                     .put("contentType", "application/vnd.apple.mpegurl").put("source", "Lejos").put("sourceId", "lejos").put("attempt", 0).put("remaining", 0).toString().toByteArray()
                 path.startsWith("/hls/") -> video(path)
@@ -198,6 +210,14 @@ class ArranqueRapidoTest {
         val r = measure("frío", null, false)
         assertTrue("no partió (${r.readyMs} ms)", r.readyMs in 0..20_000)
         assertTrue("pidió dos veces lo mismo: ${r.dups}", r.dups.isEmpty())
+    }
+
+    // 31-12: sin nada preparado y el título es de Mi fuente: parte con lo que la API adelanta, sin esperar la respuesta entera (aquí
+    // tarda 3 s más; antes se esperaba completa)
+    @Test fun miFuenteNoEsperaElResto() {
+        val r = measure("Mi fuente adelantada", null, false, parts = true)
+        assertTrue("esperó la respuesta entera (${r.readyMs} ms, 1.er trozo a los ${r.firstSegMs})", r.firstSegMs in 0..2_900)
+        assertTrue("no partió (${r.readyMs} ms)", r.readyMs in 0..20_000)
     }
 
     // Preparado al abrir la ficha y con el comienzo ya guardado: sale casi al instante, sin pedir a internet el primer trozo

@@ -225,6 +225,7 @@ class MainActivity : ComponentActivity() {
     private fun playHero(c: Card) {
         if (opening) return
         opening = true
+        PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) // 31-12: ya, en el mismo toque
         lifecycleScope.launch {
             val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
             opening = false

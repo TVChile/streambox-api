@@ -53,7 +53,20 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   búsqueda de mejor imagen) y al tocar Reproducir solo se espera a la mejor imagen si ya calzó (máx. 3 s; antes hasta 6 s
   aunque no hubiera calzado). Si no, parte la latina al instante y no cambia a mitad.
 
+- **Archivos (MP4/MKV) al instante** (31-12, 1.9.590; medido con `ArranqueArchivoTest`, un servidor lejano simulado): el
+  índice, que casi siempre está al FINAL, se pide apenas llegan los primeros 256 KB y a la vez que el comienzo
+  (`FileParts.indexAt`, `pins`); antes se iba a buscar recién cuando el reproductor llegaba ahí y ese salto cortaba lo que
+  venía bajando. La ficha guarda 512 KB, el índice y, si se retoma a mitad, el video de ese minuto (`resumeAt`). La ficha y
+  el reproductor comparten las mismas partes: al tocar Reproducir no se tira nada (`FileParts.go`). Preparado: 0,25 s
+  (antes 1,1; «Continuar viendo», 2,9).
+- **Lo esencial de la mejor que ya está lista** (31-12, `Prep.Advance`): mientras la carrera espera a una fuente de más
+  prioridad, se va bajando el comienzo de la mejor candidata lista. Quién gana no cambia. Solo con wifi o cable.
+- **Desde el Catálogo** (31-12): el banner de la TV (antes no preparaba nada), la portada del celular y el título enfocado
+  dejan listo el enlace y, con el foco quieto unos 3 s, lo esencial del video (`Prep.essential`).
+
 ### 2. Al partir
+- **La API por partes** (31-12, `askInParts`, `stream=1`): sin nada preparado, cada fuente se empieza a sacar apenas la API la
+  sabe (~0,4 s) y Mi fuente (o NetMirror) se reproduce sin esperar la respuesta entera (~1,2–1,7 s).
 - **Carrera** (`PlayerActivity.runRace`): todas las fuentes a la vez; gana la de más arriba lista. CineCalidad con la
   película confirmada tiene 8 s de ventaja (`CC_GRACE_MS`; antes 14: había gente que se iba esperándola).
 - **Calidad de partida según el servidor** (`HostSpeed`, 16-12): lo que entregó cada servidor la vez anterior (medido
@@ -197,6 +210,11 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
   calidad de partida (`HostSpeed` de Android) no se puede: la calidad la
   elige el reproductor de la TV.
+- **Más cosas listas antes** (31-12, LG 1.11.107, como Android 1.9.590): el banner del Catálogo deja listo su video
+  (`bPrep`), el enlace bueno guardado se comprueba y baja su comienzo en la ficha (`prepareGood`), la API responde por
+  partes a la preparación (`Api.lines`) y un archivo sirve desde el primer 1 MB, con su índice a la vez que el resto (medido
+  con un servidor lejano simulado: tocando a los 0,8 s de abrir la ficha, 3,6 → 2,7 s; a los 6 s, 3,6 → 1,4 s).
+  **Pendiente:** al retomar un ARCHIVO a mitad, bajar por adelantado ese minuto (Android lo calcula con sus lectores).
 - **Rechazos** (29-12, LG 1.11.86): si el servidor rechaza el trozo que el reproductor necesita, se cortan los del adelanto y
   se pide otra vez (antes el reproductor recibía el error); el adelanto sigue con una conexión menos por 3 min.
 - **Comienzo guardado sin pedidos repetidos** (30-12, LG y Samsung 1.11.98): lo que `/pre` está bajando queda en `inflight` y
