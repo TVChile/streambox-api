@@ -98,7 +98,7 @@ object VideoStart {
             dataSpec.uri.toString().let { u -> dev.tvchile.app.ReadAhead.awaitIfFetching(u, 30_000) { got(u) } }
             // 22-11 / 30-12: si el comienzo guardado (al abrir la ficha) o el arranque en paralelo está bajando esto mismo (lista,
             // clave o trozo), se espera (máx. 6 s) y se lee del disco, en vez de pedirlo aparte por otra conexión
-            if (dataSpec.position == 0L && !WholeStream.active(dataSpec.uri.toString())) inflight[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+            if (dataSpec.position == 0L && !WholeStream.active(dataSpec.uri.toString()) && !SegShare.active(dataSpec.uri.toString())) inflight[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
             return inner.open(dataSpec)
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
@@ -172,7 +172,6 @@ object VideoStart {
     // 1.9.287: el reproductor espera lo que viene en camino como mucho 6 s (antes 10): con «Niña Viuda» (videoapi.la) esperó
     // 10 s a una conexión que goteaba y recién ahí pidió el trozo él mismo (19 s hasta la imagen)
     private const val KICK_WAIT_MS = 6_000L
-    private const val FIRST_PART = 256L * 1024 // el primer pedazo de un trozo (como ParallelHttpDataSource.FIRST_CHUNK)
     private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("arranque-video", android.os.Process.THREAD_PRIORITY_DEFAULT))
     // 1.9.287: las partes de cada trozo (las baja ParallelHttpDataSource, con pedido de respaldo si una se cuelga)
     private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6, Bg.factory("arranque-parte", android.os.Process.THREAD_PRIORITY_DEFAULT))
@@ -230,18 +229,16 @@ object VideoStart {
             }
             return emptyList<String>() to null
         }
-        // Lista ya en el disco: reserva su clave / comienzo (y, si los hay, el 1.er pedazo del trozo, que el reproductor pediría
-        // recién DESPUÉS de la clave: así va a la vez) y los manda a bajar. Lo reservado queda reservado ANTES de que quien
+        // Lista ya en el disco: reserva su clave / comienzo y los manda a bajar a la vez que el primer trozo. Lo reservado queda reservado ANTES de que quien
         // llama avise que la lista está: así el reproductor los espera en vez de pedirlos aparte
         fun afterList(uri: String, text: String?) {
-            val (extra, seg) = text?.let { firstOf(uri, it) } ?: (emptyList<String>() to null)
+            val (extra, _) = text?.let { firstOf(uri, it) } ?: (emptyList<String>() to null)
             // 31-12 (GnulaHD «se pega»): en Vidara cada trozo tarda varios segundos en empezar a llegar: los primeros se piden juntos
             // apenas se conoce la lista; el reproductor se suma a ellos (WholeStream: no se piden dos veces)
-            if (text != null && ParallelHttpDataSource.isCrowdShy(headers)) hold(ctx, urisFrom(uri, text, startSec, 14.0).take(4), ua, headers, 0, 12_000)
-            // 1.9.289: el TROZO entero no se baja aquí (el reproductor lo esperaba ENTERO antes de recibir nada); con clave o
-            // comienzo aparte, solo su primer pedazo (256 KB): lo demás lo pide el reproductor a medida que lo necesita
-            val want = extra.distinct() + listOfNotNull(seg?.takeIf { extra.isNotEmpty() })
-            for ((u, l) in want.filter { !fullyCached(ctx, it) }.associateWith { reserve(it) }) submit(u, l, len = if (u == seg) FIRST_PART else -1)
+            // Los demás servidores: el trozo con que se parte (SegShare: el reproductor lo lee por partes a medida que llega)
+            if (text != null) hold(ctx, urisFrom(uri, text, startSec, 14.0).take(if (ParallelHttpDataSource.isCrowdShy(headers)) 4 else 1), ua, headers, 0, 12_000)
+            val want = extra.distinct()
+            for ((u, l) in want.filter { !fullyCached(ctx, it) }.associateWith { reserve(it) }) submit(u, l)
         }
         // 1) La lista principal se reserva YA (antes de que el reproductor la pida): así la espera en vez de pedirla aparte
         val known = lists[url]?.get(url) ?: MasterMemo.peek(url)
@@ -274,16 +271,19 @@ object VideoStart {
         } }.onFailure { release(url, masterLatch) }
     }
 
-    // Empieza a bajar estos trozos a la vez y los mantiene [ms] aunque nadie los esté leyendo todavía. Devuelve cómo soltarlos antes
+    // Empieza a bajar estos trozos a la vez y los mantiene [ms] aunque nadie los esté leyendo todavía
     private val holder by lazy { java.util.concurrent.Executors.newSingleThreadScheduledExecutor(Bg.factory("trozos-listos")) }
-    private fun hold(ctx: Context, uris: List<String>, ua: String, headers: Map<String, String>, prio: Int, ms: Long): (Long) -> Unit {
-        val all = uris.filter { !fullyCached(ctx, it) }.map { WholeStream.join(DataSpec(Uri.parse(it)), ua, headers, prio) }
-        val left = java.util.concurrent.atomic.AtomicBoolean(true)
-        fun drop() { if (left.compareAndSet(true, false)) all.forEach { it.release() } }
-        fun later(t: Long) { runCatching { holder.schedule({ drop() }, t, java.util.concurrent.TimeUnit.MILLISECONDS) }.onFailure { drop() } }
-        later(ms)
-        return { t -> if (t <= 0) drop() else later(t) }
+    private fun hold(ctx: Context, uris: List<String>, ua: String, headers: Map<String, String>, prio: Int, ms: Long) {
+        val want = uris.filter { !fullyCached(ctx, it) }
+        if (ParallelHttpDataSource.isCrowdShy(headers)) {
+            val all = want.map { WholeStream.join(DataSpec(Uri.parse(it)), ua, headers, prio) }
+            runCatching { holder.schedule({ all.forEach { it.release() } }, ms, java.util.concurrent.TimeUnit.MILLISECONDS) }.onFailure { all.forEach { it.release() } }
+        } else for (u in want) holdPool.execute { runCatching {
+            val s = ParallelHttpDataSource.shared(u, ua, headers, prio)
+            runCatching { holder.schedule({ s.release() }, ms, java.util.concurrent.TimeUnit.MILLISECONDS) }.onFailure { s.release() }
+        } }
     }
+    private val holdPool by lazy { java.util.concurrent.Executors.newCachedThreadPool(Bg.factory("arranque-trozo", android.os.Process.THREAD_PRIORITY_DEFAULT)) }
     // Los trozos desde [startSec] que suman [sec] segundos
     private fun urisFrom(base: String, playlist: String, startSec: Double, sec: Double): List<String> {
         val out = ArrayList<String>()
@@ -390,17 +390,32 @@ object VideoStart {
             essential = false
             if (!afterFirst()) return
             images()
-            // 31-12: en Vidara (GnulaHD) los trozos del comienzo se bajan a la vez (de a uno, 10 s de video tardaban ~20 s y al tocar
-            // Reproducir no estaban) y, con wifi, 20 s: lo que demora en empezar a llegar lo que sigue. Si se toca Reproducir a
-            // medio bajar no se cortan: el reproductor se suma
-            val shy = ParallelHttpDataSource.isCrowdShy(headers)
+            // 31-12: los trozos del comienzo se bajan a la vez y, con wifi, 20 s: con trozos de 10–12 s (Vimeos, dropcdn) 10 s era UNO
+            // solo, y en Vidara, de a uno, 10 s tardaban ~20. Si se toca Reproducir a medio bajar no se cortan (son justo los que
+            // el reproductor necesita: se suma a ellos)
             val weak = dev.tvchile.app.tv.LiveLight.weakDevice(ctx)
-            val goal = if (shy && !calm && !weak && unmetered(ctx)) 20.0 else TARGET_SEC
-            val held = if (shy && !calm && budget > 0 && !stop()) hold(ctx, urisFrom(vUri, vText, startSec, goal).take(if (weak) 3 else 8), ua, headers, 1, 60_000) else null
-            try { segments(vUri, vText, startSec, ::write, goal) } finally { held?.invoke(if (myGen != precacheGen.get() && !stop()) 10_000 else 0) }
+            val goal = if (!calm && !weak && unmetered(ctx)) 20.0 else TARGET_SEC
+            fun together(base: String, playlist: String, n: Int) {
+                if (budget <= 0 || myGen != precacheGen.get() || stop()) return
+                val writers = java.util.concurrent.ConcurrentLinkedQueue<CacheWriter>()
+                val jobs = urisFrom(base, playlist, startSec, goal).filter { !fullyCached(ctx, it) }.take(8).map { u ->
+                    java.util.concurrent.FutureTask {
+                        if (myGen != precacheGen.get() || stop()) return@FutureTask
+                        val latch = reserve(u) ?: return@FutureTask // ya la baja otro
+                        try { CacheWriter(ds.createDataSource(), DataSpec(Uri.parse(u)), null, null).also { writers += it }.cache() }
+                        catch (_: java.io.IOException) {} finally { release(u, latch) }
+                    }
+                }
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(n, Bg.factory("comienzo"))
+                jobs.forEach { pool.execute(it) }
+                pool.shutdown()
+                while (!pool.awaitTermination(200, java.util.concurrent.TimeUnit.MILLISECONDS)) if (stop()) { writers.forEach { it.cancel() }; budget = 0 }
+            }
+            val calmN = if (calm || weak) 2 else 3
+            together(vUri, vText, if (ParallelHttpDataSource.isCrowdShy(headers)) (if (calm || weak) 3 else 6) else calmN)
             // El latino, ~10 s; los otros audios (el original) solo su 1.er trozo: el reproductor lo baja al prepararse y
             // después lo deja (suena el latino)
-            for ((n, at) in aTexts.withIndex()) segments(at.first, at.second, startSec, ::write, if (n == 0) TARGET_SEC else 0.001)
+            for ((n, at) in aTexts.withIndex()) if (n == 0) together(at.first, at.second, calmN) else segments(at.first, at.second, startSec, ::write, 0.001)
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo guardar el comienzo: ${e.message}")
         }

@@ -109,6 +109,7 @@ object CineCalidad {
                 fastNow(1_000)?.let { v -> return v.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) } }
                 if (stop()) throw IOException("Filemoon: ya no hace falta")
                 if (SystemClock.elapsedRealtime() - t0 > TIMEOUT_MS - 2_000) windowResult(false) // no salió en todo el plazo
+                forgetCode(code)
                 throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
             }
             windowResult(true)
@@ -122,13 +123,22 @@ object CineCalidad {
     // queda 2 h en memoria: la preparación al abrir la ficha y el reproductor no vuelven a buscar en el sitio
     private val codes = ConcurrentHashMap<String, Pair<Long, String>>()
 
+    // 31-12 (el usuario: «CineCalidad… que cargue ultrarrápido»): el código de cada película queda 30 días en el equipo (prefs
+    // `cccodes`): la próxima vez no se busca en el sitio (2 pedidos y 1–4 s menos). Si ese código no dio el video, se olvida
+    private fun savedCode(k: String): String? = fastPrefs?.getString("c|$k", null)?.split(' ')?.takeIf { it.size == 2 && System.currentTimeMillis() - (it[0].toLongOrNull() ?: 0L) < 30L * 86_400_000 }?.get(1)
+    private fun saveCode(k: String, code: String) { fastPrefs?.let { p -> p.edit().apply { if (p.all.size > 500) p.all.keys.filter { it.startsWith("c|") }.forEach { remove(it) } }.putString("c|$k", "${System.currentTimeMillis()} $code").apply() } }
+    private fun forgetCode(code: String) {
+        codes.entries.removeIf { it.value.second == code }
+        fastPrefs?.let { p -> p.all.filter { (k, v) -> k.startsWith("c|") && (v as? String)?.endsWith(" $code") == true }.keys.forEach { p.edit().remove(it).apply() } }
+    }
+
     internal fun codeFor(base: String, info: JSONObject): String {
         val k = base + "|" + info.optString("name") + "|" + info.optString("original") + "|" + info.optInt("year", 0)
         codes[k]?.takeIf { SystemClock.elapsedRealtime() - it.first < REUSE_MS }?.let { return it.second }
         // Dos a la vez (la búsqueda adelantada y la carrera): la segunda espera a la primera, no se busca dos veces
         return synchronized(locks.getOrPut(k) { Any() }) {
             codes[k]?.takeIf { SystemClock.elapsedRealtime() - it.first < REUSE_MS }?.second
-                ?: filemoonCode(base, info).also { codes[k] = SystemClock.elapsedRealtime() to it }
+                ?: (savedCode(k) ?: filemoonCode(base, info).also { saveCode(k, it) }).also { codes[k] = SystemClock.elapsedRealtime() to it }
         }
     }
 

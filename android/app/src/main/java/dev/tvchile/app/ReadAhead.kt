@@ -80,7 +80,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         /** [got]: cuánto hay bajado; si en 4 s no llegó nada más (conexión muerta), no se espera y lo pide el reproductor. */
         fun awaitIfFetching(uri: String, maxMs: Long, got: () -> Long = { -1 }) {
             val f = fetching[uri] ?: return
-            if (WholeStream.active(uri)) return // 31-12: el reproductor lee lo que ya llegó de ese mismo trozo
+            if (WholeStream.active(uri) || SegShare.active(uri)) return // 31-12: el reproductor lee lo que ya llegó de ese mismo trozo
             val end = System.nanoTime() + maxMs * 1_000_000; var last = got(); var at = System.nanoTime()
             while (System.nanoTime() < end) {
                 if (runCatching { f.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(true)) return

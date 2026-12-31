@@ -120,6 +120,8 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   pedazos de 4 MB a la vez (nuevo 15-12; antes de a uno)**, partiendo 8 MB más allá de lo que baja el reproductor.
 - **Servidores con mañas** (se marcan una vez y valen para todas las fuentes que los usen):
   - Vidara: trozos enteros, sin tope propio de conexiones (31-12: 12 a la vez rinden 87 Mb/s sin rechazos; si se queja, `HostGate`).
+  - Los demás servidores: lo mismo por partes (`SegShare`, 31-12): el trozo que ya viene en camino se lee a medida que llega. Topes
+    ya conocidos en `HostGate.KNOWN` (mp4upload 3, supercdn.ws 8, dropcdn.io 10).
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo), por `WholeStream`: cada trozo se baja UNA vez
     para el reproductor, los 3 que siguen, el adelanto y la ficha, y se lee a medida que llega; uno mudo o a gotas se pide otra vez
     sobre el mismo búfer. **Nunca esperar un trozo entero para entregarlo ni para pedir los siguientes.**

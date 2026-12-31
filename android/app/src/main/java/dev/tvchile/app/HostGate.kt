@@ -29,7 +29,9 @@ object HostGate {
     private const val KEEP_MS = 24 * 3600_000L
     private val WAITS = longArrayOf(700, 1_500, 2_500, 4_000)
     // Servidores ya conocidos: con cuántas parten (y desde cuántas rechazan)
-    private val KNOWN = mapOf("mp4upload.com" to intArrayOf(3, 6))
+    private val KNOWN = mapOf("mp4upload.com" to intArrayOf(3, 6),
+        // 31-12: medido (supercdn.ws responde 429 con 11 o más a la vez) y visto en los reportes de la casa (dropcdn.io, 13–17)
+        "supercdn.ws" to intArrayOf(8, 11), "dropcdn.io" to intArrayOf(10, 13))
 
     class Slot internal constructor(val host: String, val prio: Int) {
         @Volatile var preempted = false; internal set
