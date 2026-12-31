@@ -29,6 +29,8 @@ import android.widget.TextView
 class NvDialog private constructor(private val a: Activity, title: String) {
     private val dialog = Dialog(a)
     private val tv = isTvUi(a)
+    private var scroll: ScrollView? = null
+    private val panel = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
     private val msg: TextView
     private val opts: LinearLayout
     private val bar: LinearLayout       // barra de avance (actualizar): oculta salvo `progress`
@@ -41,7 +43,6 @@ class NvDialog private constructor(private val a: Activity, title: String) {
     private fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
 
     init {
-        val panel = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         val titleV = TextView(a).apply { text = title; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD) }
         msg = TextView(a).apply { setTextColor(Color.parseColor("#C8C8CC")); visibility = View.GONE; setLineSpacing(0f, 1.15f) }
         opts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
@@ -62,7 +63,7 @@ class NvDialog private constructor(private val a: Activity, title: String) {
             // Panel a la derecha, de borde a borde en alto, vidrio oscuro con el resto de la pantalla apagado
             panel.setPadding(dp(36), dp(48), dp(28), dp(32))
             panel.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#E6181B21"), Color.parseColor("#F2121418"))).apply {
+                intArrayOf(Color.parseColor("#FF181B21"), Color.parseColor("#FF121418"))).apply {
                 cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f, dp(22).toFloat(), dp(22).toFloat())
             }
             titleV.textSize = 28f
@@ -70,7 +71,8 @@ class NvDialog private constructor(private val a: Activity, title: String) {
             panel.addView(titleV, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             panel.addView(msg, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             panel.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18); bottomMargin = dp(10) })
-            panel.addView(ScrollView(a).apply { addView(opts); isFocusable = false; isVerticalScrollBarEnabled = false; clipToPadding = false; setPadding(0, dp(14), 0, dp(6)) },
+            scroll = ScrollView(a).apply { addView(opts); isFocusable = false; isVerticalScrollBarEnabled = false; clipToPadding = false; setPadding(0, dp(14), 0, dp(6)) }
+            panel.addView(scroll,
                 LinearLayout.LayoutParams(-1, 0).apply { weight = 1f })
             panel.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             dialog.setContentView(panel)
@@ -229,9 +231,17 @@ class NvDialog private constructor(private val a: Activity, title: String) {
                 btns.removeView(last)
                 addButton(last.text.toString(), null, primary = true).setOnClickListener { last.performClick() }
             }
-        } else if (btns.childCount > 1 && opts.childCount == 0) {
-            // TV: el botón que hace algo va primero, arriba (es el que queda enfocado)
-            val last = btns.getChildAt(btns.childCount - 1); btns.removeView(last); btns.addView(last, 0)
+        } else {
+            if (btns.childCount > 1 && opts.childCount == 0) {
+                // TV: el botón que hace algo va primero, arriba (es el que queda enfocado)
+                val last = btns.getChildAt(btns.childCount - 1); btns.removeView(last); btns.addView(last, 0)
+            }
+            if (opts.childCount == 0) {
+                // Solo un aviso (sin lista): todo junto al medio del panel, los botones bajo el texto
+                scroll?.visibility = View.GONE
+                panel.gravity = Gravity.CENTER_VERTICAL
+                (btns.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(30)
+            }
         }
         dialog.show()
         // El foco parte en la opción elegida (o la primera); sin opciones, en el botón principal
