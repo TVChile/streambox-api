@@ -73,12 +73,12 @@ mid.m3u8
         val port = server()
         val base = "http://127.0.0.1:$port/"
         VideoStart.precache(ctx, base + "master.m3u8", true, emptyMap(), "ua", 0.0, "Spanish", 1080)
-        // La calidad de partida (≤ 2,8 Mb/s o, si no hay, la más baja: mid), el audio latino (es) y 3 trozos de 4 s (≥ 10 s); nada de hi
+        // La calidad de partida (≤ 2,8 Mb/s o, si no hay, la más baja: mid), el audio latino (es) y, con wifi, 5 trozos de 4 s (20 s, 31-12); nada de hi
         assertTrue(asked.toString(), asked.containsAll(listOf("master.m3u8", "mid.m3u8", "es.m3u8", "mid0.ts", "mid1.ts", "mid2.ts", "es0.ts", "es2.ts")))
         // 05-12 (MasterTrim): la lista no dice los CODECS, así que el reproductor baja al prepararse también la lista y el
         // 1.er trozo del original (inglés): quedan en el disco, pero solo ese trozo
         assertTrue(asked.toString(), asked.containsAll(listOf("en.m3u8", "en0.ts")))
-        assertFalse(asked.toString(), asked.any { it.startsWith("hi") || it == "en1.ts" || it == "mid3.ts" })
+        assertFalse(asked.toString(), asked.any { it.startsWith("hi") || it == "en1.ts" || it == "mid5.ts" })
         assertEquals(4, VideoStart.playlists(base + "master.m3u8").size)
         // El reproductor los lee del equipo aunque el servidor ya no responda
         val dead = DataSource.Factory { object : DataSource {
@@ -149,8 +149,8 @@ mid.m3u8
     }
 
     // 22-11 (pedidos en paralelo): al tocar Reproducir, la principal y las listas de video y audio se bajan por pasos
-    // JUNTOS (2 viajes, no 3). 1.9.289: el trozo de video ya NO se baja aquí (el reproductor lo esperaba entero): lo baja
-    // el reproductor recibiendo los datos a medida que llegan
+    // JUNTOS (2 viajes, no 3). 31-12: también el trozo con que se parte (solo el primero): el reproductor se suma y lo lee a
+    // medida que llega (SegShare); entre 1.9.289 y 1.9.595 no se pedía aquí porque lo esperaba entero
     @Test fun arranqueEnParalelo() {
         val port = server()
         delayMs = 400
@@ -166,7 +166,8 @@ mid.m3u8
         assertTrue("no quedaron las listas: $asked", VideoStart.fullyCached(ctx, base + "mid.m3u8") && VideoStart.fullyCached(ctx, base + "es.m3u8"))
         assertTrue("tardó $took ms (de a uno serían ≥ 1200)", took < 1150)
         // (la lista del inglés sí: sin CODECS el reproductor la pide al prepararse, ver MasterTrim)
-        assertFalse("bajó trozos o lo que el reproductor no usa: $asked", asked.any { it.endsWith(".ts") || it.startsWith("hi") })
+        assertFalse("bajó trozos o lo que el reproductor no usa: $asked", asked.any { it.endsWith(".ts") && !it.endsWith("0.ts") || it.startsWith("hi") })
+        assertTrue("pidió dos veces: $asked", asked.size == asked.distinct().size)
     }
 
     // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
@@ -291,7 +292,7 @@ mid.m3u8
         enc.clear()
         VideoStart.precache(ctx, base + "master2.m3u8", true, emptyMap(), "ua", 0.0, null, 1080)
         assertTrue("principal: ${enc["master2.m3u8"]}", enc["master2.m3u8"].orEmpty().contains("gzip"))
-        assertEquals("trozo: $enc", "identity", enc["seg-1-v1-a2.ts"])
+        assertEquals("trozo: $enc", "identity", enc["seg-2-v1-a2.ts"]) // el 1 ya venía en camino desde el arranque
         assertEquals(master, fromDisk(base + "master2.m3u8"))
         srv.close()
     }

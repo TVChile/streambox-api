@@ -42,4 +42,13 @@ class CineCalidadTest {
         val soloIngles = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",URI=\"a.m3u8\"\n"
         assertTrue(runCatching { CineCalidad.latinoAudio(soloIngles) }.exceptionOrNull() is CineCalidad.NotFound)
     }
+
+    // 31-12: el código de Filemoon de cada película queda en el equipo: al volver a abrir la app no se busca otra vez en el sitio
+    @Test fun codigoRecordadoAlReabrirLaApp() {
+        val p = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("filemoon", 0)
+        p.edit().putString("c|http://127.0.0.1:9|Shrek|Shrek|2001", "${System.currentTimeMillis()} abc123def").apply()
+        CineCalidad.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        val info = org.json.JSONObject().put("name", "Shrek").put("original", "Shrek").put("year", 2001)
+        assertEquals("abc123def", CineCalidad.codeFor("http://127.0.0.1:9", info)) // el sitio ni existe: 0 pedidos
+    }
 }
