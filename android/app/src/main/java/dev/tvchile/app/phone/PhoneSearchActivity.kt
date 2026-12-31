@@ -169,7 +169,7 @@ class PhoneSearchActivity : ComponentActivity() {
         lifecycleScope.launch {
             val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
             opening = false
-            if (d == null) { android.widget.Toast.makeText(this@PhoneSearchActivity, "No se pudo abrir. Revisa tu internet.", android.widget.Toast.LENGTH_LONG).show(); return@launch }
+            if (d == null) { android.widget.Toast.makeText(this@PhoneSearchActivity, dev.tvchile.app.tv.Api.openError(this@PhoneSearchActivity), android.widget.Toast.LENGTH_LONG).show(); return@launch }
             if (!dev.tvchile.app.tv.PlayLauncher.playBest(this@PhoneSearchActivity, d)) openCard(c)
         }
     }

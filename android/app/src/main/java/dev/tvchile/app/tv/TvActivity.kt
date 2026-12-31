@@ -223,13 +223,13 @@ class TvActivity : FragmentActivity() {
     // 17-12: con el dedo (celular en modo TV) también cuenta como «ya está navegando» (antes solo las teclas: deslizando
     // con el dedo, lo que llegaba de fondo se dibujaba al instante y la lista volvía arriba del todo)
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) used = true
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) feed.used = true
         return super.dispatchTouchEvent(ev)
     }
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) used = true
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) feed.used = true
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
         if (rowKeys(event)) return true
@@ -400,10 +400,10 @@ class TvActivity : FragmentActivity() {
         // 17-12: lo que llegó de fondo mientras se navegaba se pone ahora, con la pantalla tapada (al volver ya está y el
         // foco sigue en la misma tarjeta); la próxima vez que se muestre se vuelve a esperar a que se navegue
         if (pendingBg && home.isNotEmpty()) render()
-        used = false
+        feed.stopped()
     }
 
-    override fun onStart() { super.onStart(); stopped = false; ahead?.resume() }
+    override fun onStart() { super.onStart(); stopped = false; if (feed.started() && home.isNotEmpty()) load(); ahead?.resume() }
 
     override fun onResume() {
         super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
@@ -412,7 +412,7 @@ class TvActivity : FragmentActivity() {
         if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render(bg = true) } } }
-        lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) { load(); more.refresh { render(bg = true) } } }
+        lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) { renamed = true; load(); if (!feed.fixed) more.refresh { render(bg = true) } } }
     }
 
     // ---------- La portada se va al bajar (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso») ----------
@@ -518,6 +518,7 @@ class TvActivity : FragmentActivity() {
                 .apply { if (tInternet >= 0) put("red", Api.homeNetMs).put("armar", Api.homeParseMs).put("kb", Api.homeKb) }) // 16-12
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
             Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render(bg = true) }
+            if (renamed) { renamed = false; feed.rename(home); if (home.isNotEmpty()) render() }
             if (home.isEmpty()) {
                 adapter.submit(emptyList())
                 Toast.makeText(this@TvActivity, "No se pudo cargar el catálogo. Revisa tu internet.", Toast.LENGTH_LONG).show()
@@ -550,14 +551,16 @@ class TvActivity : FragmentActivity() {
     // 17-12 (el usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba de
     // nuevo»): esperar 2,5 s quieto no bastaba (al leer una portada se quedaba quieto y ahí se rearmaba todo; con el dedo ni
     // siquiera se esperaba y la lista volvía arriba). Ahora, como Netflix, el inicio NO cambia mientras se está usando:
-    // lo que llega de fondo después de la primera tecla o el primer toque se guarda y se pone al dejar la pantalla (abrir
-    // una ficha, otra sección, Home). Antes de tocar nada (al abrir, lo guardado y enseguida lo de internet) sí se pone al
+    // lo que llega de fondo después de la primera tecla o el primer toque se guarda (HomeHold: desde el 31-12, tampoco
+    // cambia al ir y volver de una ficha). Antes de tocar nada (al abrir, lo guardado y enseguida lo de internet) sí se pone al
     // instante. Y cuando se pone, solo cambia lo que cambió (TvRowsAdapter.submit): el foco y las filas quedan donde estaban
-    private var used = false      // ya se tocó algo (control o dedo) desde que se mostró la pantalla
+    private var renamed = false // hubo cambios en /mifuente: su nombre y póster se ponen en las tarjetas que ya se ven
+    private val feed = dev.tvchile.app.tv.HomeHold() // 31-12: las filas no cambian mientras se usa (tampoco al volver de una ficha)
     private var pendingBg = false // llegó algo de fondo mientras se navegaba: se pone al dejar la pantalla
     private var stopped = false
     private fun render(bg: Boolean = false) {
         if (gone()) return
+        val home = feed.home(this.home); val because = feed.because(this.because) // 31-12: fijas mientras se usa
         val list = ArrayList<RowModel>()
         val cw = ContinueWatching.load(this).map { MainActivity.cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
@@ -574,7 +577,7 @@ class TvActivity : FragmentActivity() {
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + more.version
         if (key == shownKey) { if (!bg) pendingBg = false; return }
-        if (bg && shownKey.isNotEmpty() && used && !stopped) { pendingBg = true; return }
+        if (bg && shownKey.isNotEmpty() && feed.used && !stopped) { pendingBg = true; return }
         pendingBg = false
         val first = shownKey.isEmpty()
         shownKey = key
@@ -632,7 +635,7 @@ class TvActivity : FragmentActivity() {
         if (!gone()) {
             val p = Family.activeId(this)
             // 17-12: otro perfil = otro inicio entero (se arma desde arriba, como al abrir)
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; spotCard = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
+            if (p != famPid) { famPid = p; feed.reset(); because = null; home = emptyList(); shownKey = ""; spotCard = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 

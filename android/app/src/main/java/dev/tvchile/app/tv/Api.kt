@@ -249,6 +249,8 @@ object Api {
     }
 
     /** ¿El inicio en memoria es reciente? (entonces no hace falta pedirlo otra vez) */
+    /** Por qué no abrió una ficha (31-12: decía «Revisa tu internet» cuando la falla era de la API). */
+    fun openError(ctx: Context) = if (NetWatch.online(ctx)) "No se pudo abrir este título. Prueba de nuevo en un momento." else "No se pudo abrir. Revisa tu internet."
     fun homeFresh() = homeMem != null && System.currentTimeMillis() - homeAt < HOME_FRESH_MS
     fun homeMemory(): List<Row>? = homeMem
 

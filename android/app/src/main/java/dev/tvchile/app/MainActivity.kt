@@ -90,27 +90,27 @@ class MainActivity : ComponentActivity() {
         if (!isFinishing && !isDestroyed) {
             val p = dev.tvchile.app.tv.Family.activeId(this)
             // 17-12: otro perfil = otro inicio entero; lo del mismo perfil que llega de otro equipo, como todo lo de fondo
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); shownKey = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
+            if (p != famPid) { famPid = p; feed.reset(); because = null; home = emptyList(); shownKey = ""; more.reset(); load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 
     // 10-12: la portada avanza y prepara destacados solo con el inicio a la vista (HomeAdapter.pause)
-    override fun onStart() { super.onStart(); stopped = false; adapter.resume(); ahead?.resume() }
+    override fun onStart() { super.onStart(); stopped = false; if (feed.started() && home.isNotEmpty()) load(); adapter.resume(); ahead?.resume() }
     override fun onStop() {
         adapter.pause(); ahead?.pause(); super.onStop()
         stopped = true
         // 17-12: lo que llegó de fondo mientras se deslizaba se pone ahora, con la pantalla tapada (al volver ya está, en el mismo lugar)
         if (pendingBg && home.isNotEmpty()) render()
-        used = false
+        feed.stopped()
     }
 
     // 17-12: tocar la pantalla (o una tecla) cuenta como «ya está usando el inicio»
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) used = true
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) feed.used = true
         return super.dispatchTouchEvent(ev)
     }
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) used = true
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) feed.used = true
         return super.dispatchKeyEvent(event)
     }
     override fun onDestroy() { dev.tvchile.app.tv.Family.unlisten(famListener); pulsing?.cancel(); adapter.pause(); super.onDestroy() }
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
         // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@MainActivity).let { b -> if (b?.id != because?.id && !(isFinishing || isDestroyed)) { because = b; if (home.isNotEmpty()) render(bg = true) } } }
-        lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) { load(); more.refresh { render(bg = true) } } }
+        lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) { renamed = true; load(); if (!feed.fixed) more.refresh { render(bg = true) } } }
     }
 
     // 15-12 (demo «B · portada a pantalla completa», como el Netflix clásico): la portada empieza detrás de la hora; arriba
@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
             opening = false
-            if (d == null) { Toast.makeText(this@MainActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); return@launch }
+            if (d == null) { Toast.makeText(this@MainActivity, dev.tvchile.app.tv.Api.openError(this@MainActivity), Toast.LENGTH_LONG).show(); return@launch }
             if (!PlayLauncher.playBest(this@MainActivity, d)) openDetail(c.type, c.id)
         }
     }
@@ -257,6 +257,7 @@ class MainActivity : ComponentActivity() {
                 .put("filas", home.size).put("pantalla", "celular"))
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
             Novedades.refresh(this@MainActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render(bg = true) }
+            if (renamed) { renamed = false; feed.rename(home); if (home.isNotEmpty()) render() }
             loading.visibility = View.GONE
             skeleton(false)
             empty.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
@@ -274,14 +275,16 @@ class MainActivity : ComponentActivity() {
     // experiencia de usuario»): antes cada cosa que llegaba de fondo (el inicio de internet, las novedades, «Porque
     // viste…», cambios de /mifuente o de la familia) rearmaba el inicio entero mientras se deslizaba: el carrusel volvía al
     // primero y las filas a su comienzo. Ahora, como Netflix, el inicio NO cambia mientras se está usando: lo que llega de
-    // fondo después del primer toque se guarda y se pone al dejar la pantalla; antes de tocar nada se pone al instante. Y
+    // fondo después del primer toque se guarda (HomeHold: desde el 31-12, tampoco cambia al ir y volver de una ficha); antes de tocar nada se pone al instante. Y
     // al ponerlo solo cambia lo que cambió (HomeAdapter.submit): lo que se está viendo no se mueve
-    private var used = false      // ya se tocó la pantalla desde que se mostró
+    private var renamed = false // hubo cambios en /mifuente: su nombre y póster se ponen en las tarjetas que ya se ven
+    private val feed = dev.tvchile.app.tv.HomeHold() // 31-12: las filas no cambian mientras se usa (tampoco al volver de una ficha)
     private var pendingBg = false // llegó algo de fondo mientras se usaba: se pone al dejar la pantalla
     private var stopped = false
 
     private fun render(bg: Boolean = false) {
         if (isFinishing || isDestroyed) return
+        val home = feed.home(this.home); val because = feed.because(this.because) // 31-12: fijas mientras se usa
         val list = ArrayList<RowModel>()
         // 1.9.449: la portada del día (la de la API, armada para el perfil) es el carrusel de arriba; no va también como fila
         val board = home.firstOrNull { Api.isBillboard(it) }
@@ -301,7 +304,7 @@ class MainActivity : ComponentActivity() {
         // 17-12: por el contenido del inicio (antes por el objeto: el mismo inicio vuelto a leer lo rearmaba entero)
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + noHeroes + "|" + more.version
         if (key == shownKey) { if (!bg) pendingBg = false; return }
-        if (bg && shownKey.isNotEmpty() && used && !stopped) { pendingBg = true; return }
+        if (bg && shownKey.isNotEmpty() && feed.used && !stopped) { pendingBg = true; return }
         pendingBg = false
         shownKey = key
         base = list

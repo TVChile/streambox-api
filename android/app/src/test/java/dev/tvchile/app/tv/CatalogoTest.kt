@@ -607,13 +607,18 @@ class CatalogoTest {
         loop.idleFor(java.time.Duration.ofMillis(3000)) // antes, a los 2,5 s quieto se rearmaba todo
         assertEquals("se rearmó mientras se navegaba", n, rows.adapter!!.itemCount)
         assertTrue("se perdió el foco", a.window.decorView.findFocus() === antes)
-        // Al dejar la pantalla (abrir una ficha) se pone; al volver, el foco sigue en la misma tarjeta
+        // 31-12 («abro un título, me devuelvo atrás y ya no está»): al ir a una ficha y volver, las mismas filas
         c.pause().stop(); loop.idle()
-        assertEquals("no se puso al dejar la pantalla", n + 1, rows.adapter!!.itemCount)
-        c.start().resume(); loop.idleFor(java.time.Duration.ofMillis(800))
-        val tras = a.window.decorView.findFocus()
-        assertTrue("al volver no está la misma tarjeta (${tras?.getTag(R.id.poster)} vs ${antes.getTag(R.id.poster)})", tras != null && tras.getTag(R.id.poster) == antes.getTag(R.id.poster))
-        assertEquals("cambió de fila", filaAntes + 1, rows.findContainingViewHolder(tras!!)!!.bindingAdapterPosition)
+        assertEquals("cambió al abrir una ficha", n, rows.adapter!!.itemCount)
+        c.restart().resume(); loop.idleFor(java.time.Duration.ofMillis(800))
+        assertEquals("cambió al volver de la ficha", n, rows.adapter!!.itemCount)
+        assertTrue("se perdió el foco al volver", a.window.decorView.findFocus()?.getTag(R.id.poster) == antes.getTag(R.id.poster))
+        // Tras mucho rato fuera de la app sí se pone lo nuevo; el foco sigue en la misma tarjeta
+        c.pause().stop(); loop.idleFor(java.time.Duration.ofMillis(50))
+        HomeHold.longBackAt = android.os.SystemClock.elapsedRealtime() + 1
+        c.restart().resume()
+        assertEquals("no se puso tras mucho rato fuera", n + 1, rows.adapter!!.itemCount)
+        HomeHold.longBackAt = 0
         c.pause().stop().destroy(); loop.idle()
     }
 

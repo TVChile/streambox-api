@@ -184,6 +184,7 @@ class App : Application() {
                     Net.wakeFresh(); FrameWatch.wake()
                     MainWatch.watch(a, "despertar", 12_000)
                 }
+                if (started == 0 && backAt > 0 && android.os.SystemClock.elapsedRealtime() - backAt >= dev.tvchile.app.tv.HomeHold.LONG_MS) dev.tvchile.app.tv.HomeHold.longBackAt = android.os.SystemClock.elapsedRealtime()
                 started++; MemWatch.started()
                 dev.tvchile.app.tv.Presence.screenStarted(a); dev.tvchile.app.tv.Presence.appStarted() }
             // 04-12: al dejar la app (ninguna pantalla a la vista) se manda lo que quedó juntado del reporte de tiempos. Antes

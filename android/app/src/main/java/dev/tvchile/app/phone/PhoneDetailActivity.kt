@@ -102,7 +102,7 @@ class PhoneDetailActivity : ComponentActivity() {
             if (!::detail.isInitialized) {
                 tNetAt = android.os.SystemClock.elapsedRealtime()
                 try { val d = Api.details(type, id); tNet = android.os.SystemClock.elapsedRealtime() - tNetAt; if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada
-                catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish(); return@launch }
+                catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, dev.tvchile.app.tv.Api.openError(this@PhoneDetailActivity), Toast.LENGTH_LONG).show(); finish(); return@launch }
             }
             PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */
         }

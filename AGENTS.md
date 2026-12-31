@@ -121,6 +121,8 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 5. **Leer solo por clave primaria o índice.** Prohibido `SELECT *` sin `WHERE` sobre tablas grandes y prohibido `LIKE '%…%'`: la búsqueda va por la tabla FTS5.
 6. **No escribir si nada cambió.** Usar `INSERT OR IGNORE` y escribir solo cuando el estado cambia (ej. una cuenta entra o sale de límite), nunca contadores por petición.
 7. Agrupar escrituras con `db.batch()`.
+7b. **Medir las lecturas antes de publicar una consulta que recorre mucho** (31-12, se acabaron las del día y no abría ninguna ficha): `meta.rows_read` en local con miniflare. D1 cuenta cada fila recorrida, también cada elemento de `json_each`, y un `rowid > ?` sobre FTS5 sin `CAST(? AS INTEGER)` recorre desde el principio.
+7c. **Sin D1 la API sigue andando** (`dbguard.js`): si la base falla se responde error o se arma en el momento, nunca «vacío» (las apps lo guardan encima de lo bueno).
 8. Las tareas de limpieza (`DELETE` de caché vencida) van en el cron, no en peticiones de usuarios.
 
 ### Fuentes y cuentas

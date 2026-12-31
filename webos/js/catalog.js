@@ -30,14 +30,36 @@ var Catalog = (function () {
   var bCards = [], bMovedAt = 0, bMs = 420; // 12-12: las 4 tarjetas de la tira (bBuild) y cuándo empezó el último paso
 
   // ---------- filas ----------
+  // 31-12 (Android HomeHold; el usuario: «abro un título del feed, me devuelvo atrás y ya no está, o me aparece otra fila»):
+  // después de la primera tecla las filas quedan fijas, también al ir y volver de una ficha o del reproductor; lo nuevo
+  // espera a volver tras 30 min fuera de la app, a abrirla de nuevo o a otro perfil. «Continuar viendo» y «Mi lista» sí
+  // cambian, y un nombre o póster cambiado en /mifuente se pone en su misma tarjeta
+  var held = null, heldBc = null, leftAt = 0;
+  function feed() {
+    if (!(used && held)) { held = home ? LiveSearch.novedades.merge(home, LiveSearch.novedades.cached()) : null; heldBc = Cat.because(); }
+    return held || [];
+  }
+  function heldRename() {
+    if (!used || !held || !home) return;
+    var by = {};
+    home.forEach(function (r) { r.items.forEach(function (i) { by[i.type + ':' + i.id] = i; }); });
+    held = held.map(function (r) {
+      return Object.assign({}, r, { items: r.items.map(function (i) { var n = by[i.type + ':' + i.id]; return n ? Object.assign({}, i, { title: n.title, poster: n.poster, posterEdited: n.posterEdited }) : i; }) });
+    });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { leftAt = Date.now(); return; }
+    if (leftAt && Date.now() - leftAt > 30 * 60000) { used = false; if (App.section() === 'catalog') { bgRender(); load(); } else built = false; }
+  });
+
   function render() {
-    var list = [];
+    var list = [], hm = feed();
     var cw = Cat.cwCards(); if (cw.length) list.push({ title: 'Continuar viendo', cards: cw, wide: true });
     var my = Cat.myList(); if (my.length) list.push({ title: 'Mi lista', cards: my.map(Cat.card) });
-    var bc = (home || []).some(function (r) { return /^porque~/.test(r.id); }) ? null : Cat.because(); if (bc) // 14-12: sin repetir el «Porque viste…» del perfil
+    var bc = hm.some(function (r) { return /^porque~/.test(r.id); }) ? null : heldBc; if (bc) // 14-12: sin repetir el «Porque viste…» del perfil
     list.push({ title: bc.title, cards: bc.items.map(Cat.card) });
     // 1.11.31: la portada del día es el banner; no se repite como fila (Android 1.9.449)
-    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push(toRow(r)); });
+    hm.forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push(toRow(r)); });
     more.rows.forEach(function (r) { list.push(r); });
     list = uniqueRows(list, {});
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
@@ -337,7 +359,7 @@ var Catalog = (function () {
   function heroOffset() { return HERO_OFFSET; }
 
   function bannerItems() {
-    var r = (home || []).filter(function (x) { return Cat.isBillboard(x); })[0] || (home || [])[0];
+    var hm = feed(), r = hm.filter(function (x) { return Cat.isBillboard(x); })[0] || hm[0];
     var seen = {};
     return r ? r.items.map(Cat.card).filter(function (c) { if (!c.id || seen[c.id]) return false; seen[c.id] = 1; return true; }).slice(0, 8) : [];
   }
@@ -701,14 +723,14 @@ var Catalog = (function () {
   // El usuario: «el catálogo se recarga y se pierde el foco, o estoy haciendo scroll y me manda para arriba de nuevo».
   // Lo que llega de fondo (el inicio de internet, las novedades, cambios de /mifuente o de la familia) rearmaba todo el
   // Catálogo mientras se navegaba (las tarjetas se volvían a armar y los pósters a pedir). Ahora, como Netflix, no cambia
-  // mientras se está usando: después de la primera tecla se guarda y se pone al dejar el Catálogo (abrir una ficha, otra
-  // sección); antes de tocar nada, al instante. Y si lo que llegó es igual a lo que se ve, no se toca nada
-  var used = false, pending = false, shownSig = '';
+  // mientras se está usando: después de la primera tecla se guarda (desde el 31-12, tampoco cambia al ir y volver de una
+  // ficha: feed); antes de tocar nada, al instante. Y si lo que llegó es igual a lo que se ve, no se toca nada
+  var used = false, pending = false, shownSig = '', renamed = false;
   function rowsSig() {
     var cw = Cat.cwCards().map(function (c) { return c.id + ':' + c.subtitle + ':' + c.progress + ':' + (c.pinned ? 1 : 0); }).join(',');
     var my = Cat.myList().map(function (c) { return c.id; }).join(',');
-    var bc = Cat.because();
-    var h = LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).map(function (r) { return r.id + '=' + r.title + ':' + r.items.map(function (i) { return i.id + '/' + i.title + '/' + (i.poster || ''); }).join(','); }).join('|');
+    var hm = feed(), bc = heldBc;
+    var h = hm.map(function (r) { return r.id + '=' + r.title + ':' + r.items.map(function (i) { return i.id + '/' + i.title + '/' + (i.poster || ''); }).join(','); }).join('|');
     return cw + '#' + my + '#' + (bc ? bc.id : '') + '#' + h;
   }
   function bgRender() {
@@ -722,13 +744,13 @@ var Catalog = (function () {
   function load() {
     bSeen = Date.now(); if (zone === 'banner' && bItems.length) bPrep(); // se volvió al Catálogo: el del banner queda listo
     // 14-12: si la API ocultó o devolvió títulos, Continuar viendo se vuelve a pintar (editsCheck es de fondo y compartido)
-    Cat.editsCheck().then(function (ch) { if (ch.length && home) { bgRender(); moreRefresh(); } });
+    Cat.editsCheck().then(function (ch) { if (ch.length && home) { renamed = true; bgRender(); if (!used) moreRefresh(); } });
     // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas
     var t0 = Date.now(), rep = { guardado: null, internet: null }, sendRep = function () { rep.filas = rows.length; Report.add('catalogo', rep); Report.shown('catalogo'); };
     var cached = Cat.homeCached();
     if (cached && cached !== home) { home = cached; render(); rep.guardado = Date.now() - t0; }
     if (!Cat.homeFresh()) {
-      Cat.home().then(function (h) { rep.internet = Date.now() - t0; if (h !== home) { home = h; bgRender(); } sendRep(); }, function (e) { rep.error = String(e && e.message || e).slice(0, 120); sendRep(); throw e; })
+      Cat.home().then(function (h) { rep.internet = Date.now() - t0; if (h !== home) { home = h; if (renamed && used) { renamed = false; heldRename(); if (App.section() === 'catalog' && rowsSig() !== shownSig) render(); else if (App.section() !== 'catalog') built = false; } else bgRender(); } sendRep(); }, function (e) { rep.error = String(e && e.message || e).slice(0, 120); sendRep(); throw e; })
         .catch(function () { if (!home) { App.toast('No se pudo cargar el catálogo. Revisa tu internet.', 3500); } });
     } else if (rep.guardado != null) sendRep();
     // Novedades del día (como mucho 1 vez por hora): al llegar se repinta
@@ -739,14 +761,13 @@ var Catalog = (function () {
   var famPid = Fam.activeId();
   Fam.listen(function () {
     var p = Fam.activeId();
-    if (p !== famPid) { famPid = p; home = null; built = false; used = false; moreReset(); load(); return; } // otro perfil: otro inicio entero
+    if (p !== famPid) { famPid = p; home = null; held = null; built = false; used = false; moreReset(); load(); return; } // otro perfil: otro inicio entero
     bgRender();
   });
 
   // ---------- sección ----------
   App.register('catalog', {
     enter: function () {
-      used = false;
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
       zone = 'banner'; rowIdx = 0; // 11-12: el Catálogo parte en el banner de destacados
@@ -755,7 +776,6 @@ var Catalog = (function () {
       load();
     },
     resume: function () {
-      used = false;
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
       if (zone === 'side') zone = sideFrom;
