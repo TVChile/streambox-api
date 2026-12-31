@@ -226,6 +226,9 @@ class TvCardsAdapter(
             }
             override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
                 ready = true
+                // 31-12: se sube ya a la tarjeta gráfica (otro hilo), no en el cuadro siguiente mientras se desliza
+                ((r as? android.graphics.drawable.TransitionDrawable)?.let { if (it.numberOfLayers > 1) it.getDrawable(1) else null } ?: r)
+                    .let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw() }
                 // 30-12 (el usuario: «igual anda medio pegado el catálogo en la tv»): con el póster puesto, la caja gris de
                 // debajo ya no se ve y no se dibuja (una capa menos del tamaño de cada carátula en cada cuadro). Si llegó
                 // por internet, después del fundido

@@ -86,7 +86,9 @@ class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
                 if (!last && j.alt != null) main.post { runCatching { req(j.alt).listener(watch(true)).preload(w, h) }.onFailure { end() } } else end()
                 return false
             }
-            override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: Target<android.graphics.drawable.Drawable>?, ds: DataSource, first: Boolean): Boolean { end(); return false }
+            // 31-12 (el usuario: «en la TV box el catálogo igual es superlento»): la carátula se sube YA a la tarjeta gráfica
+            // (en otro hilo, Android 7+), no en el cuadro en que entra a la pantalla mientras se desliza
+            override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: Target<android.graphics.drawable.Drawable>?, ds: DataSource, first: Boolean): Boolean { (r as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw(); end(); return false }
         }
         req(j.url).listener(watch(false)).preload(w, h)
     }
