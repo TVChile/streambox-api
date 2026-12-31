@@ -19,6 +19,7 @@ const GENRES = Object.keys(GENRE_BITS), COUNTRIES = Object.keys(COUNTRY_BITS);
 export const bitsOf = (mask, names) => { const o = []; for (let i = 0; mask; i++, mask >>>= 1) if (mask & 1) o.push(names[i]); return o; };
 export const genresOf = (ix, i) => bitsOf(ix.g[i], GENRES);
 export const countriesOf = (ix, i) => bitsOf(ix.co[i], COUNTRIES);
+const NICHE_G = [GENRE_BITS.telenovela, GENRE_BITS.anime, GENRE_BITS.reality];
 const VISIBLE = 1, KIDS = 2, ADULT = 4, TEEN = 16;
 
 export const numOfKey = (k) => { const m = /^(movie|series):tt(\d{1,9})$/.exec(k); return m ? Number(m[2]) * 2 + (m[1] === 'series' ? 1 : 0) : 0; };
@@ -30,6 +31,7 @@ export async function recIndex(c, ms = 0) {
     const h = unbundle(buf);
     h.pos = finder(h);
     h.core = scorer(h);
+    famous(h);
     h.themeAt = new Map(h.themes.map((id, k) => [id, k]));
     return h;
   });
@@ -37,6 +39,14 @@ export async function recIndex(c, ms = 0) {
   if (!ms) return p;
   c.ctx?.waitUntil?.(p.catch(() => {}));
   return Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+}
+// Qué tan conocido es cada título, de 0 a 255 (31-12): votos de IMDb (todo el mundo, todos los años), Chile (cuánto se busca en
+// Wikipedia desde Chile y el Top 10 de Netflix Chile), el público de hoy (Trakt) y de qué se habla en Chile estas semanas. Con solo los votos, Pasión de Gavilanes o
+// 31 Minutos quedaban detrás de cientos de series que aquí nadie conoce
+export function famous(ix, F = WEIGHTS.fama) {
+  const f = ix.core.fama.v, { cl, hoy, ahora, votes, ids, n } = ix;
+  if (!cl) { f.set(votes); return; } // índice de antes
+  for (let i = 0; i < n; i++) { const w = F[ids[i] & 1], x = w[0] * votes[i] + w[1] * cl[i] + w[2] * hoy[i] + w[3] * ahora[i]; f[i] = x > 255 ? 255 : x; }
 }
 // Los más parecidos a un título: [[posición, 0 a 1], …]
 export function similarTo(ix, i) {
@@ -86,11 +96,12 @@ export function withFeatures(ix, s) {
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1.1, sv: 0.2, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: 60, vcap: 14, neg: 0.45, guess: 1, per: 0, vs: 0, kid: [0.7, 0.14, 0.1], casa: 1.1, vec: 8 };
+export const WEIGHTS = { cf: 1.1, sv: 0.1, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: [60, 25], vcap: 14, neg: 0.45, guess: 1, vs: 0, kid: [0.45, 0.14, 0.06], kc: 0.5, casa: 1.5, vec: 8, fama: [[0.75, 0.3, 0.1, 0.15], [0.4, 0.35, 0.3, 0.2]], svs: 0, nicho: 1.6 };
 export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS, probe = -1, crowd = null } = {}) {
   const { n, d, t: T, ids, qual, votes, flags, k: K, sims, simw } = ix;
   const N = ix.core, U = new Float32Array(d), sv = N.sv.v.fill(0);
-  let has = 0, used = 0;
+  let has = 0, used = 0, all = 0;
+  const ng = new Float32Array(GENRES.length), nc = new Float32Array(COUNTRIES.length);
   for (const x of [...taste.scored].sort((a, b) => Math.abs(b.w) - Math.abs(a.w))) {
     const i = ix.pos.get(numOfKey(x.k));
     if (i == null || used >= 80) continue;
@@ -102,13 +113,17 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
     s = Math.sqrt(s) || 1;
     for (let k = 0, p = i * d; k < d; k++, p++) U[k] += (w * T[p]) / s;
     for (let k = i * K; k < i * K + K; k++) if (sims[k] < n) sv[sims[k]] += (w * simw[k]) / 255;
-    if (w > 0) has += w;
+    if (w > 0) { has += w; all += w; for (const b of NICHE_G) if (ix.g[i] >>> b & 1) ng[b] += w; for (let b = 0; b < nc.length; b++) if (ix.co[i] >>> b & 1) nc[b] += w; }
   }
+  for (let i = 0; i < n; i++) if (ids[i] & 1) sv[i] *= K0.svs; // en las series no ayuda (medido): 0
   const cf = N.dot(U); // cuánto calza cada título con la persona (0 si no ha visto nada: U es 0)
-  // per: cada tipo contra los suyos (0 = todos juntos)
-  const all = Math.max(1e-6, N.nth(N.cf, K0.cap)), cms = K0.per ? [0, 1].map((t) => K0.per * Math.max(1e-6, N.nth(N.cf, K0.cap, t)) + (1 - K0.per) * all) : [all, all];
+  // Las películas contra las películas y las series contra las series (sus números no se comparan entre sí)
+  const cms = K0.cap.map((k, t) => Math.max(1e-6, N.nth(N.cf, k, t)));
   const vm = Math.max(1e-6, N.nth(N.sv, K0.vcap));
-  const ga = GENRES.map((k) => taste.aff(k)), ca = COUNTRIES.map((k) => taste.aff(k));
+  // Un gusto marcado (teleseries, anime, series turcas o coreanas): lo que es casi todo lo que ve pesa de verdad. La gente de
+  // las notas casi no ve teleseries: sin esto, a quien ve Betty la fea le salía Juego de Tronos
+  const mark = (x) => K0.nicho * Math.max(0, x / (all + 1) - 0.2);
+  const ga = GENRES.map((k, b) => taste.aff(k) + mark(ng[b]) / K0.genre), ca = COUNTRIES.map((k, b) => taste.aff(k) + mark(nc[b]) / K0.country);
   const tf = [0.72 + 0.56 * taste.movieShare, 0.72 + 0.56 * (1 - taste.movieShare)];
   const strong = Math.min(1, has / 2.5); // con poco visto, pesa más lo bueno y conocido
   const kq = K0.qual[0] + (K0.qual[1] - K0.qual[0]) * strong, kv = K0.votes[0] + (K0.votes[1] - K0.votes[0]) * strong;
@@ -119,9 +134,9 @@ export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(no
     kid ? 1 : 0, taste.kidsOnly ? 1 : 0, 1 << GENRE_BITS.infantiles, ADULT_G, 1 << GENRE_BITS.animadas, 1 << GENRE_BITS.anime,
     kid * K0.kid[0], kid * K0.kid[1], kid * K0.kid[2]]);
   // 5) lo que les gustó a otros hogares de la app (en un perfil de niños, no lo de adultos)
-  if (crowd) for (const [i, v] of crowd) if (P[i] > -1) P[i] += K0.casa * v * (kid && audience(ix, i) > 0 ? 1 - kid : 1);
+  if (crowd) for (const [i, v] of crowd) if (P[i] > -1) P[i] += K0.casa * v * (kid && audience(ix, i) > 0 ? (taste.kidsOnly ? 0 : 1 - K0.kc * kid) : 1);
   for (const i of seen) P[i] = -1;
-  const parts = probe < 0 ? null : { cf: cf[probe] / cms[ids[probe] & 1], sv: sv[probe] / vm, q: kq * (qual[probe] / 255 - 0.45), v: kv * (votes[probe] / 255), tipo: tf[ids[probe] & 1], ninos: kid, publico: kid ? audience(ix, probe) : null, solo: !!taste.kidsOnly, gusto: flags[probe] & 8, fuerza: strong, total: P[probe] };
+  const parts = probe < 0 ? null : { cf: cf[probe] / cms[ids[probe] & 1], sv: sv[probe] / vm, q: kq * (qual[probe] / 255 - 0.45), v: kv * (N.fama.v[probe] / 255), chile: ix.cl?.[probe], hoy: ix.hoy?.[probe], tipo: tf[ids[probe] & 1], ninos: kid, publico: kid ? audience(ix, probe) : null, solo: !!taste.kidsOnly, gusto: flags[probe] & 8, fuerza: strong, total: P[probe] };
   return { p: P, has, used, U, parts };
 }
 // LO QUE LES GUSTÓ A LOS DEMÁS HOGARES DE LA APP (30-12): es la señal más cercana que hay (las notas de MovieLens y Amazon
@@ -204,7 +219,9 @@ export async function evalProfile(c, n, k, tasteOf, weights = null) {
   ix.flags[i] |= VISIBLE; ix.core.flag(i, ix.flags[i]); // aunque hoy no se pueda ver, se mide igual
   const w = { ...WEIGHTS, ...weights }, H = await homesTaste(c), num = numOfKey(x.k), own = H?.of[row.profile_id];
   const crowd = neighbours(ix, H, row.profile_id, t2, w);
+  if (weights?.fama) famous(ix, w.fama);
   const { p, parts } = scoreAll(ix, t2, seen, { w, probe: i, crowd });
+  if (weights?.fama) famous(ix);
   if (parts && H) Object.assign(parts, { casa: crowd?.get(i) || 0, casas: Object.entries(H.homes).filter(([hh, l]) => hh !== own && l.includes(num)).length, hogares: Object.keys(H.homes).length });
   const best = Float32Array.from(p).sort().at(-100); // el puntaje del que queda en el lugar 100
   ix.flags[i] = was; ix.core.flag(i, was);

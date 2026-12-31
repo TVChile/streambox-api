@@ -14,11 +14,12 @@
 // titles, ≤ 90 filas cada una, salvo «Nuevos lanzamientos», que recorre por popularidad hasta juntar 90; 1 escritura);
 // 0 subpeticiones (Cinemeta: 4 páginas más, guardadas como todas, al renovar las filas cada 30 min). Mezclar es cálculo
 // en memoria. El inicio sigue con huella (ETag): cambia una vez al día, el resto del día la app recibe 304.
+import { seasons } from './fechas.js';
 import { LAND, onlyLand, plusOf } from './paises.js';
 import { cleanTitle } from './text.js';
 
 // Clave de lo guardado por día (subir el número si cambian los temas: si no, se ve lo de antes hasta mañana)
-export const DAILY_KEY = 'daily7:'; // 7 (27-12): filas por país sin coproducciones ajenas; 6 (14-12): nombres con gancho y micro-géneros
+export const DAILY_KEY = 'daily8:'; // 8 (31-12): filas de cada fecha (fechas.js); 7 (27-12): filas por país sin coproducciones ajenas; 6 (14-12): nombres con gancho y micro-géneros
 const POOL = 90; // candidatos por fila del día
 export const MIN_ROW = 12; // una fila con menos no se muestra (Netflix no muestra filas de 3 títulos)
 
@@ -161,7 +162,8 @@ export function themesOf(day) {
     out.push(m[i]);
     if (s[i]) out.push(s[i]);
   }
-  if (day.slice(5, 7) === '12') out.unshift(XMAS); // diciembre: Navidad siempre, arriba
+  // Diciembre: Navidad siempre; hasta el 25 arriba y después entre las demás (arriba va el fin de año, fechas.js)
+  if (day.slice(5, 7) === '12') out.splice(day.slice(8) <= '25' ? 0 : 3, 0, XMAS);
   return out;
 }
 
@@ -226,6 +228,31 @@ async function newItems(c, day) {
   return dailyMix(toItems(results), `${day}|nuevos`);
 }
 
+// Una fila de fecha (fechas.js): de su lista, de un tema que ya existe o de un año. 1 consulta
+async function seasonItems(c, x, day) {
+  if (x.theme) {
+    const t = themeById(x.theme) || (await import('./mas.js')).MORE.find((m) => m.id === x.theme);
+    return t ? themeItems(c, t, day) : [];
+  }
+  if (x.year) {
+    // «Lo mejor de 2026»: por nota y qué tan conocido es aquí, del índice de gustos (1 consulta por clave); sin él, por popularidad
+    const g = await import('./gustos.js'), ix = await g.recIndex(c, 3000).catch(() => null);
+    if (ix) {
+      const v = (i) => ix.qual[i] / 255 + (0.9 * ix.core.fama.v[i]) / 255, l = [];
+      for (let i = 0; i < ix.n; i++) if (ix.yr[i] === x.year - 1880 && ix.flags[i] & 1) l.push(i);
+      const top = l.sort((a, b) => v(b) - v(a)).slice(0, POOL), data = await g.hydrate(c, ix, top).catch(() => new Map());
+      const items = toItems(top.map((i) => data.get(i)).filter(Boolean));
+      if (items.length >= MIN_ROW) return items;
+    }
+  }
+  const q = x.ids
+    ? c.db.prepare(`SELECT t.type AS type, t.id AS id, t.title AS title, t.year AS year, t.poster AS poster FROM json_each(?) j CROSS JOIN titles t
+        ON t.type = json_extract(j.value, '$[0]') AND t.id = json_extract(j.value, '$[1]') WHERE t.ok = 1 ORDER BY j.key`).bind(JSON.stringify(x.ids))
+    : c.db.prepare(`SELECT ${FTS_COLS} FROM search_fts f ${JOIN_OK} WHERE CAST(f.year AS INTEGER) = ? ORDER BY f.rowid DESC LIMIT ${POOL}`).bind(x.year);
+  const { results = [] } = await q.all().catch((err) => { console.error('[fechas]', x.id, err.message); return { results: [] }; });
+  return toItems(results); // en el orden de la lista: lo más propio de la fecha primero
+}
+
 // Filas del día (temas + «Nuevos lanzamientos»), ya solo con lo que se puede ver. Guardadas 1 día para todos; con más
 // títulos que los que se muestran (por si algo deja de poder verse en el día)
 export async function dailyRows(c, day = chileDay()) {
@@ -233,6 +260,10 @@ export async function dailyRows(c, day = chileDay()) {
     const rows = [];
     const fresh = await newItems(c, day);
     if (fresh.length >= MIN_ROW) rows.push({ id: 'nuevos~hoy', type: '', title: NEW_NAME, items: fresh });
+    for (const x of seasons(day)) {
+      const items = await seasonItems(c, x, day);
+      if (items.length >= MIN_ROW) rows.push({ id: `fecha~${x.id}`, type: '', title: x.title, items });
+    }
     for (const t of themesOf(day)) {
       const items = await themeItems(c, t, day);
       if (items.length >= MIN_ROW) rows.push({ id: `tema~${t.id}`, type: t.type || '', title: nameOf(t, day), items });
@@ -316,7 +347,7 @@ export function top10Row(chile, tops) {
 // sola por tipo (antes las juntaba la app). La fila de la portada no lleva nombre visible: las apps no la muestran como
 // fila (es el banner de la TV y el carrusel del celular)
 export function arrangeDay({ mine, base, themes, v2, v3, chileTop }, size, day = chileDay()) {
-  const mix = (r) => ({ ...r, items: dailyMix(r.items, `${day}|${r.id}`, size) });
+  const mix = (r) => ({ ...r, items: /^fecha~/.test(r.id) ? r.items.slice(0, size) : dailyMix(r.items, `${day}|${r.id}`, size) });
   const long = (r) => r.items.length >= MIN_ROW;
   const named = (r) => (v3 && BASE_NAMES[r.id] ? { ...r, title: BASE_NAMES[r.id] } : r);
   const tops = base.filter((r) => /^cinemeta~(movie|series)\.top$/.test(r.id));
@@ -338,16 +369,20 @@ export function arrangeDay({ mine, base, themes, v2, v3, chileTop }, size, day =
     platforms = [...byType.values()].filter(long);
   }
   const others = rest.filter((r) => !platforms.includes(r) && !/^(plataformas)~/.test(r.id) && /^(cinemeta|videoapi|mifuente)~/.test(r.id) && long(r));
-  const th = themes.filter((r) => r.id !== 'nuevos~hoy' && long(r));
+  const dates = themes.filter((r) => /^fecha~/.test(r.id) && long(r)); // las de la fecha, arriba (la primera antes que todo)
+  const th = themes.filter((r) => r.id !== 'nuevos~hoy' && !dates.includes(r) && long(r));
   const fresh = themes.find((r) => r.id === 'nuevos~hoy');
   const out = [];
   if (v2 || v3) {
-    const f = featured(mine, base, th, size, day);
+    const f = featured(mine, base, [...dates, ...th], size, day);
     if (f.length) out.push({ id: 'destacados~hoy', type: '', title: v3 ? '' : 'Destacados', items: f });
   } else out.push(...mine.map(mix));
+  if (dates.length) out.push(mix(dates.shift()));
   if (th[0]?.id === 'tema~navidad') out.push(mix(th.shift()));
   if (top10) out.push(top10);
+  if (dates.length) out.push(mix(dates.shift()));
   if (fresh && long(fresh)) out.push(mix(fresh));
+  th.splice(1, 0, ...dates);
   // Bloques ya listos; después de cada bloque, un tema del día (las de plataformas van juntas en un solo bloque)
   const blocks = [
     ...tops.filter(long).map((r) => [mix(named(r))]),

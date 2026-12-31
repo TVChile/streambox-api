@@ -115,7 +115,7 @@ export async function getCatalogPage(c, catalogId, page = 1) {
 // Inicio: primera página de cada catálogo (Cinemeta: dos). Se guarda entera para leer D1 una sola vez. Con hasta 6 veces
 // los títulos que se muestran (02-12): /v1/home saca lo que no se puede ver y muestra cada día otra mezcla (daily.js)
 export async function getHome(c, limit = 20) {
-  return c.cache.swr(`home5:${limit}`, c.cfg.catalogTtl, async () => {
+  return c.cache.swr(`home6:${limit}`, c.cfg.catalogTtl, async () => {
     const list = await catalogList(c);
     const rows = await Promise.all(
       list.map(async (cat) => {
@@ -126,8 +126,18 @@ export async function getHome(c, limit = 20) {
         return items.length ? { ...cat, items: items.slice(0, limit * 6) } : null;
       }),
     );
-    return rows.filter(Boolean);
+    return latinNames(c, rows.filter(Boolean));
   });
+}
+// Cinemeta trae los nombres en inglés («Dune: Part Two»): se usa el del catálogo, que está en latino (31-12). 1 consulta por
+// clave cada vez que se arma el inicio (30 min)
+async function latinNames(c, rows) {
+  const ids = [...new Set(rows.filter((r) => r.id.startsWith('cinemeta~')).flatMap((r) => r.items.map((i) => `${i.type}:${i.id}`)))];
+  if (!ids.length) return rows;
+  const { results = [] } = await c.db.prepare(`SELECT t.type AS type, t.id AS id, t.title AS title FROM json_each(?) j CROSS JOIN titles t
+    ON t.type = json_extract(j.value, '$[0]') AND t.id = json_extract(j.value, '$[1]')`).bind(JSON.stringify(ids.map((k) => k.split(':')))).all().catch(() => ({ results: [] }));
+  const name = new Map(results.filter((r) => r.title).map((r) => [`${r.type}:${r.id}`, r.title]));
+  return rows.map((r) => (r.id.startsWith('cinemeta~') ? { ...r, items: r.items.map((i) => { const t = name.get(`${i.type}:${i.id}`); return t && t !== i.title ? { ...i, title: t } : i; }) } : r));
 }
 
 // ---------- Índice: lo construye el cron por partes ----------

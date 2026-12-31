@@ -468,7 +468,7 @@ var Catalog = (function () {
     }, 8000);
   }
   function bPlay() { playCard(bItems[bIdx]); }
-  // 31-12 (como Android 1.9.590, el usuario: «que cargue prácticamente instantáneo»): «Reproducir» del banner no preparaba nada y
+  // 31-12 (como Android 1.9.591, el usuario: «que cargue prácticamente instantáneo»): «Reproducir» del banner no preparaba nada y
   // partía siempre de cero. El título que queda quieto 1,2 s (o al apretar) deja listo su video (Prep: nunca Nuve+). Si nadie toca
   // el control hace 1 min, el banner sigue pasando sin preparar nada
   var bPrepT = null, bSeen = Date.now();

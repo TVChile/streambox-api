@@ -328,7 +328,7 @@ function catState(raw) {
 // ¿Hay recorrido pendiente? (sin subpeticiones)
 export async function allcalidadDue(c) {
   if (!c.cfg.allcalidadEnabled || !c.cfg.allcalidadCatalog) return false;
-  const st = catState((await c.cache.get(CAT_KEY).catch(() => null))?.value);
+  const st = catState((await c.cache.live(CAT_KEY))?.value);
   if (PTS.some((pt) => !st.done[pt])) return true;
   return Date.now() - (st.at || 0) > REFRESH; // completó: espera 24 h y reinicia para novedades
 }
@@ -336,7 +336,7 @@ export async function allcalidadDue(c) {
 // Una vuelta del cron (dentro de /v1/internal/allcalidad, con su propio cupo de 50 subpeticiones): 1 página (16 títulos)
 export async function allcalidadStep(c) {
   if (!c.cfg.allcalidadEnabled || !c.cfg.allcalidadCatalog) return { skipped: 'apagada' };
-  const st = catState((await c.cache.get(CAT_KEY).catch(() => null))?.value);
+  const st = catState((await c.cache.live(CAT_KEY))?.value);
   if (PTS.every((pt) => st.done[pt])) { st.done = {}; st.page = { movies: 1, tvshows: 1, animes: 1 }; } // 24 h después: novedades
   let pt = null;
   for (let k = 0; k < PTS.length && !pt; k++) { const cand = PTS[(st.i + k) % PTS.length]; if (!st.done[cand]) pt = cand; }
@@ -458,7 +458,7 @@ export async function allcalidadProbe(c, type, id) {
 // ---------- /v1/status ----------
 export async function allcalidadStatus(c) {
   const on = Boolean(c.cfg.allcalidadEnabled);
-  const st = on && c.cfg.allcalidadCatalog ? (await c.cache.get(CAT_KEY).catch(() => null))?.value : null;
+  const st = on && c.cfg.allcalidadCatalog ? (await c.cache.live(CAT_KEY).catch(() => null))?.value : null;
   return {
     id: ALLCALIDAD_ID,
     name: 'AllCalidad (gomovies: latino Full HD por Vimeos, películas, series y animes; la saca la app)',

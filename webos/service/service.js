@@ -514,7 +514,7 @@ function handlePre(p, res) {
     });
     return;
   }
-  // Archivo directo. 31-12 (como Android 1.9.590, el usuario: «que cargue prácticamente instantáneo»): primero 1 MB del comienzo,
+  // Archivo directo. 31-12 (como Android 1.9.591, el usuario: «que cargue prácticamente instantáneo»): primero 1 MB del comienzo,
   // que ya sirve para partir (antes nada servía hasta tener los 4 MB, y si se tocaba Reproducir antes se pedía todo otra vez), y
   // después, a la vez, el índice del final y el resto del comienzo. Lo que está bajando se espera (inflight), no se repite
   var mineF = preStart(u);

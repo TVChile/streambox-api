@@ -264,7 +264,7 @@ export async function vercineCheck(c, type, id) {
 // Consumo: por vuelta, 1 subpetición a Pages + hasta 12 a TMDB, ~140 lecturas y ~6 escrituras por título agregado.
 const ADD_KEY = 'vercine:add';
 const ADD_PER_RUN = 12;
-const readStep = async (c) => (await c.cache.get(ADD_KEY).catch(() => null))?.value || { sh: 0, added: 0, doneAt: 0, first: true, skip: [] };
+const readStep = async (c) => (await c.cache.live(ADD_KEY))?.value || { sh: 0, added: 0, doneAt: 0, first: true, skip: [] };
 export async function vercineDue(c) {
   if (!c.cfg.vercineEnabled || !c.cfg.vercineCatalog) return false;
   const s = await readStep(c);

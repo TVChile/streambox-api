@@ -28,7 +28,7 @@ let memo = null; // { at, data }
 
 async function load(c) {
   if (memo && Date.now() - memo.at < MEMO_MS) return memo.data;
-  const data = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const data = (await c.cache.live(KEY).catch(() => null))?.value || {};
   memo = { at: Date.now(), data };
   return data;
 }

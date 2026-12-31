@@ -12,6 +12,7 @@
 // Consumo: el índice de gustos y el de significado, 1 subpetición a Pages cada 12 h por instancia; por búsqueda nueva de 3+
 // palabras, 1–6 archivos de palabras (en memoria después); 1 consulta por clave primaria para los títulos que se agregan
 // (REGLA 2); con perfil, 2–3 lecturas (equipo, perfil y estado; 10 min en memoria).
+import { seasonList } from './fechas.js';
 import { matchScore } from './live.js';
 import { onlyTrusted, unreleased } from './verify.js';
 import { tasteOf } from './recomienda.js';
@@ -97,7 +98,8 @@ function parse(text) {
   return { f, mods, extra };
 }
 // Pedidos que son una fila ya hecha (daily.js, mas.js)
-const ASK_ROW = [[/\b(oscars|(ganador\w*|premi\w*|mejor pelicula)\b.*\boscar|oscar a (la )?mejor pelicula)\b/, 'oscar'], [/\b(hechos|historias?|casos?) (de la vida )?real(es)?\b/, 'biograficas']];
+// «fecha:»: una lista de fechas.js
+const ASK_ROW = [[/\b(anos? (nuevo|viejo)|fin de ano|nochevieja)\b/, 'fecha:medianoche'], [/\b(semana santa|pascua)\b/, 'fecha:santa'], [/\b(peliculas?|pelis?|series?|cine) (cristian|evangelic)[ao]s?\b|\bevangelic[ao]s?\b/, 'fecha:fe'], [/\bdia de (la mama|la madre|las madres)\b/, 'fecha:mama'], [/\bdia del? (papa|padre|los padres)\b/, 'fecha:papa'], [/\b(oscars|(ganador\w*|premi\w*|mejor pelicula)\b.*\boscar|oscar a (la )?mejor pelicula)\b/, 'oscar'], [/\b(hechos|historias?|casos?) (de la vida )?real(es)?\b/, 'biograficas']];
 
 // null = es un nombre o una descripción (sigue la búsqueda de siempre)
 export function understand(q) {
@@ -137,9 +139,11 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
   const gm = f.genres.reduce((m, k) => m | (1 << GENRE_BITS[k]), 0), cm = f.countries.reduce((m, k) => m | (1 << COUNTRY_BITS[k]), 0);
   const y0 = f.from ? f.from - 1880 : 1, y1 = f.to ? f.to - 1880 : 255;
   const Y = new Date().getFullYear() - 1880;
-  const row = f.row ? ix.themeAt.get(f.row) : null;
-  if (f.row && (row == null || f.type === 'series')) return null;
-  const inRow = row == null ? null : new Set(ix.flat.subarray(ix.off[row], ix.off[row + 1]));
+  const byDate = f.row?.startsWith('fecha:') ? new Map(seasonList(f.row.slice(6)).map(([type, id], n) => [ix.pos.get(numOfKey(`${type}:${id}`)), n])) : null;
+  if (byDate) { f.from = f.to = f.short = null; f.genres = []; f.countries = []; }
+  const row = f.row && !byDate ? ix.themeAt.get(f.row) : null;
+  if (f.row && !byDate && (row == null || f.type === 'series')) return null;
+  const inRow = byDate || (row == null ? null : new Set(ix.flat.subarray(ix.off[row], ix.off[row + 1])));
   const anim = 1 << GENRE_BITS.animadas;
   const fits = (gm) => {
     const list = [];
@@ -168,7 +172,8 @@ export async function answer(c, req, u, { pid, ticket, disabled, search, limit =
   // «Películas chilenas»: primero las que son solo de ahí (paises.js), no una filmada allá con estrellas de afuera
   const landOf = f.countries.length === 1 && f.type !== 'series' ? ix.themeAt.get(`${{ mexico: 'mexicanas', corea: 'coreanas', japon: 'japonesas', espana: 'espanolas', colombia: 'colombianas', argentina: 'argentinas', chile: 'chilenas', india: 'indias' }[f.countries[0]]}`) : null;
   const land = landOf == null ? null : new Set(ix.flat.subarray(ix.off[landOf], ix.off[landOf + 1]));
-  const val = f.sort === 'best' ? (i) => pure(i) + 0.6 * fit(i) + ix.qual[i] / 255 + 0.12 * Math.max(0, P[i]) + 0.12 * (ix.votes[i] / 255)
+  const val = byDate ? (i) => P[i] - 0.06 * byDate.get(i) // las más propias de la fecha primero
+    : f.sort === 'best' ? (i) => pure(i) + 0.6 * fit(i) + ix.qual[i] / 255 + 0.12 * Math.max(0, P[i]) + 0.12 * (ix.votes[i] / 255)
     : f.sort === 'new' ? (i) => fit(i) - 0.22 * Math.max(0, Y - ix.yr[i]) + 0.8 * P[i] + 0.25 * (ix.votes[i] / 255)
       : (i) => pure(i) + fit(i) + P[i] + 0.3 * (ix.votes[i] / 255);
   list.sort((a, b) => val(b) - val(a));

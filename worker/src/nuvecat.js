@@ -19,7 +19,7 @@ const REFRESH_PAGES = 2;
 
 export async function nuveCatalogStep(c) {
   if (!c.cfg.nuveCatalog) return { skipped: 'apagado' };
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY))?.value || {};
   const now = Date.now();
   if (st.pauseUntil && now < st.pauseUntil) return { skipped: 'en pausa' };
   const all = st.lists?.length && st.lists.every((l) => l.done);
@@ -81,7 +81,7 @@ export async function nuveCatalogStep(c) {
 
 // Para /v1/status: cuánto lleva
 export async function nuveCatalogStatus(c) {
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY).catch(() => null))?.value || {};
   const lists = st.lists || [];
   return { lists: lists.length, done: lists.filter((l) => l.done).length, titlesSeen: lists.reduce((n, l) => n + (l.skip || 0), 0), doneAt: st.doneAt ? new Date(st.doneAt).toISOString() : null, pauseUntil: st.pauseUntil ? new Date(st.pauseUntil).toISOString() : null };
 }

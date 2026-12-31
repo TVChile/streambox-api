@@ -56,6 +56,16 @@ export function createCache(db, ctx, { lean = false } = {}) {
     return entry;
   }
 
+  // Siempre lo que dice D1, nunca la memoria, y si D1 falla lanza el error (31-12). Para lo que se lee, se cambia y se vuelve
+  // a guardar (el avance de un recorrido, una lista que crece): con `get`, una instancia que recordaba «voy en la página 5»
+  // pisaba el avance de las demás (el catálogo de Netflix y Prime llevaba 5 días volviendo a las primeras páginas y cientos
+  // de series conocidas seguían ocultas), y una lectura fallida lo devolvía al principio
+  async function live(key) {
+    const row = await readRow(key);
+    if (!row || row.expires <= Date.now()) return null;
+    return { value: JSON.parse(row.value), fresh: row.fresh, expires: row.expires };
+  }
+
   // freshMs: tiempo en que el dato es fresco. keepMs: cuánto se puede servir "viejo" mientras se refresca.
   async function set(key, value, freshMs, keepMs = freshMs) {
     const now = Date.now();
@@ -129,7 +139,7 @@ export function createCache(db, ctx, { lean = false } = {}) {
       .run();
   }
 
-  return { get, set, del, swr, getMany, setMany };
+  return { get, live, set, del, swr, getMany, setMany };
 }
 
 // Hash corto y estable (para claves y para no exponer tokens)

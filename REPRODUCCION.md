@@ -53,7 +53,7 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   búsqueda de mejor imagen) y al tocar Reproducir solo se espera a la mejor imagen si ya calzó (máx. 3 s; antes hasta 6 s
   aunque no hubiera calzado). Si no, parte la latina al instante y no cambia a mitad.
 
-- **Archivos (MP4/MKV) al instante** (31-12, 1.9.590; medido con `ArranqueArchivoTest`, un servidor lejano simulado): el
+- **Archivos (MP4/MKV) al instante** (31-12, 1.9.591; medido con `ArranqueArchivoTest`, un servidor lejano simulado): el
   índice, que casi siempre está al FINAL, se pide apenas llegan los primeros 256 KB y a la vez que el comienzo
   (`FileParts.indexAt`, `pins`); antes se iba a buscar recién cuando el reproductor llegaba ahí y ese salto cortaba lo que
   venía bajando. La ficha guarda 512 KB, el índice y, si se retoma a mitad, el video de ese minuto (`resumeAt`). La ficha y
@@ -210,7 +210,7 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
 - 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
   calidad de partida (`HostSpeed` de Android) no se puede: la calidad la
   elige el reproductor de la TV.
-- **Más cosas listas antes** (31-12, LG 1.11.107, como Android 1.9.590): el banner del Catálogo deja listo su video
+- **Más cosas listas antes** (31-12, LG 1.11.108, como Android 1.9.591): el banner del Catálogo deja listo su video
   (`bPrep`), el enlace bueno guardado se comprueba y baja su comienzo en la ficha (`prepareGood`), la API responde por
   partes a la preparación (`Api.lines`) y un archivo sirve desde el primer 1 MB, con su índice a la vez que el resto (medido
   con un servidor lejano simulado: tocando a los 0,8 s de abrir la ficha, 3,6 → 2,7 s; a los 6 s, 3,6 → 1,4 s).

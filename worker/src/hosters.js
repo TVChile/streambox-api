@@ -67,7 +67,7 @@ export function parseEmb(list) {
 export async function reportEmbeds(c, type, id, { found = [], dead = [] }) {
   if (!found.length && !dead.length) return false;
   const k = key(type, id);
-  const cur = (await c.cache.get(k).catch(() => null))?.value || [];
+  const cur = (await c.cache.live(k))?.value || []; // la lista de verdad: con la memoria se perdían los códigos que sumó otra instancia
   let list = Array.isArray(cur) ? cur.filter((e) => HOSTS[e?.h] && CODE.test(e?.c || '')) : [];
   const before = JSON.stringify(list);
   list = list.filter((e) => !dead.some((d) => d.h === e.h && d.c === e.c));

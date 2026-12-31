@@ -50,7 +50,7 @@ const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Vo
 const SAGA_MAX = 8; // partes de una misma saga en «Sigue la saga»
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 9; // (9, 30-12: lo que les gustó a otros hogares y la casa entera ya no es un perfil de niños; 8: gusto de 200.000 personas, puntaje a todo el catálogo y filas por tema elegidas) (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 11; // (11, 31-12: filas de cada fecha) (10, 31-12: series con el gusto de 12.000 personas de hoy, lo conocido en Chile y «De lo que se habla en Chile») (9, 30-12: lo que les gustó a otros hogares y la casa entera ya no es un perfil de niños; 8: gusto de 200.000 personas, puntaje a todo el catálogo y filas por tema elegidas) (7, 30-12: «Sigue la saga» llena o no sale) (6, 27-12: filas por país sin coproducciones ajenas) (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const MIN_THEME = 10; // una fila por tema con menos no sale
 export const THEMES_HOME = 14; // filas por tema en el inicio (las demás, en «30 filas más»)
@@ -472,10 +472,15 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     pickd.slice(0, 4).forEach((i) => shown.add(i));
   }
   const xmas = base.find((r) => r.id === 'tema~navidad');
-  const rest = base.filter((r) => r !== head && r !== xmas && !/^mifuente~/.test(r.id) && !(personal && /^(tema~|nuevos~hoy)/.test(r.id)));
+  const dates = base.filter((r) => /^fecha~/.test(r.id)); // las de la fecha (fechas.js: fin de año, Fiestas Patrias…)
+  const rest = base.filter((r) => r !== head && r !== xmas && !dates.includes(r) && !/^mifuente~/.test(r.id) && !(personal && /^(tema~|nuevos~hoy)/.test(r.id)));
 
   // Filas propias
   const own = [];
+  // En un perfil infantil, solo si le quedan títulos para niños
+  const date = (r) => { const x = reorder(r); return t.kids && x.items.filter((it) => { const p = at(it); return p != null && audience(ix, p) <= 0; }).length < MIN_THEME ? null : x; };
+  if (dates[0]) add(date(dates[0])); // la de la fecha, lo primero
+  let chile = null;
   if (personal) {
     const elegidos = mk('parati~elegidos', 'Elegidos para ti', chosenFor(ix, S, R, t, shown));
     if (elegidos) add(elegidos);
@@ -494,8 +499,11 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     add(porque());
 
     const T = (f, n = 120) => { const o = []; for (let j = 0; j < R.order.length && j < 9000 && o.length < n; j++) if (f(R.order[j])) o.push(R.order[j]); return o; };
+    const series = () => mk('parati~series', 'Series que te van a atrapar', lineUp(ix, T((i) => ix.ids[i] & 1), shown), 12, 'series');
+    if (t.movieShare <= 0.5) own.push(series);
     own.push(() => mk('nuevos~parati', 'Estrenos que te van a gustar', lineUp(ix, T((i) => year - ix.yr[i] <= 1 && ix.yr[i]), shown)));
     own.push(() => sagaRow(ix, t, S, R));
+    if (t.movieShare > 0.5) own.push(series);
     own.push(porque);
     own.push(() => mk('parati~joyas', 'Joyas que quizás no conoces', lineUp(ix, T((i) => ix.qual[i] >= 140 && ix.votes[i] > 112 && ix.votes[i] < 184), shown), 12));
     if (t.scored.filter((x) => x.a > 0).length >= 3) own.push(() => mk('parati~gente', 'Quienes ven lo mismo que tú también vieron', lineUp(ix, T((i) => ix.flags[i] & 8 && ix.votes[i] >= 180), shown), 12));
@@ -518,7 +526,17 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
       break;
     }
   }
-  if (xmas) add(reorder(xmas));
+  // La segunda fila de la fecha y Navidad (después del 25, más abajo)
+  if (dates[1]) add(date(dates[1]));
+  const lateXmas = xmas && day.slice(5) > '12-25';
+  if (xmas && !lateXmas) add(reorder(xmas));
+  const more = [...dates.slice(2).map((r) => () => date(r)), ...(lateXmas ? [() => reorder(xmas)] : [])];
+  if (personal) own.splice(1, 0, ...more); else for (const f of more) add(f());
+  // De qué se habla en Chile estas semanas (Wikipedia desde Chile y Netflix Chile, scripts/chile.mjs), con lo suyo un poco antes
+  if (ix.ahora) {
+    const l = []; for (let i = 0; i < ix.n; i++) if (ix.ahora[i] >= 60 && S[i] > -1 && !(t.kids && audience(ix, i) > 0)) l.push(i);
+    chile = mk('chile~ahora', 'De lo que se habla en Chile', l.sort((a, b) => ix.ahora[b] / 255 + 0.25 * S[b] - ix.ahora[a] / 255 - 0.25 * S[a]).slice(0, 40), 12);
+  }
 
   // Las filas de siempre: sus temas suben, los que no le gustan bajan; dentro de cada una lo suyo primero, lo ya mostrado
   // más atrás y lo ya visto al final. El Top 10 va en su orden
@@ -566,6 +584,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     const w = turn[k % turn.length];
     if (w === 'O') add(nextOwn());
     else if (w === 'T') { if (nThemes < THEMES_HOME) { const r = nextTheme(); if (r) { nThemes++; add(r); } else nThemes = THEMES_HOME; } } else add(nextBase());
+    if (k === 0 && chile) add(chile); // justo después del Top 10
     if (k > 200) break;
   }
   for (const r of bottom) rows.push(reorder(r));
@@ -592,7 +611,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   const mark = (kk) => { const v = next[kk]; if (!v) next[kk] = [1, today]; else if (v[1] < today) next[kk] = [v[0] + 1, today]; };
   full.slice(0, 12).forEach((r, n) => {
     if (r.theme) mark(`fila:${r.theme}`);
-    if (r.id !== 'top10~hoy' && !/^(volver|saga|porque)/.test(r.id)) r.items.slice(0, n < 3 ? 8 : 5).forEach((it) => it?.id && mark(keyOf(it)));
+    if (r.id !== 'top10~hoy' && !/^(volver|saga|porque|chile|fecha)/.test(r.id)) r.items.slice(0, n < 3 ? 8 : 5).forEach((it) => it?.id && mark(keyOf(it)));
   });
   full.slice(12).forEach((r) => r.theme && mark(`fila:${r.theme}`));
   const ks = Object.keys(next);

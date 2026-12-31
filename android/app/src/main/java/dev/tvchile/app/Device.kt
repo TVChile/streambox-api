@@ -126,7 +126,7 @@ object Device {
         val cur = when (mode(a)) { "tv" -> 0; "phone" -> 1; else -> -1 }
         val dex = isDex(a)
         NvDialog.build(a, if (dex) "¿Qué interfaz usar en DeX?" else "¿En qué dispositivo estás?")
-            .options(opciones, cur) { which ->
+            .options(opciones, cur, listOf(R.drawable.ic_dev_tv, R.drawable.ic_dev_phone)) { which ->
                 val m = if (which == 0) "tv" else "phone"
                 prefs(a).edit().putString(if (dex) "uiModeDex" else "uiMode", m).apply() // en DeX se recuerda aparte
                 val target = if (m == "tv") TvActivity::class.java else MainActivity::class.java

@@ -1,0 +1,2 @@
+# mk.sh <h|f> <salida> : arma datos + índice con el modelo de prueba (h) o final (f)
+cd /tmp/claude-0/s/136870922235/scratchpad/sr; m=hold_model; [ $1 = f ] && m=fin_model; cp $m/*.npy .; python3 base.py >/dev/null; mkdir -p datos_$2; python3 gusto2.py $PWD/datos_$2 > $2.d.log && python3 fama.py datos_$2 .9 > $2.f.log && cd .. && node --no-warnings bld2.mjs $PWD/sr/datos_$2 $PWD/sr/i_$2 > sr/$2.log 2>&1; tail -2 sr/$2.log | cut -c1-100

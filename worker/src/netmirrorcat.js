@@ -35,7 +35,7 @@ export async function netmirrorCatDue(c) {
   if (!c.cfg.netmirrorCatalog || !c.cfg.tmdbKey) return false;
   // Evita la llamada a sí mismo cuando el catálogo ya está al día (1 lectura): solo hay trabajo si algún combo no
   // terminó o si ya pasó un día desde que se completó (toca refrescar novedades)
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY))?.value || {};
   const cur = st.cur || {};
   const complete = st.v === 2 && combos().every((x) => cur[slotKey(x)]?.done);
   return !complete || Date.now() - (st.doneAt || 0) >= DAY;
@@ -44,7 +44,7 @@ export async function netmirrorCatDue(c) {
 export async function netmirrorCatStep(c) {
   if (!c.cfg.netmirrorCatalog) return { skipped: 'apagado' };
   if (!c.cfg.tmdbKey) return { skipped: 'sin TMDB' };
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY))?.value || {};
   st.cur = st.cur || {};
   const all = combos();
   // 26-12: una sola página de TMDB que fallaba daba el recorrido por TERMINADO, y un título cuyo IMDb no llegaba se
@@ -119,7 +119,7 @@ export async function netmirrorCatStep(c) {
 
 // Para /v1/status: cuánto lleva cada combo
 export async function netmirrorCatStatus(c) {
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY).catch(() => null))?.value || {};
   const cur = st.cur || {};
   const done = combos().filter((x) => cur[slotKey(x)]?.done).length;
   return {
