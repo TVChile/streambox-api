@@ -119,7 +119,7 @@ export async function netmirrorCatStep(c) {
 
 // Para /v1/status: cuánto lleva cada combo
 export async function netmirrorCatStatus(c) {
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY).catch(() => null))?.value || {};
   const cur = st.cur || {};
   const done = combos().filter((x) => cur[slotKey(x)]?.done).length;
   return {

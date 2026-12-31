@@ -321,8 +321,9 @@ palabras, sin Workers AI): la película que era sale primera en 24 y entre las 1
 
 **Revisarlo con los perfiles de verdad sin ver nada de nadie**: `GET /v1/rec/eval?p=<n>&k=<n>` esconde uno de los títulos que
 le gustaron a un perfil y dice solo en qué lugar lo pone (y en cuál quedaría por popularidad), con cuánto puso cada parte del
-puntaje (`partes`) y `&w={"casa":0}` para probar otros pesos sin publicar. 30-12, 98 casos: (31-12, ya publicado): series, de lugar 277 a 95 al
-sumar los otros hogares (por popularidad, 157) y entre las 50 primeras el 39 % (sin eso, 17 %); películas, 171 (por popularidad, 444).
+puntaje (`partes`) y `&w={"casa":0}` para probar otros pesos sin publicar. 30-12, 98 casos: (31-12, ya publicado): series, de lugar 95
+a 35 con el gusto de Trakt y lo de Chile (por popularidad, 165), y entre las 50 primeras el 56 % (antes 39 %); películas, de 171 a
+~120 (por popularidad, 444). Sin lo de los otros hogares, series 248: es la señal que más pesa.
 
 ### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
 

@@ -96,7 +96,7 @@ export function withFeatures(ix, s) {
 //   3) sus géneros y países, película o serie, y lo de adultos fuera de un perfil infantil
 //   4) calidad (nota de IMDb «justa» según cuántos votos), que sea conocido, y un empujón a los estrenos
 // Los pesos salieron de probar con personas de verdad que el modelo no vio (scripts/rec-modelo/evaluar.mjs)
-export const WEIGHTS = { cf: 1.1, sv: 0.1, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: [60, 25], vcap: 14, neg: 0.45, guess: 1, vs: 0, kid: [0.45, 0.14, 0.06], kc: 0.5, casa: 1.1, vec: 8, fama: [[0.75, 0.3, 0.1, 0.15], [0.4, 0.35, 0.3, 0.2]], svs: 0, nicho: 1.6 };
+export const WEIGHTS = { cf: 1.1, sv: 0.1, genre: 0.13, country: 0.16, qual: [0.3, 0.24], votes: [0.58, 0.42], cap: [60, 25], vcap: 14, neg: 0.45, guess: 1, vs: 0, kid: [0.45, 0.14, 0.06], kc: 0.5, casa: 1.5, vec: 8, fama: [[0.75, 0.3, 0.1, 0.15], [0.4, 0.35, 0.3, 0.2]], svs: 0, nicho: 1.6 };
 export function scoreAll(ix, taste, seen, { now = Date.now(), year = new Date(now).getFullYear(), w: K0 = WEIGHTS, probe = -1, crowd = null } = {}) {
   const { n, d, t: T, ids, qual, votes, flags, k: K, sims, simw } = ix;
   const N = ix.core, U = new Float32Array(d), sv = N.sv.v.fill(0);

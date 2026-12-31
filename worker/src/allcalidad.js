@@ -458,7 +458,7 @@ export async function allcalidadProbe(c, type, id) {
 // ---------- /v1/status ----------
 export async function allcalidadStatus(c) {
   const on = Boolean(c.cfg.allcalidadEnabled);
-  const st = on && c.cfg.allcalidadCatalog ? (await c.cache.get(CAT_KEY).catch(() => null))?.value : null;
+  const st = on && c.cfg.allcalidadCatalog ? (await c.cache.live(CAT_KEY).catch(() => null))?.value : null;
   return {
     id: ALLCALIDAD_ID,
     name: 'AllCalidad (gomovies: latino Full HD por Vimeos, películas, series y animes; la saca la app)',
