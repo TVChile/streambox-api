@@ -62,6 +62,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private lateinit var list: RecyclerView
+    private var guideLayers: RowLayers? = null
     private lateinit var loading: ProgressBar
     private lateinit var heroArt: ImageView
     private lateinit var heroLogo: ImageView
@@ -178,6 +179,8 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         Fonts.interRegular(this)?.let { heroDesc.typeface = it; findViewById<TextView>(R.id.heroLabel).typeface = it }
         fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
+        // 31-12: las filas de la guía sin foco van como una imagen ya hecha; la del canal que suena (barritas) se dibuja directo
+        guideLayers = RowLayers(list) { v -> v.findViewById<View>(R.id.eq)?.visibility == View.VISIBLE }
         list.setTag(R.id.focusWrap, true) // la guía da la vuelta con wrapList: FocusWall no bloquea su arriba/abajo (04-12)
         // El canal elegido queda al centro, salvo los primeros y los últimos, que quedan arriba o abajo sin espacio vacío
         // (1.9.161, pedido del usuario con foto: el espacio vacío sobre el canal 1 de la 1.9.155 «está mal»)
@@ -3258,7 +3261,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         private fun paint(holder: VH, on: Boolean) {
             // Barritas: en el canal que está sonando de fondo (no en el que solo está marcado)
             val eqVis = if (holder.ch?.id == playing?.id) View.VISIBLE else View.GONE
-            if (holder.eq.visibility != eqVis) holder.eq.visibility = eqVis
+            if (holder.eq.visibility != eqVis) { holder.eq.visibility = eqVis; guideLayers?.refresh() }
             if (holder.painted == on) return // nada cambió: no se toca nada (1.9.54, rendimiento)
             holder.painted = on
             // Canal elegido: azul grisáceo de la foto de referencia del usuario (#222933, 1.9.55; antes gris #262626)
