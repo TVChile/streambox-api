@@ -231,7 +231,7 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
     @Test fun celReproductorSubtitulosDeAfuera() = capturaControles("cel-reproductor-subtitulos-afuera", false) { afuera(it) }
 
-    private fun capturaControles(name: String, tv: Boolean, paso: (Activity) -> Unit = {}) {
+    private fun capturaControles(name: String, tv: Boolean, dosTemporadas: Boolean = false, paso: (Activity) -> Unit = {}) {
         ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("uiMode", if (tv) "tv" else "phone").commit()
         val hang = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")) // el video no llega nunca
         Thread { try { while (true) { val s = hang.accept(); Thread { try { s.getInputStream().read(ByteArray(4096)); Thread.sleep(60_000) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
@@ -240,6 +240,7 @@ class CapturasTest {
             listOf("Piloto", "El gato está en la bolsa…", "…Y la bolsa está en el río", "Paciente con cáncer", "Materia gris").forEachIndexed { i, t ->
                 eps.put(org.json.JSONArray().put(1).put(i + 1).put(t).put("Walter White, un profesor de química, toma un giro inesperado.").put("https://episodes.metahub.space/tt0903747/1/${i + 1}/w780.jpg"))
             }
+            if (dosTemporadas) eps.put(org.json.JSONArray().put(2).put(1).put("Siete treinta y siete").put("").put(""))
             val req = JSONObject().put("directUrl", "http://127.0.0.1:${hang.localPort}/v.m3u8").put("title", "Breaking Bad · T1:E1 Piloto")
                 .put("show", "Breaking Bad").put("season", 1).put("episode", 1).put("path", "series/tt0903747:1:1").put("episodes", eps)
                 .put("backdrop", "https://images.metahub.space/background/medium/tt0903747/img").put("logo", "https://images.metahub.space/logo/medium/tt0903747/img")
@@ -300,6 +301,12 @@ class CapturasTest {
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorEpisodios() = capturaControles("cel-reproductor-episodios", false) {
+        it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
+    }
+
+    // 31-12: con más de una temporada, la flecha pegada a «Temporada 1»
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    @Test fun celReproductorEpisodiosTemporadas() = capturaControles("cel-reproductor-episodios-temporadas", false, dosTemporadas = true) {
         it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
     }
 

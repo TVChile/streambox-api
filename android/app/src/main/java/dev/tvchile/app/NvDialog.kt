@@ -244,6 +244,7 @@ class NvDialog private constructor(private val a: Activity, title: String) {
             }
         }
         dialog.show()
+        trackDialog(a, dialog)
         // El foco parte en la opción elegida (o la primera); sin opciones, en el botón principal
         val first = opts.getChildAt(marked.coerceAtLeast(0))
             ?: (if (tv) btns.getChildAt(0) else btns.getChildAt(btns.childCount - 1))
@@ -265,4 +266,17 @@ class NvDialog private constructor(private val a: Activity, title: String) {
             return false
         }
     }
+}
+
+// Cuadros abiertos encima de una pantalla (este y el selector de temporada): el reproductor los cierra al pasar a la
+// ventana flotante, donde solo va el video. Referencias débiles: no dejan viva ninguna pantalla
+private val openDialogs = ArrayList<java.lang.ref.WeakReference<Dialog>>()
+fun trackDialog(a: Activity, d: Dialog) {
+    d.setOwnerActivity(a)
+    openDialogs.removeAll { it.get()?.isShowing != true }
+    openDialogs.add(java.lang.ref.WeakReference(d))
+}
+fun dismissOpenDialogs(a: Activity) {
+    openDialogs.mapNotNull { it.get() }.filter { it.isShowing && it.ownerActivity === a }.forEach { runCatching { it.dismiss() } }
+    openDialogs.removeAll { it.get()?.isShowing != true }
 }

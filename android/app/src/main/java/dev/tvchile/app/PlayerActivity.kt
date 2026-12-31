@@ -4375,7 +4375,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 }
             } else setPadding(0, dp(6), dp(8), dp(6))
         }
-        top.addView(pick, if (tv) LinearLayout.LayoutParams(-2, -2) else LinearLayout.LayoutParams(0, -2, 1f))
+        // 31-12 (el usuario con foto: «el selector de temporadas está muy lejos»): el texto mide lo suyo y la flecha queda
+        // pegada a «Temporada 1» (antes ocupaba todo el ancho y la flecha caía al lado de la X)
+        top.addView(pick, LinearLayout.LayoutParams(-2, -2))
+        if (!tv) top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         if (!tv) top.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_close); background = null; scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Cerrar"
@@ -4496,10 +4499,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         p.setPlaybackSpeed(speed)
     }
 
-    private fun closeEpisodes() {
+    private fun closeEpisodes(controls: Boolean = true) {
         findViewById<View>(R.id.epsPanel).visibility = View.GONE
         skipIntro?.suspended = false
-        setControls(true)
+        if (controls) setControls(true)
     }
 
     // ---------- Bloquear la pantalla (celular, 06-12, como Netflix) ----------
@@ -5572,8 +5575,26 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val p = player ?: return
         if (!loaded || failed || !p.playWhenReady || p.playbackState == Player.STATE_ENDED) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        onlyVideo() // antes de achicarse, así la animación ya muestra el video
         listenPip()
         runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
+    // En la ventanita solo va el video: cierra todo lo que esté abierto encima (audio y subtítulos, episodios, velocidad,
+    // cuadros de opciones, candado) y esconde controles y avisos. 31-12 (el usuario con foto: «en PiP se ve lo para
+    // seleccionar capítulos y no el video»)
+    private fun onlyVideo() {
+        dismissOpenDialogs(this)
+        panel.visibility = View.GONE
+        closeEpisodes(controls = false)
+        closeSpeed(controls = false)
+        ui.removeCallbacks(hideControls)
+        controls.animate().cancel(); controls.visibility = View.GONE
+        ui.removeCallbacks(hideLock); findViewById<View>(R.id.lockOverlay).visibility = View.GONE
+        nextCard.hide()
+        skipIntro?.controlsShown(false)
+        hidePauseScreen(); ui.removeCallbacks(showPauseScreen)
+        sideBox?.visibility = View.GONE; seekHint.visibility = View.GONE
     }
 
     // 15-12 (el usuario con foto de la ventanita: «no debe aparecer [Omitir intro] y sí deben aparecer los controles de
@@ -5621,16 +5642,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (inPip) {
-            // En la ventanita solo el video: sin controles, paneles ni avisos encima
-            if (panel.visibility == View.VISIBLE) closePanel()
-            closeSpeed(controls = false)
-            ui.removeCallbacks(hideControls)
-            controls.animate().cancel(); controls.visibility = View.GONE
-            nextCard.hide()
-            skipIntro?.controlsShown(false)
+            onlyVideo()
             skipIntro?.suspended = true // 15-12: «Omitir intro» no va en la ventanita
-            hidePauseScreen(); ui.removeCallbacks(showPauseScreen)
-            sideBox?.visibility = View.GONE; seekHint.visibility = View.GONE
             // 15-12 (el usuario: «en PiP no debe aparecer el logo de cargando»): el logo que se llena y la ruedita quedan
             // invisibles en la ventanita (se siguen prendiendo y apagando como siempre; al volver se ven de nuevo)
             for (id in intArrayOf(R.id.buffering, R.id.loading)) findViewById<View>(id)?.alpha = 0f

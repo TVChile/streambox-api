@@ -91,6 +91,7 @@ object SeasonPicker {
             v.setPadding(0, bars.top, 0, bars.bottom); ins
         }
         dlg.show()
+        dev.tvchile.app.trackDialog(a, dlg)
         // La elegida a la vista (al centro si la lista es larga)
         chosen?.let { c -> scroll.post { scroll.scrollTo(0, (c.top + c.height / 2 - scroll.height / 2).coerceAtLeast(0)) } }
     }
