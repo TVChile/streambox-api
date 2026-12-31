@@ -1,0 +1,15 @@
+// REC=<índice> node ev.mjs '<pesos>'… → acierto con personas de Trakt que el modelo no vio: series de las que vieron después
+import { readFileSync } from 'node:fs';
+const W='/home/user/streambox-api/worker/src/';
+const { finder, scorer } = await import(W+'kernel.js'); const { scoreAll, withFeatures, numOfKey, famous } = await import(W+'gustos.js'); const { unbundle } = await import(W+'semantico.js'); const { tasteOf } = await import(W+'recomienda.js');
+const b=readFileSync(process.env.REC+'/core.bin'); const ix=unbundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.length)); ix.pos=finder(ix); ix.core=scorer(ix); ix.themeAt=new Map(ix.themes.map((t,k)=>[t,k]));
+const LIM=+(process.env.LIM||4000), T=JSON.parse(readFileSync('test.json')).slice(0,LIM); const NOW=Date.now();
+const key=(n)=>`${n&1?'series':'movie'}:tt${String(n>>>1).padStart(7,'0')}`;
+const ser=[...Array(ix.n).keys()].filter(i=>ix.flags[i]&1&&ix.ids[i]&1); const fam=new Set([...ser].sort((a,b)=>ix.votes[b]-ix.votes[a]).slice(0,100));
+export function run(name,fn){ const r={},q={}; let mr=0,mn=0; for(const [n,h,y,all] of T){ const Y=new Set(y.map(x=>ix.pos.get(x)).filter(i=>i!=null&&ix.flags[i]&1)); if(Y.size<5) continue; const hist={}; h.forEach((x,k)=>{hist[key(x)]=x&1?{l:NOW-k*3*864e5,f:NOW-k*3*864e5,es:Array.from({length:8},(_,e)=>`1:${e+1}`),ef:Array.from({length:8},(_,e)=>`1:${e+1}`),mc:0,s:8}:{l:NOW-k*3*864e5,f:NOW-k*3*864e5,mc:1,ef:[],es:[],s:0}});
+  const t=tasteOf(withFeatures(ix,{hist,cw:[],list:[],q:[]}),NOW); const seen=new Set(all.map(x=>ix.pos.get(x)).filter(x=>x!=null)); const P=fn(ix,t,seen);
+  const top=ser.filter(i=>P[i]>-1).sort((a,b)=>P[b]-P[a]); const hit=(l,Y,k)=>l.slice(0,k).filter(i=>Y.has(i)).length/Math.min(k,Y.size||1); (r[n]||=[]).push([hit(top,Y,10),hit(top,Y,30)]); const Y2=new Set([...Y].filter(i=>!fam.has(i))); if(Y2.size>=4)(q[n]||=[]).push(hit(top.filter(i=>!fam.has(i)),Y2,30)); }
+ const av=(l,j)=>(l.reduce((s,x)=>s+(j==null?x:x[j]),0)/l.length).toFixed(3); console.log(name.slice(0,60).padEnd(26),'@10',[1,3,6,12].map(n=>av(r[n],0)).join(' '),' @30',[1,3,6,12].map(n=>av(r[n],1)).join(' '),' no obvio@30',[1,3,6,12].map(n=>av(q[n])).join(' ')); }
+if(process.env.POP) run('solo conocidas',(ix,t,s)=>{const P=Float32Array.from(ix.votes);for(const i of s)P[i]=-1;return P;});
+for(const w of process.argv.slice(2).length?process.argv.slice(2):['{}']) { const o=JSON.parse(w); const {WEIGHTS}=await import(W+'gustos.js'); famous(ix,(o.fama||WEIGHTS.fama)); run((process.env.TAG||'')+w,(ix,t,s)=>scoreAll(ix,t,s,{w:{...WEIGHTS,...o}}).p); }
+if(process.env.SIM){ const r={}; let a=0,b=0,c=0; for(const [n,h,y] of T){ if(n!==1)continue; const i=ix.pos.get(h.find(x=>x&1)); if(i==null)continue; const Y=new Set(y.map(x=>ix.pos.get(x)).filter(j=>j!=null&&ix.flags[j]&1)); if(Y.size<5)continue; const l=[...ix.sims.subarray(i*ix.k,i*ix.k+ix.k)].filter(j=>j<ix.n&&ix.ids[j]&1); a+=l.slice(0,10).filter(j=>Y.has(j)).length/10; b+=l.length; c++; } console.log('«porque viste»: de 10 parecidas, vieron',(a/c).toFixed(3),'series en la lista',(b/c).toFixed(1)); }

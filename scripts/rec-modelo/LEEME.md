@@ -15,6 +15,15 @@ solo con la tabla de palabras. Conviene rehacerlo cada varios meses (o si el cat
 | `etiquetas.json.gz` | Las etiquetas que la gente les puso a 8.800 películas en MovieLens, en español: temas y palabras para buscar |
 | `cinemeta.json.gz` | Sinopsis (en español), géneros, duración y reparto de Cinemeta para los que aún no tienen ficha en la API |
 | `frases.txt` | Cómo describiría la gente los títulos más conocidos, escrito a mano: «id de IMDb[s] frase / frase» (s = serie). Se puede editar directo |
+| `fama.bin` | Por título, de 0 a 255: qué tan conocido es en Chile y para el público de hoy |
+| `juntos.bin` | Por título, los 24 que más ven las mismas personas (Trakt) |
+| `wiki.json.gz` | Qué página de Wikipedia es de qué título (lo usa `scripts/chile.mjs`) |
+
+**Series (31-12, carpeta `series/`)**: `taste.bin`, `guess.bin` y `map.bin` salen ahora de ahí (después de `modelo.py`): `trakt.py`
+(lo visto en Trakt) → `prep.py` (qué le gustó a cada persona y 979 personas apartadas para medir) → `m1.py` (quién ve qué junto) →
+`mk.sh h` (con las personas apartadas, para medir con `ev.mjs`) o `mk.sh f` (con todas). `mk.sh` corre `base.py` (bloques de MovieLens
+y Amazon), `gusto2.py` (todo en un solo espacio; los pesos se eligieron con `j2.py`) y `fama.py`. Lo de Chile: `wk.py` (visitas de
+Wikipedia por país, 1 de cada 5 días desde 2023), `qid.mjs` (página → IMDb), `nfres.mjs` y `chile.py` (Top 10 de Netflix desde 2021).
 
 Pasos: `ml1.py` y `ease.py` (matriz de MovieLens) → `gustos.py` (parecidos de MovieLens) → `amazon/`
 (`meta.py`, `map.py`, `ui.py`, `GA=2.3 joint.py final`: películas y series en un solo espacio, ~3 min) → `docs.mjs` (texto de cada título) →
@@ -32,6 +41,9 @@ puntaje completo (`worker/src/gustos.js`) con personas que el modelo no vio.
   Uso no comercial; aquí no van las notas ni las personas, solo números sacados de ellas. No hay respaldo de GroupLens.
 - **Amazon Reviews 2023** (McAuley Lab, UCSD; Hou y otros, «Bridging Language and Items for Retrieval and Recommendation»,
   2024), categoría Movies and TV: quién valoró bien qué. Aquí no van las valoraciones ni las personas, solo números sacados.
+- **Trakt** (`jahb57/trakt_users_12k` en Hugging Face, perfiles públicos; no declara licencia): qué vieron 12.382 personas. Los
+  nombres de usuario no se leen; aquí no va lo de nadie, solo números sacados del conjunto.
+- **Wikimedia**, visitas diarias por país con privacidad diferencial (`country_project_page`), y Top 10 de Netflix por país (público).
 - Notas y votos de IMDb (`title.ratings.tsv.gz`, uso personal y no comercial), bajados al armar el índice.
 - Modelo de texto `BAAI/bge-m3` (licencia MIT). Palabras frecuentes en español: hermitdave/FrequencyWords (MIT / CC BY-SA).
 - Traducción: `Helsinki-NLP/opus-mt-en-es` (Apache 2.0), con los pesos de `Xenova/opus-mt-en-es`.

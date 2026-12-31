@@ -1,0 +1,5 @@
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+const Q=readFileSync('qs.txt','utf8').split('\n').filter(Boolean); const out=existsSync('q2i.json')?JSON.parse(readFileSync('q2i.json')):{done:0,m:{}}; const t0=Date.now();
+const parts=[];for(let i=out.done;i<Q.length;i+=800)parts.push(i);
+for(const i of parts){ if(Date.now()-t0>95000)break; const q=`SELECT ?i ?t WHERE { VALUES ?i {${Q.slice(i,i+800).map(x=>'wd:'+x).join(' ')}} ?i wdt:P345 ?t. FILTER(STRSTARTS(?t,"tt")) }`; const r=await fetch('https://query.wikidata.org/sparql?format=json',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded','user-agent':'catalog-index/1.0 (generic client)'},body:'query='+encodeURIComponent(q)}); if(!r.ok){console.log(r.status);await new Promise(r=>setTimeout(r,5000));break;} for(const b of (await r.json()).results.bindings) out.m[b.i.value.split('/').pop()]=b.t.value; out.done=i+800; await new Promise(r=>setTimeout(r,300)); }
+writeFileSync('q2i.json',JSON.stringify(out)); console.log(out.done,'de',Q.length,Object.keys(out.m).length,(Date.now()-t0)/1000);

@@ -518,7 +518,7 @@ async function sharedSeen(c, type, id) {
 
 export async function reportSeen(c, type, id, { won, miss = [] }) {
   const key = seenKey(type, id);
-  const cur = (await c.cache.get(key).catch(() => null))?.value || { m: {} };
+  const cur = (await c.cache.live(key))?.value || { m: {} };
   cur.m ||= {};
   const now = Date.now();
   let changed = false;

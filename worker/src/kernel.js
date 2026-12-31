@@ -34,19 +34,21 @@ export function engine(h, rows, d) {
 // Lo que usa gustos.js: puntaje de todo el catálogo y orden de mayor a menor
 export function scorer(h) {
   const e = engine(h, h.t, h.d), { x, n, M, put, room } = e;
-  const G = put(h.g), CO = put(h.co), YR = put(h.yr), Q = put(h.qual);
+  const G = put(h.g), CO = put(h.co), YR = put(h.yr), Q = put(h.qual), fama = room(Uint8Array, n);
+  fama.v.set(h.votes);
   const sv = room(Float32Array, n), P = room(Float32Array, n), ga = room(Float32Array, 32), ca = room(Float32Array, 16), K = room(Float32Array, 24);
   const lists = h.themes.length, LIM = 44, off = put(h.off), flat = put(h.flat), tops = room(Uint16Array, lists * LIM), many = room(Uint16Array, lists);
   const order = room(Uint16Array, n), place = room(Uint16Array, n), at = room(Uint32Array, 65538);
   return {
     dot: e.dot,
+    fama, // qué tan conocido es cada título (gustos.js, famous): 0 a 255
     cf: e.out,
     sv,
     nth: (list, k, kind = 2) => x.nth(list.at, M.flags, M.kinds, n, k, kind),
     flag: (i, f) => { new Uint8Array(x.memory.buffer, M.flags, n)[i] = f; }, // solo para medir (evalProfile)
     score(g, c, params) {
       ga.v.fill(0); ga.v.set(g); ca.v.fill(0); ca.v.set(c); K.v.set(params);
-      x.score(n, e.out.at, sv.at, G, CO, YR, Q, M.votes, M.flags, M.kinds, ga.at, ca.at, K.at, P.at);
+      x.score(n, e.out.at, sv.at, G, CO, YR, Q, fama.at, M.flags, M.kinds, ga.at, ca.at, K.at, P.at);
       return P.v.slice();
     },
     // azar: suma de 0 a amp a cada uno, siempre el mismo con la misma semilla

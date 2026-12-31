@@ -174,7 +174,7 @@ const memAdd = new Map(); // clave → { at, value }
 export async function readAdd(c, key) {
   const m = memAdd.get(key);
   if (m && Date.now() - m.at < 10 * 60000) return m.value;
-  const value = (await c.cache.get(key).catch(() => null))?.value || { listAt: 0, pending: [], added: 0 };
+  const value = (await c.cache.live(key))?.value || { listAt: 0, pending: [], added: 0 };
   memAdd.set(key, { at: Date.now(), value });
   return value;
 }

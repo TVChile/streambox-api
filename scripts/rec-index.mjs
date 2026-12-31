@@ -32,10 +32,12 @@ import { GENRE_BITS, COUNTRY_BITS } from '../worker/src/gustos.js';
 import { instance } from '../worker/src/kernel.js';
 import { stem, stems, textVector, WORD_SHARDS, wordShard } from '../worker/src/semantico.js';
 import { normalize } from '../worker/src/text.js';
+import { chileNow } from './chile.mjs';
 
 const DATOS = new URL('./rec-datos/', import.meta.url).pathname;
 const D = 96, S = 128, K = 24;
 const EVERY = 20 * 3600 * 1000;
+const JUNTOS = (process.env.JUNTOS || '0.6,0.2').split(',').map(Number); // cuánto suma «lo ven las mismas personas» a los parecidos: series, películas
 
 // ---------- Lectura ----------
 export async function dumpCatalog(base, key, log = console.log) {
@@ -83,6 +85,22 @@ function readVecs(file, dim) {
   for (let i = 0; i < n; i++) map.set(b.readUInt32LE(8 + i * 4), i);
   return { map, v: new Int8Array(b.buffer, b.byteOffset + 8 + n * 4, n * dim) };
 }
+// fama.bin: qué tan conocido es en Chile (Wikipedia y Netflix de Chile) y para el público de hoy (Trakt), de 0 a 255 cada uno
+function readFama(file) {
+  const m = new Map();
+  if (!existsSync(file)) return m;
+  const b = readFileSync(file), n = b.readUInt32LE(0);
+  for (let i = 0; i < n; i++) m.set(b.readUInt32LE(8 + i * 4), [b[8 + n * 4 + i * 2], b[9 + n * 4 + i * 2]]);
+  return m;
+}
+// juntos.bin: de cada título, los que más ven las mismas personas (Trakt) y cuánto (0 a 1)
+function readTogether(file) {
+  const m = new Map();
+  if (!existsSync(file)) return m;
+  const b = readFileSync(file), n = b.readUInt32LE(0), k = b.readUInt32LE(4), at = 8 + n * 4, aw = at + n * k * 4;
+  for (let i = 0; i < n; i++) m.set(b.readUInt32LE(8 + i * 4), Array.from({ length: k }, (_, j) => [b.readUInt32LE(at + (i * k + j) * 4), b[aw + i * k + j] / 255]));
+  return m;
+}
 export const numOf = (t, id) => (/^tt\d{1,9}$/.test(id) ? Number(id.slice(2)) * 2 + (t === 'series' ? 1 : 0) : 0);
 
 // ---------- Texto de un título (el mismo que leyó el modelo) ----------
@@ -96,7 +114,7 @@ export function docOf(r, extra = {}) {
 const norm1 = (a) => { let s = 0; for (const x of a) s += x * x; s = Math.sqrt(s) || 1; for (let i = 0; i < a.length; i++) a[i] /= s; return a; };
 
 // ---------- Armado ----------
-export async function build(rows, ratings, { datos = DATOS, log = console.log, quick = false } = {}) {
+export async function build(rows, ratings, { datos = DATOS, log = console.log, quick = false, now = new Map() } = {}) {
   const t0 = Date.now();
   // Lo de Cinemeta para los que aún no tienen su ficha armada en la API (sinopsis en inglés, géneros, duración y reparto)
   const cine = existsSync(`${datos}cinemeta.json.gz`) ? JSON.parse(gunzipSync(readFileSync(`${datos}cinemeta.json.gz`))) : {};
@@ -145,7 +163,8 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   log(`[rec] ${N} títulos: ${cf} con vector de gusto guardado, ${fresh} nuevos por sus palabras`);
 
   // Géneros y países (los de la ficha; si no hay, las etiquetas de Wikidata), nota, votos, duración
-  const g = new Uint32Array(N), co = new Uint16Array(N), yr = new Uint8Array(N), rate = new Uint8Array(N), votes = new Uint8Array(N), mins = new Uint8Array(N), qual = new Uint8Array(N), flags = new Uint8Array(N);
+  const g = new Uint32Array(N), co = new Uint16Array(N), yr = new Uint8Array(N), rate = new Uint8Array(N), votes = new Uint8Array(N), mins = new Uint8Array(N), qual = new Uint8Array(N), flags = new Uint8Array(N), cl = new Uint8Array(N), hoy = new Uint8Array(N), ahora = new Uint8Array(N);
+  const fama = readFama(`${datos}fama.bin`);
   for (let i = 0; i < N; i++) {
     const r = rows[i];
     const a = featuresOf({ genres: r.g, countries: r.co }), b = featuresOfTags(r.tags, '');
@@ -156,6 +175,9 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
     for (const k of new Set([...a.co.filter((x) => r.la !== 'Inglés' || x === 'india'), ...b.co])) if (COUNTRY_BITS[k] != null) co[i] |= 1 << COUNTRY_BITS[k];
     yr[i] = r.y ? Math.max(1, Math.min(255, r.y - 1880)) : 0;
     const [avg, n] = ratings.get(r.id) || [r.r || 0, r.r ? 500 : 0];
+    [cl[i], hoy[i]] = fama.get(numOf(r.t, r.id)) || [0, 0];
+    ahora[i] = now.get(numOf(r.t, r.id)) || 0;
+    cl[i] = Math.max(cl[i], 0.85 * ahora[i]); // un éxito de estas semanas también es conocido
     rate[i] = Math.round(avg * 10);
     votes[i] = Math.min(255, Math.round(Math.log2(1 + n) * 12));
     // Nota «justa» (como IMDb: con pocos votos se acerca al promedio 6,3)
@@ -173,9 +195,10 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   // Lo ubicado por significado se acerca un poco a sus vecinos de TMDB (los que tienen gusto de personas de verdad pesan
   // más), y su largo es el de los títulos con votos parecidos (medido en frío, sin sus notas: acierta 0,37; con sus notas
   // 0,53; solo por conocidos 0,21; al azar 0,02)
-  const target = medianNorm(T, own, votes, D);
-  for (let i = 0; i < N; i++) if (own[i] < 0 && rows[i].t === 'series') fit(T, i, D, Math.sqrt(-own[i] * target(votes[i], qual[i])));
-  for (let i = 0; i < N; i++) if (src[i] !== 2) fit(T, i, D, target(votes[i], qual[i]));
+  const byType = [0, 1].map((k) => medianNorm(T, own.map((x, i) => ((rows[i].t === 'series' ? 1 : 0) === k ? x : 0)), votes, D)); // cada tipo con los suyos
+  const target = (i) => byType[rows[i].t === 'series' ? 1 : 0](votes[i]);
+  for (let i = 0; i < N; i++) if (own[i] < 0 && rows[i].t === 'series') fit(T, i, D, Math.sqrt(-own[i] * target(i)));
+  for (let i = 0; i < N; i++) if (src[i] !== 2) fit(T, i, D, target(i));
   for (let turn = 0; turn < 1; turn++) {
     const next = T.slice();
     for (let i = 0; i < N; i++) {
@@ -185,7 +208,7 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
       for (const x of nb[i]) { const q = (src[x.j] === 2 ? 1 : 0.45) / (1 + 0.08 * x.p); const nn = len(T, x.j, D); for (let d = 0; d < D; d++) m[d] += (q * T[x.j * D + d]) / nn; w += q; }
       const me = len(T, i, D);
       for (let d = 0; d < D; d++) next[i * D + d] = 0.7 * (T[i * D + d] / me) + 0.3 * (m[d] / w);
-      fit(next, i, D, target(votes[i], qual[i]));
+      fit(next, i, D, target(i));
     }
     T.set(next);
   }
@@ -205,7 +228,10 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   const vis = []; for (let i = 0; i < N; i++) if (flags[i] & 1) vis.push(i);
   const M = vis.length;
   const nbFlat = nb.map((l) => l.map((x) => [x.j, x.saga ? 0.7 : 0.26 / (1 + 0.05 * x.p)]));
-  const data = { N, M, vis: share(Int32Array.from(vis)), Tn, V: share(V), Tv: share(pack(Tn, vis, D)), Vv: share(pack(V, vis, S)), g: share(g), yr: share(yr), qual: share(qual), votes: share(votes), flags: share(flags), src: share(src), series: share(Uint8Array.from(rows, (r) => (r.t === 'series' ? 1 : 0))), nb: nbFlat, sims: share(new Uint16Array(N * K).fill(65535)), simw: share(new Uint8Array(N * K)) };
+  // Lo que ven las mismas personas pesa más que nada en las series (de qué tratan solo dice el tema, no si gustan igual)
+  const together = readTogether(`${datos}juntos.bin`);
+  for (let i = 0; i < N; i++) for (const [x, w] of together.get(numOf(rows[i].t, rows[i].id)) || []) { const j = idx.get(x); if (j != null) nbFlat[i].push([j, w * (rows[i].t === 'series' ? JUNTOS[0] : JUNTOS[1])]); }
+  const data = { N, M, vis: share(Int32Array.from(vis)), Tn, V: share(V), Tv: share(pack(Tn, vis, D)), Vv: share(pack(V, vis, S)), g: share(g), co: share(co), yr: share(yr), qual: share(qual), votes: share(votes), flags: share(flags), src: share(src), series: share(Uint8Array.from(rows, (r) => (r.t === 'series' ? 1 : 0))), nb: nbFlat, sims: share(new Uint16Array(N * K).fill(65535)), simw: share(new Uint8Array(N * K)) };
   const threads = Math.max(1, Math.min(4, availableParallelism()));
   if (!quick) await Promise.all(Array.from({ length: threads }, (_, k) => new Promise((ok, bad) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { rec: data, k, of: threads } });
@@ -235,17 +261,19 @@ export async function build(rows, ratings, { datos = DATOS, log = console.log, q
   db.close();
 
   // ---------- Escritura ----------
-  let max = 0; for (const x of T) max = Math.max(max, Math.abs(x));
-  const scale = max / 127;
-  const T8 = new Int8Array(N * D); for (let i = 0; i < T.length; i++) T8[i] = Math.max(-127, Math.min(127, Math.round(T[i] / scale)));
-  const V8 = new Int8Array(N * S); for (let i = 0; i < V.length; i++) V8[i] = Math.max(-127, Math.min(127, Math.round(V[i] * 400)));
   const ids = new Uint32Array(rows.map((r) => numOf(r.t, r.id)));
+  // A 8 bits, cada tipo con su escala (los largos de las series son más chicos y con la de las películas perdían detalle; el
+  // puntaje compara películas con películas y series con series)
+  const top = [[], []]; for (let i = 0; i < N; i++) { let m = 0; for (let d = i * D; d < i * D + D; d++) m = Math.max(m, Math.abs(T[d])); top[ids[i] & 1].push(m); }
+  const scale = top.map((l) => (l.length ? l.sort((a, b) => b - a)[Math.min(3, l.length - 1)] : 1) / 127);
+  const T8 = new Int8Array(N * D); for (let i = 0; i < T.length; i++) T8[i] = Math.max(-127, Math.min(127, Math.round(T[i] / scale[ids[(i / D) | 0] & 1])));
+  const V8 = new Int8Array(N * S); for (let i = 0; i < V.length; i++) V8[i] = Math.max(-127, Math.min(127, Math.round(V[i] * 400)));
   const off = new Uint32Array(themes.length + 1); lists.forEach((l, k) => { off[k + 1] = off[k] + l.length; });
   const flat = new Uint16Array(off[themes.length]); lists.forEach((l, k) => flat.set(l, off[k]));
   const head = { v: 1, at: new Date().toISOString(), n: N, d: D, k: K, themes };
   // Para encontrar un título por su número sin armar nada al leer (kernel.js, finder)
   const byId = Array.from(ids, (x, i) => [x, i]).sort((a, b) => a[0] - b[0]), sid = Uint32Array.from(byId, (x) => x[0]), spos = Uint16Array.from(byId, (x) => x[1]);
-  const core = bundle(head, { ids, sid, spos, g, off, co, saga, sims, flat, yr, rate, votes, mins, qual, flags, simw, t: T8 });
+  const core = bundle(head, { ids, sid, spos, g, off, co, saga, sims, flat, yr, rate, votes, cl, hoy, ahora, mins, qual, flags, simw, t: T8 });
   const pj = new Float32Array(readFileSync(`${datos}proj.bin`).buffer.slice(0));
   const cw = pj.slice(1024 + 1024 * S, 1024 + 1024 * S + S); // el centro de lo que se escribe (semantico.js)
   const semb = bundle({ v: 1, at: head.at, n: N, s: S }, { ids, sid, spos, v: V8, flags, votes, cw });
@@ -272,7 +300,7 @@ const Q8 = 200; // los vectores de largo 1 pasan a enteros × 200
 const toQ8 = (A, out, at) => { for (let i = 0; i < A.length; i++) out[at + i] = Math.max(-127, Math.min(127, Math.round(A[i] * Q8))); };
 const share = (a) => { const o = new a.constructor(new SharedArrayBuffer(a.byteLength)); o.set(a); return o; };
 // La parte de un procesador: los parecidos de los títulos k, k + of, k + 2·of…
-function simsPart({ N, M, vis, Tn, V, Tv, Vv, g, yr, qual, votes, flags, src, series, nb, sims, simw }, k0, of) {
+function simsPart({ N, M, vis, Tn, V, Tv, Vv, g, co, yr, qual, votes, flags, src, series, nb, sims, simw }, k0, of) {
   const posv = new Int32Array(N).fill(-1); vis.forEach((i, a) => { posv[i] = a; });
   const prior = new Float32Array(M); for (let a = 0; a < M; a++) prior[a] = 0.05 * (qual[vis[a]] / 255) + 0.05 * (votes[vis[a]] / 255);
   const { memory, alloc, dots } = instance();
@@ -290,6 +318,8 @@ function simsPart({ N, M, vis, Tn, V, Tv, Vv, g, yr, qual, votes, flags, src, se
       let x = sc[a] + prior[a];
       if (series[j] !== series[i]) x -= 0.09; // después de una película, sobre todo películas
       if (((g[i] ^ g[j]) >>> GENRE_BITS.animadas) & 1) x -= 0.1; // animado con animado
+      if (((g[i] ^ g[j]) >>> GENRE_BITS.telenovela) & 1) x -= 0.12; // teleserie con teleserie
+      if (co[i] && series[i]) x += co[i] & co[j] ? 0.14 : 0; // las turcas con las turcas, las coreanas con las coreanas
       const dy = Math.abs((yr[i] || 120) - (yr[j] || 120)); if (dy > 25) x -= 0.03;
       sc[a] = x;
     }
@@ -376,7 +406,7 @@ function saidFile(datos, rows, told) {
 export function recSig() {
   const h = createHash('sha1');
   for (const f of readdirSync(DATOS).sort()) h.update(f).update(readFileSync(DATOS + f));
-  return h.update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
+  return h.update(readFileSync(new URL('./chile.mjs', import.meta.url))).update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 }
 export const recStale = (info) => { try { return JSON.parse(readFileSync(info, 'utf8')).sig !== recSig(); } catch { return true; } };
 export async function buildRecIndex(out, saved, base, key) {
@@ -387,7 +417,8 @@ export async function buildRecIndex(out, saved, base, key) {
   const rows = await dumpCatalog(base, key);
   if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
   const ratings = await imdbRatings(new Set(rows.map((r) => r.id)), `${saved}/ratings.json`);
-  const r = await build(rows, ratings);
+  const now = await chileNow(saved, DATOS, new Set(rows.map((r) => numOf(r.t, r.id))), `${out}/top10/cl.json`).catch((e) => { console.warn('[chile] sin lo de ahora:', e.message); return new Map(); });
+  const r = await build(rows, ratings, { now });
   const dir = `${out}/rec`;
   rmSync(dir, { recursive: true, force: true }); mkdirSync(`${dir}/w`, { recursive: true });
   writeFileSync(`${dir}/core.bin`, r.core); writeFileSync(`${dir}/sem.bin`, r.sem); writeFileSync(`${dir}/proj.bin`, r.proj); writeFileSync(`${dir}/frases.json`, r.said);

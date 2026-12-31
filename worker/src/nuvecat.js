@@ -19,7 +19,7 @@ const REFRESH_PAGES = 2;
 
 export async function nuveCatalogStep(c) {
   if (!c.cfg.nuveCatalog) return { skipped: 'apagado' };
-  const st = (await c.cache.get(KEY).catch(() => null))?.value || {};
+  const st = (await c.cache.live(KEY))?.value || {};
   const now = Date.now();
   if (st.pauseUntil && now < st.pauseUntil) return { skipped: 'en pausa' };
   const all = st.lists?.length && st.lists.every((l) => l.done);

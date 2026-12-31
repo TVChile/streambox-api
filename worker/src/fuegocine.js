@@ -46,7 +46,7 @@ const empty = () => ({ at: 0, pending: [], done: {}, titles: {}, movies: {}, eps
 
 async function readIdx(c) {
   if (memIdx && Date.now() - memIdx.at < 10 * 60000) return memIdx.value;
-  const saved = await c.cache.get(IDX_KEY).catch(() => null);
+  const saved = await c.cache.live(IDX_KEY);
   const value = { ...empty(), ...(saved?.value || {}) };
   memIdx = { at: Date.now(), value };
   return value;

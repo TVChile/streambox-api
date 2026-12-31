@@ -295,6 +295,26 @@ contra 0,09. El método anterior (géneros + sugerencias de TMDB) daba 0,10 con 
 **Series** (personas de Amazon apartadas; se esconde una serie que les gustó): entre las 10 primeras, **0,20**; ubicadas solo por
 de qué tratan, 0,13; por conocidas, 0,12 (entre 30: 0,37 / 0,25 / 0,24). Por eso se sumó Amazon.
 
+**Series, 2.ª vuelta (31-12, `ALGO_V` 10; el usuario: «sigue mejorando las recomendaciones de series»).** Con personas de Trakt que el
+modelo no vio (979; se les muestra 1 / 3 / 6 / 12 cosas que vieron y se mira cuántas de las 10 primeras series vieron después):
+
+| | 1 | 3 | 6 | 12 |
+|---|---|---|---|---|
+| Antes (Amazon) | 0,13 | 0,16 | 0,17 | 0,18 |
+| Solo las más conocidas (IMDb) | 0,17 | 0,17 | 0,17 | 0,17 |
+| Ahora | 0,29 | 0,32 | 0,33 | 0,34 |
+
+O sea, antes el gusto en series no servía más que ordenar por conocidas. Qué cambió:
+- **el gusto de series sale de Trakt** (880.000 «esta persona vio esta serie», casi todo 2020–2025), junto con MovieLens y Amazon en el
+  mismo espacio; las películas quedaron igual (0,29 / 0,38 / 0,43 / 0,47). Películas y series se comparan cada una con las suyas;
+- **parecidas = las que ven las mismas personas** (`juntos.bin`): Friends → Cómo conocí a tu madre; The Good Doctor → New Amsterdam;
+- **qué tan conocido es, en Chile** (`famous`): votos de IMDb + Wikipedia desde Chile y Top 10 de Netflix Chile + público de hoy;
+- **gusto marcado** (`mark`, `nicho`): si casi todo lo que ve son teleseries, anime, turcas o coreanas, eso pesa de verdad (la gente de
+  Trakt casi no ve teleseries: a quien veía Betty la fea le salía Juego de Tronos). Con pocos datos de una serie manda de qué trata;
+- **un perfil con algo infantil ya no esconde tanto lo de adultos** (`kid`, `kc`), salvo uno de niños de verdad (`kidsOnly`);
+- filas nuevas: **«De lo que se habla en Chile»** (`scripts/chile.mjs`: Wikipedia desde Chile los últimos 14 días y Netflix Chile; se
+  renueva cada día) y **«Series que te van a atrapar»**.
+
 **Medido, búsqueda por descripción** (50 descripciones escritas a mano, `scripts/rec-modelo/queries.json`; con la tabla de
 palabras, sin Workers AI): la película que era sale primera en 24 y entre las 10 primeras en 39; con las frases escritas a mano,
 40 y 45 (esa medida es optimista: quien escribió las frases conocía las descripciones). De 16 descripciones nuevas, 15 primeras.

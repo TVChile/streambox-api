@@ -543,7 +543,7 @@ async function route(req, c) {
       const v = String(q.get('v') || '').slice(0, 20);
       const add = evs.filter((e) => e && typeof e === 'object' && typeof e.k === 'string')
         .map((e) => ({ ...e, at: new Date(Number(e.t) || Date.now()).toISOString(), t: undefined, device, v, ...(report.weak ? { weak: true } : {}) }));
-      const cur = (await c.cache.get('diag:tiempos').catch(() => null))?.value || [];
+      const cur = (await c.cache.live('diag:tiempos').catch(() => null))?.value || [];
       await c.cache.set('diag:tiempos', [...add.reverse(), ...cur].slice(0, 500), 14 * 24 * 3600 * 1000);
       return json({ ok: true });
     }
@@ -553,7 +553,7 @@ async function route(req, c) {
       const body = req.method === 'POST' ? await req.text().catch(() => '') : '';
       let report = null;
       try { report = body ? JSON.parse(body.slice(0, 20000)) : null; } catch { report = null; }
-      const cur = (await c.cache.get('diag:pegada').catch(() => null))?.value || [];
+      const cur = (await c.cache.live('diag:pegada').catch(() => null))?.value || [];
       const item = { at: new Date().toISOString(), msg: String(q.get('msg') || '').slice(0, 300), v: String(q.get('v') || '').slice(0, 20), ...(report ? { report } : {}) };
       await c.cache.set('diag:pegada', [item, ...cur].slice(0, 100), 14 * 24 * 3600 * 1000);
       return json({ ok: true });
@@ -1155,7 +1155,8 @@ export default {
     // 13-12: cada 15 min (antes cada 5) y con await (antes la promesa siempre contaba como «hay trabajo»): cada título
     // nuevo son ~6 escrituras de D1 (título, buscador, cola, confianza…) y junto al resto pasaba las 100.000 del día
     const slow = new Date(event.scheduledTime).getUTCMinutes() % 15 < 5;
-    if (slow && c.env.SELF && env.INTERNAL_KEY && (await netmirrorCatDue(c).catch(() => false))) {
+    // 31-12: en todas las vueltas (casi todo ya está en el catálogo y no escribe nada); el avance se perdía (cache.live)
+    if (c.env.SELF && env.INTERNAL_KEY && (await netmirrorCatDue(c).catch(() => false))) {
       const mc = await c.env.SELF.fetch('https://self/v1/internal/netmirrorcat', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       if (!mc.skipped) console.log('[catálogo Netflix/Prime]', JSON.stringify(mc));

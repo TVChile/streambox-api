@@ -194,7 +194,7 @@ export async function videoapiFixDue(c) {
   return !(await c.cache.get(FIX_KEY).catch(() => null))?.value?.done;
 }
 async function fixOwnIds(c) {
-  const st = (await c.cache.get(FIX_KEY).catch(() => null))?.value || { type: 'movie', at: 'va-', seen: 0, dropped: 0 };
+  const st = (await c.cache.live(FIX_KEY))?.value || { type: 'movie', at: 'va-', seen: 0, dropped: 0 };
   if (st.done) return st;
   const { results } = await c.db.prepare("SELECT id, title, year, poster FROM titles WHERE type = ? AND id > ? AND id < 'va.' ORDER BY id LIMIT 10").bind(st.type, st.at).all();
   const byKind = {};
