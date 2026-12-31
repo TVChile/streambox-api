@@ -54,14 +54,17 @@ export async function savedCatalog(saved, base, key, load = dumpCatalog) {
   if (had && had.v === DUMP_V && Date.now() - had.at < DUMP_EVERY) { console.log(`[rec] catálogo guardado de ${new Date(had.at).toISOString()}: ${had.rows.length} títulos`); return had.rows; }
   let failed = 0;
   try { failed = Number(readFileSync(failF, 'utf8')) || 0; } catch { /* no falló */ }
-  if (Date.now() - failed < RETRY) throw new Error('el catálogo no se pudo bajar hace poco: se intenta más tarde');
+  // 31-12: sin catálogo nuevo (la base sin lecturas o falló hace poco) se arma igual con el guardado, aunque sea viejo:
+  // así la copia del buscador para cuando la base cae (buscar.json) sale igual
+  const old = (why) => { if (!had?.rows?.length) throw new Error(why); console.warn(`[rec] ${why}: se usa el catálogo guardado de ${new Date(had.at).toISOString()}`); return had.rows; };
+  if (Date.now() - failed < RETRY) return old('el catálogo no se pudo bajar hace poco');
   try {
     const rows = await load(base, key);
     if (rows.length < 15000 || rows.filter((r) => r.ok === 1).length < 8000) throw new Error(`catálogo incompleto (${rows.length})`);
     writeFileSync(file, gzipSync(JSON.stringify({ v: DUMP_V, at: Date.now(), rows })));
     rmSync(failF, { force: true });
     return rows;
-  } catch (e) { writeFileSync(failF, String(Date.now())); throw e; }
+  } catch (e) { writeFileSync(failF, String(Date.now())); return old(`el catálogo no se pudo bajar (${e.message})`); }
 }
 export async function dumpCatalog(base, key, log = console.log) {
   const cuts = [0, 5e9, 1.5e10, 5e10, 1.2e11, 9e15]; // por popularidad (va en el rowid): 5 recorridos a la vez
