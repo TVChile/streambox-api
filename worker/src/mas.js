@@ -13,7 +13,8 @@ import { COMEDY, FTS_COLS, JOIN_OK, MIN_ROW, THEMES, chileDay, dailyMix, nameOf,
 import { LAND } from './paises.js';
 import { planFor, savedImp, THEME_KEY, THEMES_HOME } from './recomienda.js';
 import { homesTaste, hydrate, recIndex } from './gustos.js';
-import { onlyTrusted, unreleased } from './verify.js';
+import { onlyTrusted, statuses, unreleased } from './verify.js';
+import { dbDown } from './dbguard.js';
 import { withEdits } from './edits.js';
 
 const KEY = 'mas1:'; // subir si cambia el formato
@@ -166,7 +167,7 @@ async function lists(c, themes) {
   const saved = await c.cache.getMany(themes.map((t) => keyOf(t)));
   const miss = themes.filter((t) => !saved.has(keyOf(t)));
   const old = themes.filter((t) => saved.has(keyOf(t)) && Date.now() > saved.get(keyOf(t)).fresh);
-  const fresh = miss.length ? await build(c, miss) : new Map();
+  const fresh = miss.length ? await build(c, miss).catch((e) => { if (dbDown()) return new Map(); throw e; }) : new Map(); // sin base: solo las de la copia
   if (old.length && !miss.length) c.ctx.waitUntil(build(c, old.slice(0, 20)).catch(() => {}));
   return themes.map((t) => fresh.get(keyOf(t)) || saved.get(keyOf(t))?.value || []);
 }
@@ -175,8 +176,16 @@ async function lists(c, themes) {
 async function alive(c, items, disabled) {
   const uniq = [...new Map(items.map((i) => [`${i.type}:${i.id}`, [i.type, i.id]])).values()];
   if (!uniq.length) return new Map();
-  const { results } = await c.db.prepare(`SELECT t.type AS type, t.id AS id, t.checked AS checked, t.poster AS poster FROM json_each(?) j
-    CROSS JOIN titles t ON t.type = json_extract(j.value, '$[0]') AND t.id = json_extract(j.value, '$[1]') WHERE t.ok = 1`).bind(JSON.stringify(uniq)).all();
+  let results;
+  try {
+    ({ results } = await c.db.prepare(`SELECT t.type AS type, t.id AS id, t.checked AS checked, t.poster AS poster FROM json_each(?) j
+    CROSS JOIN titles t ON t.type = json_extract(j.value, '$[0]') AND t.id = json_extract(j.value, '$[1]') WHERE t.ok = 1`).bind(JSON.stringify(uniq)).all());
+  } catch (e) {
+    // 31-12: sin base, lo que se podía ver según el índice de recomendaciones (verify.js, statuses → fromIndex)
+    if (!dbDown()) throw e;
+    const st = await statuses(c, uniq.map(([type, id]) => ({ type, id })));
+    results = uniq.filter(([type, id]) => st.get(`${type}:${id}`)?.ok === 1).map(([type, id]) => ({ type, id, checked: st.get(`${type}:${id}`).checked, poster: null }));
+  }
   const noTrust = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
   return new Map(results.filter((r) => !(noTrust && onlyTrusted(r.checked))).map((r) => [`${r.type}:${r.id}`, r]));
 }

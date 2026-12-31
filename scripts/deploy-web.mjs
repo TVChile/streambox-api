@@ -94,6 +94,25 @@ try {
 }
 // Copia del inicio y de sus pósters (scripts/home-snapshot.mjs, 22-11): respaldo de la app sin API y pósters livianos
 await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => console.warn('[inicio] sin copia:', err.message));
+// Copia de respaldo CIFRADA de lo esencial de la base (worker/src/respaldo.js, 31-12): la API la usa si D1 se queda sin
+// lecturas. Se pide a la API (la arma como mucho cada 2 h: si no toca, 304); si no hay nueva, se publica la guardada en
+// .home-copias o, si tampoco, la que ya está en la web
+await (async () => {
+  const kept = '.home-copias/respaldo.bin';
+  mkdirSync('.web-dist/respaldo', { recursive: true });
+  let buf = null;
+  try {
+    const r = await fetch(`${vars.API_BASE.replace(/\/$/, '')}/v1/respaldo?key=${encodeURIComponent(vars.API_KEY)}`);
+    if (r.status === 200 && /octet-stream/.test(r.headers.get('content-type') || '')) buf = Buffer.from(await r.arrayBuffer());
+    else console.log(`[respaldo] la API respondió ${r.status}: se usa la guardada`);
+  } catch (err) { console.warn('[respaldo] sin copia nueva:', err.message); }
+  if (buf?.length > 100) { mkdirSync('.home-copias', { recursive: true }); writeFileSync(kept, buf); }
+  else if (existsSync(kept)) buf = readFileSync(kept);
+  else {
+    try { const r = await fetch('https://tvchile.pages.dev/respaldo/datos.bin'); if (r.ok && /octet-stream/.test(r.headers.get('content-type') || '')) buf = Buffer.from(await r.arrayBuffer()); } catch { /* no hay */ }
+  }
+  if (buf?.length > 100) { writeFileSync('.web-dist/respaldo/datos.bin', buf); console.log(`[respaldo] ${buf.length >> 10} KB`); }
+})();
 // Índice de anime IMDb → AnimeAV1 (scripts/anime-index.mjs, 02-12): lo lee la API (animeav1.js). Si falla, se publica
 // el de la vuelta anterior (guardado en .anime-copias/out)
 // Si AnimeAV1 está apagada en wrangler.toml (en FUENTES_APAGADAS, o la vieja ANIMEAV1_ENABLED = "0"), no se le pide

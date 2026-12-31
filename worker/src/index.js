@@ -2,7 +2,8 @@ import { getConfig } from './config.js';
 import { epgmanAdmin, epgmanList, epgmanFile, epgmanImage } from './epgman.js';
 import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
-import { guarded, dbDown } from './dbguard.js';
+import { guarded, dbDown, useFallback } from './dbguard.js';
+import { respaldoAnswer, respaldoMake } from './respaldo.js';
 import { getPools } from './accounts.js';
 import { morePage } from './mas.js';
 import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } from './daily.js';
@@ -157,6 +158,8 @@ async function homeCopy(req, v3) {
 function context(env, ctx) {
   const cfg = getConfig(env);
   const db = guarded(env.DB); // 31-12: sin lecturas de D1 la API sigue andando (dbguard.js)
+  // 31-12: y lo esencial se responde con la copia de respaldo (respaldo.js)
+  useFallback((sql, args) => respaldoAnswer(env, cfg, sql, args));
   return { env, ctx, cfg, db, cache: createCache(db, ctx) };
 }
 
@@ -496,6 +499,13 @@ async function route(req, c) {
     const r = await liveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
+  // Copia de respaldo cifrada de lo esencial de la base (respaldo.js): la guarda la publicación de la web en Pages
+  if (path === '/v1/respaldo') {
+    const r = await respaldoMake(c).catch((e) => { console.error('[respaldo]', e.message); return null; });
+    if (r === 'pronto') return new Response(null, { status: 304, headers: CORS });
+    if (!r) return fail(503, 'db', 'La base descansa');
+    return new Response(r, { headers: { ...CORS, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
+  }
   if (path === '/v1/live') {
     // Con huella (ETag): si la app ya tiene esta misma lista guardada, 304 sin cuerpo (17-11). Cloudflare puede
     // volver «débil» la huella al comprimir, por eso se compara sin el «W/»
@@ -685,7 +695,11 @@ async function route(req, c) {
   if (path === '/v1/home/more') {
     const page = Math.min(20, Math.max(1, Number(q.get('page')) || 1));
     const opts = { disabled, edits: await editsVersion(c).catch(() => '') };
-    if (dbDown()) return fail(503, 'db', 'La base descansa');
+    // 31-12: sin base, las filas de todos (las de «más» van en la copia de respaldo, respaldo.js); si no alcanza, error
+    if (dbDown()) {
+      const page2 = await morePage(c, page, opts).catch(() => null);
+      return page2 && JSON.parse(page2).rows?.length ? tagged(req, page2, 300) : fail(503, 'db', 'La base descansa');
+    }
     const pid = q.get('p');
     const dev = pid ? await deviceOf(c, req).catch(() => null) : null;
     const prof = dev ? await profileFor(c, dev, pid, q.get('t')).catch(() => null) : null;

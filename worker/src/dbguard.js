@@ -21,10 +21,32 @@ function note(e) {
 }
 const off = () => Promise.reject(new Error('D1 sin lecturas por hoy (daily row read limit)'));
 
+// Sin base, las lecturas que conoce la copia de respaldo (respaldo.js) se responden con ella (31-12: «que funcione
+// prácticamente todo igual con la base caída»). La pone index.js: (sql, args) → filas o null
+let fallback = null;
+export const useFallback = (fn) => { fallback = fn; };
+const shape = (k, rows, a) => {
+  if (k === 'all') return { results: rows, success: true, meta: {} };
+  if (k === 'first') { const r = rows[0] ?? null; return a[0] && r ? r[a[0]] ?? null : r; }
+  if (k === 'raw') return rows.map((r) => Object.values(r));
+  return null;
+};
+async function backup(q, args, k, a) {
+  if (k === 'run' || !fallback || !q) return off();
+  const rows = await fallback(q, args).catch(() => null);
+  return rows ? shape(k, rows, a) : off();
+}
+
 const RAW = Symbol('stmt');
-function wrap(st) {
-  const run = (k) => (...a) => (dbDown() ? off() : st[k](...a).catch(note));
-  return { [RAW]: st, bind: (...a) => wrap(st.bind(...a)), all: run('all'), first: run('first'), run: run('run'), raw: run('raw') };
+function wrap(st, q, args = []) {
+  const run = (k) => (...a) => (dbDown() ? backup(q, args, k, a) : st[k](...a).catch((e) => {
+    try { note(e); } catch { /* anotado */ }
+    return dbDown() ? backup(q, args, k, a) : Promise.reject(e);
+  }));
+  return { [RAW]: st, q, args, bind: (...b) => wrap(st.bind(...b), q, b), all: run('all'), first: run('first'), run: run('run'), raw: run('raw') };
+}
+async function backupBatch(list) {
+  return Promise.all(list.map((s) => backup(s.q, s.args, 'all', [])));
 }
 const made = new WeakMap();
 export function guarded(db) {
@@ -32,8 +54,11 @@ export function guarded(db) {
   let g = made.get(db);
   if (!g) {
     g = {
-      prepare: (q) => wrap(db.prepare(q)),
-      batch: (list) => (dbDown() ? off() : db.batch(list.map((s) => s[RAW] || s)).catch(note)),
+      prepare: (q) => wrap(db.prepare(q), q),
+      batch: (list) => (dbDown() ? backupBatch(list) : db.batch(list.map((s) => s[RAW] || s)).catch((e) => {
+        try { note(e); } catch { /* anotado */ }
+        return dbDown() ? backupBatch(list) : Promise.reject(e);
+      })),
       exec: (q) => (dbDown() ? off() : db.exec(q).catch(note)),
     };
     made.set(db, g);
