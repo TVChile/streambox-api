@@ -125,7 +125,7 @@ object Updater {
     //    perfil (.dm) tardaba varios segundos en una TV box antes de que saliera el aviso de Android. Ahora todo eso se hace
     //    apenas termina la bajada (`stage`, la sesión queda lista sin confirmar) y «Instalar» solo la confirma: el aviso de
     //    Android sale casi al instante. 0 peticiones nuevas.
-    private class State(val text: String, val name: String? = null, val file: File? = null, val error: Boolean = false)
+    private class State(val text: String, val name: String? = null, val file: File? = null, val error: Boolean = false, val pct: Int = -1)
     @Volatile private var state: State? = null
     @Volatile private var sink: Pair<java.lang.ref.WeakReference<Activity>, NvDialog>? = null // el cuadro abierto
     @Volatile private var staged: Pair<File, Int>? = null // APK y sesión de Android ya preparada (sin confirmar)
@@ -151,11 +151,11 @@ object Updater {
                 if (code <= BuildConfig.VERSION_CODE) {
                     publish(State("Ya tienes la última versión (${BuildConfig.VERSION_NAME})."))
                 } else {
-                    publish(State("Hay una versión nueva: $name.\nBajándola…"))
+                    publish(State("Versión nueva: $name.\nBajándola…", pct = 0))
                     val f = download(code, info.optLong("size"), info.optString("sha256").lowercase()) { pct ->
-                        publish(State("Hay una versión nueva: $name.\nBajándola… $pct %"))
+                        publish(State("Versión nueva: $name.\nBajándola…", pct = pct))
                     }
-                    publish(State("Hay una versión nueva: $name.\nPreparando la instalación…"))
+                    publish(State("Versión nueva: $name.\nPreparando la instalación…", pct = 100))
                     stage(f)
                     publish(State("Hay una versión nueva: $name (tienes la ${BuildConfig.VERSION_NAME}).", name, f), offer = true)
                 }
@@ -240,6 +240,7 @@ object Updater {
 
     private fun paint(a: Activity, dlg: NvDialog, st: State) {
         dlg.message(st.text)
+        dlg.progress(st.pct) // 31-12 (pedido del usuario: «que muestre una barra» al bajar)
         val f = st.file
         when {
             f != null -> dlg.setButtons("Más tarde" to null, "Instalar" to { asker = java.lang.ref.WeakReference(a); install(f) })
