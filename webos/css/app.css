@@ -750,13 +750,14 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .card.cw.dim { opacity: .38; }
 .cwPin { position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border-radius: 15px; background: rgba(0,0,0,.55); display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center; -webkit-box-pack: center; justify-content: center; }
 .cwPin svg { width: 18px; height: 18px; fill: #fff; }
-#updBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); }
-.updCard { width: 560px; padding: 36px 40px 32px; border-radius: 22px; background: #15181C; text-align: center; }
-.updTitle { font-size: 34px; font-weight: bold; margin-bottom: 14px; }
-.updText { font-size: 22px; line-height: 1.45; color: #E6E6EA; margin-bottom: 26px; }
+/* 31-12: como los cuadros de la app de Android TV (estilo «H» elegido por el usuario): panel de vidrio a la derecha, a todo el alto */
+#updBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: stretch; justify-content: flex-end; background: rgba(0,0,0,.55); }
+.updCard { width: 470px; height: 100%; box-sizing: border-box; padding: 48px 30px 32px 40px; border-radius: 22px 0 0 22px; background: rgba(20,22,27,.95); background: linear-gradient(90deg, rgba(24,27,33,.92), rgba(18,20,24,.96)); text-align: left; display: flex; flex-direction: column; }
+.updTitle { font-size: 34px; font-weight: bold; margin-bottom: 12px; }
+.updText { font-size: 22px; line-height: 1.45; color: #C8C8CC; }
 .updText b { color: #fff; }
-.updBtns { display: flex; flex-direction: column; align-items: stretch; }
-.updBtn { height: 64px; line-height: 64px; border-radius: 32px; background: #22262C; font-size: 24px; font-weight: bold; margin-top: 12px; }
+.updBtns { display: flex; flex-direction: column; align-items: stretch; margin-top: auto; }
+.updBtn { height: 66px; line-height: 66px; border-radius: 16px; background: rgba(255,255,255,.08); color: #C8C8CC; font-size: 24px; font-weight: bold; margin-top: 8px; padding: 0 22px; }
 .updBtn.focus { background: #fff; color: #000; }
 
 /* ---------- 14-12: familias y perfiles (famui.js; Android: FamilyActivity), como la demo aprobada ---------- */

@@ -1216,6 +1216,76 @@ class CapturasTest {
 
     // 1.9.182: Configuración como sección (categorías a la izquierda, opciones a la derecha); se enfoca una opción
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    // 31-12: cuadros de aviso nuevos (celular «D», TV «H»). Se dibuja la pantalla y encima el cuadro donde va
+    private fun guardarConDialogo(a: Activity, name: String, tv: Boolean) {
+        esperar(1)
+        val v = a.window.decorView
+        val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        var done = false
+        PixelCopy.request(a.window, bmp, { done = true }, Handler(Looper.getMainLooper()))
+        val until = System.currentTimeMillis() + 10_000
+        while (!done && System.currentTimeMillis() < until) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20) }
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val dv = d.window!!.decorView
+        val cv = android.graphics.Canvas(bmp)
+        cv.drawColor(android.graphics.Color.argb(if (tv) 140 else 153, 0, 0, 0))
+        val w = d.window!!.attributes.width.let { if (it > 0) it else v.width }
+        val h = if (tv) v.height else -2
+        dv.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            if (h > 0) android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY) else android.view.View.MeasureSpec.makeMeasureSpec(v.height, android.view.View.MeasureSpec.AT_MOST))
+        dv.layout(0, 0, dv.measuredWidth, dv.measuredHeight)
+        cv.save()
+        if (tv) cv.translate((v.width - dv.measuredWidth).toFloat(), 0f)
+        else cv.translate((v.width - dv.measuredWidth) / 2f, (v.height - dv.measuredHeight) / 2f)
+        dv.draw(cv); cv.restore()
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvDialogoDispositivo() {
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("uiMode", "tv").commit()
+        dev.tvchile.app.Device.showPicker(a); guardarConDialogo(a, "tv-dialogo-dispositivo", true)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvDialogoPregunta() {
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        dev.tvchile.app.NvDialog.build(a, "Actualizar la app").message("Hay una versión nueva de la app. Toca «Instalar» esta única vez: desde ahora la app se actualizará sola, sin preguntar.")
+            .button("Más tarde").button("Instalar").show()
+        guardarConDialogo(a, "tv-dialogo-pregunta", true)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvDialogoBajando() {
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        dev.tvchile.app.NvDialog.build(a, "Actualizaciones").message("Versión nueva: 1.9.590.\nBajándola…").progress(45).button("Cerrar").show()
+        guardarConDialogo(a, "tv-dialogo-bajando", true)
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDialogoBajando() {
+        val a = abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2)
+        dev.tvchile.app.NvDialog.build(a, "Actualizaciones").message("Versión nueva: 1.9.590.\nBajándola…").progress(45).button("Cerrar").show()
+        guardarConDialogo(a, "cel-dialogo-bajando", false)
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDialogoDispositivo() {
+        val a = abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2)
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("uiMode", "phone").commit()
+        dev.tvchile.app.Device.showPicker(a); guardarConDialogo(a, "cel-dialogo-dispositivo", false)
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDialogoMenu() {
+        val a = abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2)
+        dev.tvchile.app.NvDialog.build(a, "Imagen y reproductor").options(listOf("Imagen de películas y series: Estirada", "Al salir con Home: Cerrar el video"), -1) {}.button("Cerrar").show()
+        guardarConDialogo(a, "cel-dialogo-menu", false)
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celDialogoPregunta() {
+        val a = abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2)
+        dev.tvchile.app.NvDialog.build(a, "¿Salir de «Casa»?").message("Este equipo deja de ver los perfiles de la familia. Para volver, alguien de la familia lo tiene que aprobar otra vez.")
+            .button("Cancelar").button("Salir").show()
+        guardarConDialogo(a, "cel-dialogo-pregunta", false)
+    }
+
     @Test fun tvConfiguracion() {
         val a = abrir(SettingsActivity::class.java, seg = 2)
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
