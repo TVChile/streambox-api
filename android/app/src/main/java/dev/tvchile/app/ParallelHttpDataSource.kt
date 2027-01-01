@@ -335,6 +335,7 @@ class ParallelHttpDataSource(
         // 1 MB, así que una parte chica colgada se esperaba como si fuera grande (4,5 s o más). Ahora la espera va según el
         // tamaño y, con poco video por delante (`urgent`, lo dice PlayerActivity), el mínimo baja a 1,5 s
         @Volatile var urgent = false
+        @Volatile var behind = false // el video espera (al partir o trabado) o tiene menos de 8 s por delante
         private const val HEDGE_URGENT_MS = 1_500L
         internal fun hedgeAfterMs(scale: Double = 1.0) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, (typicalMs * 3 * (if (urgent) scale else 1.0)).toLong())
 
@@ -642,6 +643,7 @@ class ParallelHttpDataSource(
             if (metered) { transferInitializing(dataSpec); transferStarted(dataSpec); started = true }
             lastHost = dataSpec.uri.host
             val w = WholeStream.join(dataSpec, ua, headers, prio)
+            if (prio == 0) w.forPlayer()
             stream = w; streamPos = dataSpec.position
             if (whole) prefetcher.after(url, SHY_NEXT) { u -> downloadWhole(u, ua, headers, prefetcher.pool) }
             try {

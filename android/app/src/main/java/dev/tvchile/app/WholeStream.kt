@@ -53,6 +53,15 @@ internal class WholeStream private constructor(private val spec: DataSpec, priva
             return w
         }
         internal fun forget() = normal.clear() // pruebas
+
+        /**
+         * 01-01 («Gnula está ultramega pegado»: 1 Mb/s por conexión, trozos de 10 s que tardan 12–38 s): cuánto hay que esperar (ms)
+         * para que lo que viene en camino llegue antes de que le toque verse. [ahead]: dirección, en cuánto empieza y cuánto dura (ms).
+         */
+        fun holdMs(ahead: List<Triple<String, Long, Long>>): Long {
+            val w = synchronized(live) { ahead.mapNotNull { a -> live[a.first]?.let { it to a } } }
+            return w.maxOfOrNull { (s, a) -> s.etaMs() - a.second - a.third }?.coerceAtLeast(0L) ?: 0L
+        }
     }
 
     private val key = spec.uri.toString()
@@ -72,8 +81,18 @@ internal class WholeStream private constructor(private val spec: DataSpec, priva
     private var movedAt = nowMs()
     private var askedAt = 0L // el último pedido
     @Volatile private var closed = false
+    @Volatile private var player = false // lo está leyendo el reproductor (no el adelanto)
     private val conns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     private var watch: java.util.concurrent.ScheduledFuture<*>? = null
+
+    fun forPlayer() { player = true }
+    /** Cuánto falta (ms) para tenerlo entero, al ritmo que va. */
+    private fun etaMs(): Long = synchronized(lock) {
+        val t = nowMs()
+        if (done || error != null) 0L
+        else if (filled == 0 || t - firstAt < 300) ((normal[domain(host)]?.get(1) ?: 6_000.0).toLong() - (t - startedAt)).coerceAtLeast(1_000L)
+        else ((total - filled).toDouble() * (t - firstAt) / filled).toLong()
+    }
 
     private fun start() {
         launch()
@@ -168,8 +187,11 @@ internal class WholeStream private constructor(private val spec: DataSpec, priva
         if (over()) { finish(); return }
         val n = normal[domain(host)]
         val t = nowMs()
+        // 01-01: el reproductor lo espera con poco video por delante y a este le falta harto: se corre con otra conexión y sirve la
+        // que vaya más adelante (en ese servidor una tarda 12 s y otra 38 por lo mismo)
+        val race = player && ParallelHttpDataSource.behind && etaMs() > maxOf(6_000.0, (n?.get(1) ?: 0.0) * 0.6)
         val more = synchronized(lock) {
-            if (tries >= MAX_TRIES || running == 0) false else {
+            if (tries >= MAX_TRIES || running == 0) false else if (race && filled > 0 && t - firstAt > 1_500 && (tries == 1 || t - askedAt > 2_500)) true else {
                 val urgent = ParallelHttpDataSource.urgent || prio == 0
                 val quiet = t - movedAt
                 val since = t - startedAt

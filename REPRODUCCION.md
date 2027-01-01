@@ -94,7 +94,7 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Las mismas cabeceras para la página y el video** (25-12): Dropload firma el enlace con las cabeceras de quien pide su
   página; con `Accept-Language` en una y no en el otro respondía 403 siempre.
 - **Cada fuente lo más rápido posible** (19-12): GnulaHD saca y comprueba TODOS sus servidores a la vez (gana el de
-  más arriba que sirve: Vidara → Filemoon → Savefiles) y recuerda la página de cada título 30 días (sin buscar en el
+  más arriba que sirve: vids.st → Vidara → Filemoon → Savefiles) y recuerda la página de cada título 30 días (sin buscar en el
   sitio la próxima vez); los videos guardados en su servidor («Vidara/Filemoon/Savefiles guardado») van justo antes de
   su sitio en la carrera (son el mismo video, directo); la API ya no espera más de 1,2 s a los addons de Stremio
   (NoTorrent…) al responder el play de la app. Una fuente nueva con varios servidores: pedirlos a la vez, nunca de a uno.
@@ -122,6 +122,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   - Vidara: trozos enteros, sin tope propio de conexiones (31-12: 12 a la vez rinden 87 Mb/s sin rechazos; si se queja, `HostGate`).
   - Los demás servidores: lo mismo por partes (`SegShare`, 31-12): el trozo que ya viene en camino se lee a medida que llega. Topes
     ya conocidos en `HostGate.KNOWN` (mp4upload 3, supercdn.ws 8, dropcdn.io 10).
+  - **Cada conexión rinde muy poco y el trozo no se puede partir** (Vidara `…s501690`, 01-01: ~1 Mb/s): `wholeGate` parte o sigue cuando
+    cada trozo en camino llega antes de que le toque, y el que se espera se corre con otra conexión (`WholeStream`, máx. 3). Nunca se le
+    pide un pedazo (`OkDataSource.wholeOnly`): su caché queda entregando solo ese pedazo. Si el mismo sitio tiene el archivo en otro
+    servidor más rápido (vids.st en GnulaHD), va primero ese.
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo), por `WholeStream`: cada trozo se baja UNA vez
     para el reproductor, los 3 que siguen, el adelanto y la ficha, y se lee a medida que llega; uno mudo o a gotas se pide otra vez
     sobre el mismo búfer. **Nunca esperar un trozo entero para entregarlo ni para pedir los siguientes.**

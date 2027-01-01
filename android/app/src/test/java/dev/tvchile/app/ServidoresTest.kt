@@ -51,6 +51,19 @@ class ServidoresTest {
         try { EmbedHosts.page("sendvid", "abc", "UA"); fail("no debía aceptar el relleno") } catch (e: java.io.IOException) { assertTrue(e.message!!, e.message!!.contains("relleno")) }
     }
 
+    // 01-01 (Los Simpson T38:E1): el primer servidor de lo nuevo de GnulaHD; el mismo archivo que Vidara, en MP4 directo
+    @Test fun vidsStVaPrimeroYEsUnArchivo() {
+        val html = """<script>const url = "https:\/\/vids.st\/storage\/uploads\/video226728\/VGhlIFNp-.38x01.LAT.mp4";
+            const poster = "https:\/\/vids.st\/storage\/cdn\/video226728\/thumb226728.jpg"; const isHls = false;</script>"""
+        serve(html.toByteArray())
+        val v = EmbedHosts.page("vidsst", "226728", "UA")!!
+        assertEquals("https://vids.st/storage/uploads/video226728/VGhlIFNp-.38x01.LAT.mp4", v.url); assertFalse(v.hls)
+        serve("Not found".toByteArray())
+        try { EmbedHosts.page("vidsst", "213433", "UA"); fail("ya no está") } catch (_: Gnula.NotFound) {}
+        val data = JSONObject("""{"langs":[{"label":"Latino","servers":[{"src":"https://vidara.to/e/MvjJo672COCWE#gnraw"},{"src":"https://vids.st/e/226728"},{"src":"https://bysevepoin.com/e/zdd3a5244hue"}]}]}""")
+        assertEquals(listOf("vidsst:226728", "vidara:MvjJo672COCWE", "filemoon:zdd3a5244hue"), Gnula.latinServers(data).map { it.host + ":" + it.code })
+    }
+
     @Test fun cadaPaginaTraeSuVideo() {
         fun v(h: String) = EmbedHosts.pageVideo(h, res("$h.html"))
         assertEquals(true, v("uqload")!!.second); assertTrue(v("uqload")!!.first, v("uqload")!!.first.contains("/master.m3u8?t="))

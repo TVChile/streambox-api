@@ -96,6 +96,7 @@ class OkDataSource private constructor(
     private var stream: InputStream? = null
     private var opened = false
     private var toSkip = 0L
+    private var wholeOnly = false
     private var toRead = 0L
     private var readSoFar = 0L
 
@@ -165,6 +166,10 @@ class OkDataSource private constructor(
         }
         // El servidor ignoró el rango (respondió 200 entero): se salta lo que no se pidió
         // (25-12: ok.ru responde 200 aunque SÍ entrega la parte pedida; lo dice su Content-Range: no hay nada que saltar)
+        if (wholeOnly && !ParallelHttpDataSource.isWhole(code, resp.header("Content-Range"))) {
+            closeQuietly()
+            throw HttpDataSourceException(IOException("el servidor solo entrega una parte del trozo"), dataSpec, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, HttpDataSourceException.TYPE_OPEN)
+        }
         if (dataSpec.position != 0L && ParallelHttpDataSource.isWhole(code, resp.header("Content-Range"))) toSkip = dataSpec.position
         val gzip = resp.header("Content-Encoding")?.equals("gzip", true) == true
         toRead = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length
@@ -189,7 +194,11 @@ class OkDataSource private constructor(
         for ((k, v) in defaults.snapshot) b.header(k, v)
         for ((k, v) in props.snapshot) b.header(k, v)
         for ((k, v) in ds.httpRequestHeaders) b.header(k, v)
-        HttpUtil.buildRangeRequestHeader(ds.position, ds.length)?.let { b.header("Range", it) }
+        // 01-01 («Gnula está ultramega pegado»): la caché de Vidara guarda lo PRIMERO que se pide de un trozo y después lo entrega a
+        // todos: lo que escucha para calzar los subtítulos pedía «desde la mitad» y el reproductor quedaba recibiendo solo esa mitad
+        // (42 s parado). A esos servidores se les pide siempre el trozo entero y se salta lo que no hace falta
+        wholeOnly = !ds.uri.path.orEmpty().endsWith(".m3u8") && ParallelHttpDataSource.isWholeOnly(ds, HashMap(defaults.snapshot).apply { putAll(props.snapshot) })
+        if (!wholeOnly) HttpUtil.buildRangeRequestHeader(ds.position, ds.length)?.let { b.header("Range", it) }
         userAgent?.let { b.header("User-Agent", it) }
         // Sin gzip salvo que el reproductor lo permita (los trozos de video no se comprimen y el largo debe calzar)
         if (!ds.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)) b.header("Accept-Encoding", "identity")

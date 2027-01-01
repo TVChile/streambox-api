@@ -167,7 +167,7 @@ object Prep {
         if (item.isEmpty() || !url.startsWith("http")) return
         val now = System.currentTimeMillis()
         val j = JSONObject().put("url", url).put("hls", hls).put("ua", ua).put("t", now)
-            .put("h", JSONObject(headers as Map<*, *>)).put("src", source ?: "").put("sid", sourceId ?: "").put("lat", latino ?: "")
+            .put("h", JSONObject(headers as Map<*, *>)).put("src", source ?: "").put("sid", sourceId ?: "").put("lat", latino ?: "").put("v", 1)
         if (!player.isNullOrEmpty()) j.put("pl", player)
         // 1.9.333 (el usuario: «La Odisea sonaba en CineCalidad, salí, entré al tiro y cambió a videoapi.la»): una
         // preparación de la ficha (que nunca usa CineCalidad: necesita abrir una ventana) terminó después de que ya sonaba
@@ -259,7 +259,7 @@ object Prep {
         }
         if (out.length() == 0) return
         val p = planPrefs(ctx)
-        val ed = p.edit().putString(item, JSONObject().put("t", System.currentTimeMillis()).put("e", out).toString())
+        val ed = p.edit().putString(item, JSONObject().put("t", System.currentTimeMillis()).put("v", 1).put("e", out).toString())
         val saved = p.all
         if (saved.size >= PLAN_MAX) saved.entries.sortedBy { (it.value as? String)?.let { v -> runCatching { JSONObject(v).optLong("t") }.getOrNull() } ?: 0L }
             .take(saved.size - PLAN_MAX + 1).forEach { ed.remove(it.key) }
@@ -278,6 +278,8 @@ object Prep {
         val j = planPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
         if (System.currentTimeMillis() - j.optLong("t") !in 0..PLAN_MS) { planPrefs(ctx).edit().remove(item).apply(); return null }
         val a = j.optJSONArray("e") ?: return null
+        // 01-01: un plan de antes de conocer vids.st (GnulaHD) llevaba directo al Vidara lento: se pregunta de nuevo una vez
+        if (j.optInt("v") < 1 && (0 until a.length()).any { a.optJSONObject(it)?.optJSONObject("hoster")?.optString("host") == "vidara" }) { planPrefs(ctx).edit().remove(item).apply(); return null }
         val skip = SourceMemory.skipped(ctx, item).toSet()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("sourceId") !in skip }.takeIf { it.isNotEmpty() }
     }
@@ -285,12 +287,13 @@ object Prep {
     /** La carrera con el plan guardado (sin la API). La fuente que ya funcionó en el título va primera. Null si no hay
      *  plan o ninguna opción sirvió (entonces el plan se olvida). Bloquea: llamar fuera del hilo principal. */
     fun fromPlan(ctx: Context, item: String, path: String): Ready? {
-        val pref = SourceMemory.preferred(ctx, path)
-        if (pref == "app.nuvehub.plus") return null // lo tiene Nuve+ (no va en el plan): directo a la API, sin perder tiempo
+        val known = SourceMemory.preferred(ctx, path)
+        if (known == "app.nuvehub.plus") return null // lo tiene Nuve+ (no va en el plan): directo a la API, sin perder tiempo
         val entries = planEntries(ctx, item) ?: return null
         // Mi fuente tiene el título (regla 18-11): el plan solo sirve si la incluye, y va primera
         val mine = Api.isMine(ctx, path)
         if (mine && entries.none { it.optString("sourceId") == MIFUENTE }) { planPrefs(ctx).edit().remove(item).apply(); return null }
+        val pref = if ((known == "gnula" || known == "hoster.vidara") && entries.any { it.optString("sourceId") == "hoster.vidsst" }) "hoster.vidsst" else known
         val ordered = entries.sortedBy { if (mine && it.optString("sourceId") == MIFUENTE) -1 else if (pref != null && it.optString("sourceId") == pref) 0 else 1 }
         val grace = if (pref != null && ordered.first().optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS
         val win = race(ctx, ordered, item, grace)
@@ -462,7 +465,7 @@ object Prep {
         // Vidara, Savefiles, Dropload, StreamWish) también quedan listos al abrir la ficha. Antes una película pasaba casi
         // siempre por la API y la carrera al tocar Reproducir (6–21 s) esperando a CineCalidad, y un título que solo
         // tenía AllCalidad no se preparaba nunca. Voe y Vidhide (necesitan la ventana) siguen solo al tocar Reproducir
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=2&va=1&md=1&tg=2&prep=1&stream=1")
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=3&va=1&md=1&tg=2&prep=1&stream=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         if (SourceMemory.pinned(ctx, req.optString("path")) != null) q.append("&pin=1")
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -723,7 +726,7 @@ object Prep {
                 "streamwish" -> EmbedHosts.streamwish(code, UA)?.let { v ->
                     EmbedHosts.firstWorking(v.alts.ifEmpty { listOf(v.url) }, v.headers, v.ua, 10_000L).first?.let { ok ->
                         Ready(ok, true, v.headers, v.ua, source, sourceId, null) } }
-                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic" -> EmbedHosts.page(host, code, UA)?.let { v ->
+                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic", "vidsst" -> EmbedHosts.page(host, code, UA)?.let { v ->
                     probe(v.url, v.headers, UA)?.let { ok -> Ready(ok, v.hls, v.headers, UA, source, sourceId, null) } }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"

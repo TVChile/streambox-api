@@ -11,7 +11,7 @@ import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { CINECALIDAD_ID, cinecalidadCandidate } from './cinecalidad.js';
-import { hosterCandidates, needsNewer } from './hosters.js';
+import { hosterCandidates, needsNewer, vidsstKnown } from './hosters.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
@@ -785,7 +785,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // sitio, con su misma prioridad (antes iba detrás de todas las fuentes en vivo y su sitio la hacía esperar). Nunca
     // sube por encima de Mi fuente ni de NetMirror: el sitio ya va después de ellas
     const savedHs = new Set(hsItems);
-    const savedFrom = (x) => (!savedHs.has(x) ? [] : x.hsExtract?.host === 'filemoon' ? ['cinecalidad', 'gnula'] : ['vidara', 'savefiles'].includes(x.hsExtract?.host) ? ['gnula'] : []);
+    // 01-01 («Gnula está ultramega pegado»): si aún no se sabe si GnulaHD lo tiene en vids.st (el mismo archivo, 30 veces más rápido),
+    // su Vidara guardado no pasa delante del sitio: la app mira el sitio una vez y desde ahí va directo
+    const vs = hs >= 3 && savedHs.size ? await vidsstKnown(c, type, id) : 'none';
+    if (!pin && hs >= 3 && prefer === 'hoster.vidara') prefer = vs && vs !== 'none' ? 'hoster.vidsst' : vs ? prefer : 'gnula';
+    const savedFrom = (x) => (!savedHs.has(x) ? [] : x.hsExtract?.host === 'vidsst' ? ['gnula'] : !vs && ['vidara', 'savefiles'].includes(x.hsExtract?.host) ? [] : x.hsExtract?.host === 'filemoon' ? ['cinecalidad', 'gnula'] : ['vidara', 'savefiles'].includes(x.hsExtract?.host) ? ['gnula'] : []);
     const fromSite = (x, site) => (site === 'gnula' ? Boolean(x.gnula) : site === 'cinecalidad' ? Boolean(x.ccExtract) : false);
     for (const h of usable.filter((x) => savedFrom(x).length)) {
       const sites = savedFrom(h);

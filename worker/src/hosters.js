@@ -14,7 +14,7 @@ import { renumberedSince, tmdbSpecial } from './epmap.js';
 
 const DAY = 86400000;
 const KEEP = 3650 * DAY; // para siempre (10 años)
-const MAX = 6;
+const MAX = 8;
 // Servidores que la app sabe abrir solo con su código. origin: el sitio del que suelen salir (para esperar si vive)
 export const HOSTS = {
   filemoon: { name: 'Filemoon guardado', origin: 'cinecalidad', quality: 1080, languages: ['es', 'en'] },
@@ -47,9 +47,17 @@ export const HOSTS = {
   yourupload: { name: 'YourUpload guardado', origin: 'monoschinos', quality: 720, languages: ['es'], v2: true },
   mixdrop: { name: 'Mixdrop guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'], v2: true },
   vidsonic: { name: 'Vidsonic guardado', origin: 'gnula', quality: 1080, languages: ['es'], v2: true },
+  // 01-01 («Gnula está ultramega pegado»: su Vidara daba 1 Mb/s por conexión): vids.st, el MISMO archivo en MP4 directo (33 Mb/s).
+  // Solo la app que lo sabe abrir (hs=3: Android 1.9.599+, LG 1.11.113+). El código «none» = ya se miró GnulaHD y no está ahí
+  vidsst: { name: 'Vids guardado', origin: 'gnula', quality: 1080, languages: ['es'], v3: true },
 };
-/** ¿Esa opción necesita una app más nueva que la que pregunta? (hs: 1 = la de siempre, 2 = sabe abrir los `v2`) */
-export const needsNewer = (s, hs) => Boolean(s?.hsExtract && HOSTS[s.hsExtract.host]?.v2 && Number(hs || 0) < 2);
+/** ¿Ya se sabe si GnulaHD tiene este título en vids.st? (si no, su Vidara guardado no se adelanta: primero se mira el sitio) */
+export async function vidsstKnown(c, type, id) {
+  const list = (await c.cache.get(key(type, id)).catch(() => null))?.value;
+  return Array.isArray(list) ? list.find((e) => e?.h === 'vidsst')?.c || null : null;
+}
+/** ¿Esa opción necesita una app más nueva que la que pregunta? (hs: 1 = la de siempre, 2 = sabe abrir los `v2`, 3 = los `v3`) */
+export const needsNewer = (s, hs) => { const h = s?.hsExtract && HOSTS[s.hsExtract.host]; return Boolean(h && Number(hs || 0) < (h.v3 ? 3 : h.v2 ? 2 : 0)); };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;
 
@@ -71,13 +79,17 @@ export async function reportEmbeds(c, type, id, { found = [], dead = [] }) {
   let list = Array.isArray(cur) ? cur.filter((e) => HOSTS[e?.h] && CODE.test(e?.c || '')) : [];
   const before = JSON.stringify(list);
   list = list.filter((e) => !dead.some((d) => d.h === e.h && d.c === e.c));
+  // «vidsst:none» solo marca que se miró: no le quita el lugar a un código de verdad ni se queda si aparece uno
+  const real = [...list, ...found].some((e) => e.h === 'vidsst' && e.c !== 'none' && !dead.some((d) => d.h === e.h && d.c === e.c));
+  if (real) list = list.filter((e) => !(e.h === 'vidsst' && e.c === 'none'));
   for (const f of found) {
+    if (real && f.h === 'vidsst' && f.c === 'none') continue;
     if (dead.some((d) => d.h === f.h && d.c === f.c)) continue;
     const at = list.findIndex((e) => e.h === f.h && e.c === f.c);
     if (at >= 0) continue;
     list.unshift({ h: f.h, c: f.c, at: Date.now() });
   }
-  list = list.slice(0, MAX);
+  list = [...list.filter((e) => e.h === 'vidsst'), ...list.filter((e) => e.h !== 'vidsst')].slice(0, MAX);
   if (JSON.stringify(list) === before) return false;
   if (list.length) await c.cache.set(k, list, KEEP, KEEP);
   else await c.cache.del?.(k).catch(() => {});
@@ -87,7 +99,7 @@ export async function reportEmbeds(c, type, id, { found = [], dead = [] }) {
 /** Una opción del play para un código de servidor (también la usa LaMovie: sus servidores en línea son Vimeos). */
 export function hosterItem(h, code, priority, name) {
   const hh = HOSTS[h];
-  if (!hh || hh.off || !CODE.test(code || '')) return null;
+  if (!hh || hh.off || code === 'none' || !CODE.test(code || '')) return null;
   const pool = { id: `hoster.${h}`, name: name || hh.name, available: true };
   return {
     stream: { url: `hoster:${h}/${code}`, name: `${name || hh.name} (en el dispositivo)` },

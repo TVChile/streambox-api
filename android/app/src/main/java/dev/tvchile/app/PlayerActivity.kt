@@ -734,7 +734,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2&hs=2") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2&hs=3") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -1080,13 +1080,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun embParams(): String {
         val f = synchronized(embFound) { embFound.toList().also { embFound.clear() } }
         val d = synchronized(embDead) { embDead.toList().also { embDead.clear() } }
-        return (if (f.isNotEmpty()) "&emb=" + URLEncoder.encode(f.take(6).joinToString(","), "UTF-8") else "") +
+        return (if (f.isNotEmpty()) "&emb=" + URLEncoder.encode(f.take(8).joinToString(","), "UTF-8") else "") +
             (if (d.isNotEmpty()) "&embdead=" + URLEncoder.encode(d.take(6).joinToString(","), "UTF-8") else "")
     }
     /** GnulaHD con sus servidores comprobados uno por uno y Filemoon con ventana de último recurso (13-12). Sus códigos se
      *  avisan a la API apenas se conocen (REGLA 6), aunque ninguno dé el video */
     private fun gnulaResolve(gn: JSONObject, onFound: (() -> Unit)? = null): Gnula.Video = Gnula.resolve(gn,
-        onServers = { list -> onFound?.invoke(); list.forEach { noteEmb(it.host, it.code) } },
+        // 01-01: «vidsst:none» = ya se miró GnulaHD y no está en vids.st (la API sabe que no hace falta pasar por el sitio la próxima vez)
+        onServers = { list -> onFound?.invoke(); list.forEach { noteEmb(it.host, it.code) }; if (list.none { it.host == "vidsst" }) noteEmb("vidsst", "none") },
         check = { v -> probe(v.url, v.headers, v.ua) },
         lastResort = { s -> CineCalidad.resolveCode(this, s.code).let { c -> Gnula.Video(c.url, c.headers, CineCalidad.UA, latino = c.latino) } })
 
@@ -1118,7 +1119,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 // 23-12 (RetroTVE): ok.ru por HTTP; su lista HLS trae varias calidades
                 // 26-12: y mp4upload, Uqload, Sendvid, YourUpload, Mixdrop y Vidsonic (hs=2). Que uno no responda no prueba que
                 // el título no exista (unsure): nunca se oculta por eso
-                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic" -> {
+                "okru", "mp4upload", "uqload", "sendvid", "yourupload", "mixdrop", "vidsonic", "vidsst" -> {
                     val v = EmbedHosts.page(host, code, UA) ?: run { playErrors.add("$host: la página no trae el video"); unsure = true; return null }
                     val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("$host: el video no respondió"); unsure = true; return null }
                     Link(ok, v.hls, v.headers, UA)
@@ -2949,7 +2950,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2&hs=2" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2&hs=3" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))
@@ -3274,6 +3275,29 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         setStartGoal(ctl, maxOf(minOf(measured, cap), minOf(waits, START_SLOW_MS)))
     }
 
+    // 01-01 (el usuario con Los Simpson T38:E1: «Gnula está ultramega pegado»; 50 y 42 s parado a los 10 s de película): en Vidara
+    // cada trozo viene por SU conexión y ese servidor da ~1 Mb/s a cada una: sumando todas parecía alcanzar de sobra («ritmo 4»), pero
+    // el trozo que sigue llegaba tarde. Ahora se parte (o se sigue tras una trabada) recién cuando, al ritmo que va CADA trozo en
+    // camino, todos llegan antes de que les toque; como mucho 25 s de espera. Con un servidor normal no se espera nada
+    private fun wholeGate(p: ExoPlayer, ahead: Long): Boolean {
+        val ctl = loadCtl ?: return false
+        val l = link ?: return false
+        if (!l.hls || !ParallelHttpDataSource.isCrowdShy(l.headers)) return false
+        ParallelHttpDataSource.behind = true
+        val mp = (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist ?: return false
+        val pos = p.currentPosition
+        val hold = (WholeStream.holdMs(mp.segments.mapNotNull { s ->
+            val from = s.relativeStartTimeUs / 1000 - pos; val dur = s.durationUs / 1000
+            if (from + dur <= 0 || from > 60_000) null else Triple(androidx.media3.common.util.UriUtil.resolve(mp.baseUri, s.url), from, dur)
+        }) * maxOf(1f, speed)).toLong()
+        val now = SystemClock.elapsedRealtime()
+        val since = now - (if (loaded) stallAt else fillStartAt)
+        val wait = hold > 700 && since < STALL_MAX_WAIT_MS
+        if (loaded) ctl.rebufferGoalUs = (if (wait) maxOf(ahead + 2_000, 6_000L) else 6_000L) * 1000
+        else setStartGoal(ctl, if (wait) maxOf(ahead + 2_000, START_UNSURE_MS) else 2_500L)
+        return true
+    }
+
     private fun setStartGoal(ctl: RebufferLoadControl, ms: Long) {
         if (ctl.startGoalUs == ms * 1000) return
         ctl.startGoalUs = ms * 1000; startNeedMs = maxOf(ms, 1_500L)
@@ -3298,7 +3322,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             val p = player
             if (p != null && link != null) {
                 val ahead = p.totalBufferedDuration.coerceAtLeast(0)
-                if (!loaded && !req.optBoolean("live") && link?.torrent == null && link?.telegram == null) nuveStartGate(p, ahead)
+                if (!loaded && !req.optBoolean("live") && link?.torrent == null && link?.telegram == null) { if (!wholeGate(p, ahead)) nuveStartGate(p, ahead) } else if (stallAt > 0) wholeGate(p, ahead)
                 if (!loaded) {
                     val need = startNeedMs.coerceAtLeast(500)
                     val bytes = (ParallelHttpDataSource.received.get() - fillBytes0).coerceAtLeast(0)
@@ -3969,6 +3993,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, videoBps())
         if (!req.optBoolean("live")) paceSample(p)
         // 25-12: con menos de 8 s por delante, una parte del video que se queda colgada se pide otra vez antes
+        ParallelHttpDataSource.behind = !req.optBoolean("live") && p.playWhenReady && p.bufferedPosition - p.currentPosition < 8_000
         ParallelHttpDataSource.urgent = loaded && !req.optBoolean("live") && p.playWhenReady && p.bufferedPosition - p.currentPosition < 8_000
         // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
         if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
@@ -5184,7 +5209,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             }
             fun list(j: JSONObject) = listOf(j) + (j.optJSONArray("race")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList())
             Prep.plan(this@PlayerActivity, item)?.let { search(it) }?.let { return@withContext it }
-            val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2&fresh=1" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+            val q = "?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=3&fresh=1" + (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
             runCatching { httpGet(apiUrl("play") + q).let { (c, b) -> if (c == 200) JSONObject(b) else null } }.getOrNull()?.let { search(list(it)) }
         }
         // Para saber cuánto falta: ¿se encontró el inglés?, ¿quién lo tenía?

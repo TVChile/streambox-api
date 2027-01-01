@@ -261,7 +261,7 @@ var Vod = (function () {
 
   // ---------- pedir el video a la API ----------
   function apiQuery(attempt) {
-    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=2&nv=1&tg=2' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=3&nv=1&tg=2' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
   }
   function loadPlay(attempt) {
     var me = my;
@@ -1114,7 +1114,7 @@ var Vod = (function () {
         .then(function (l) { return l || rock(); }).then(function (l) { return l || one('vidrift', function (o) { return o.vidrift && Src.vidriftEn(o.vidrift, gn && gn.gnula.lang); }); });
     }
     return (played && played.item === item ? search(played.all) : Promise.resolve(null)).then(function (l) {
-      return l || Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=2'), 15000).then(function (t) { var j = JSON.parse(t); return search([j].concat(j.race || [])); });
+      return l || Api.get(Api.url(playPath() + '/play' + epPath() + '?attempt=0&nm=1&np=1&vr=1&gn=1&va=1&md=1&hs=3'), 15000).then(function (t) { var j = JSON.parse(t); return search([j].concat(j.race || [])); });
     }).catch(function () { return null; }).then(function (l) {
       try { Report.add('ingles', { ok: !!l, de: l ? l.sourceId : null, fuente: now, ms: Date.now() - t0, titulo: String(d.name || d.title || '').slice(0, 80) }); } catch (e) {}
       if (!l || item !== itemKey()) return false;

@@ -235,16 +235,21 @@ object EmbedHosts {
     private val PAGE_HOSTS = mapOf(
         "mp4upload" to "https://www.mp4upload.com/embed-%s.html", "uqload" to "https://uqload.vc/embed-%s.html",
         "sendvid" to "https://sendvid.com/embed/%s", "yourupload" to "https://www.yourupload.com/embed/%s",
-        "mixdrop" to "https://mxdrop.to/e/%s", "vidsonic" to "https://vidsonic.net/e/%s")
+        "mixdrop" to "https://mxdrop.to/e/%s", "vidsonic" to "https://vidsonic.net/e/%s",
+        // 01-01 (el usuario con Los Simpson T38:E1: «Gnula está ultramega pegado»): vids.st, el primer servidor de lo nuevo de GnulaHD:
+        // el MISMO archivo 1080p que Vidara, en MP4 directo y por partes (medido: 33 Mb/s por conexión contra 1 de ese Vidara)
+        "vidsst" to "https://vids.st/e/%s")
     fun handles(host: String) = host == "okru" || host in PAGE_HOSTS
     // Se cambia solo en las pruebas (servidor local)
     internal var pageOverride: ((host: String, code: String) -> String)? = null
-    private val PAGE_GONE = Regex("""video removed|novideo\.mp4|can't find the (?:video|file)|no longer available|expired or has been deleted|file (?:was )?(?:not found|deleted)|video (?:is )?not found""", RegexOption.IGNORE_CASE)
+    private val PAGE_GONE = Regex("""^\s*not found\s*$|video removed|novideo\.mp4|can't find the (?:video|file)|no longer available|expired or has been deleted|file (?:was )?(?:not found|deleted)|video (?:is )?not found""", RegexOption.IGNORE_CASE)
     private val VIDEO_SRC = Regex("""<(?:video|source)[^>]*?\ssrc="(https?://[^"]+\.mp4[^"]*)"""")
     private val SRC_JS = Regex("""src\s*:\s*["'](https?://[^"']+\.mp4[^"']*)["']""")
     private val OG_VIDEO = Regex("""property="og:video(?::secure_url)?"\s+content="(https?://[^"]+)"""")
     private val WURL = Regex("""MDCore\.wurl\s*=\s*"([^"]+)"""")
     private val SONIC = Regex("""_0x\w+\s*=\s*'([0-9a-fA-F|]{60,})'""")
+
+    private val VIDS_URL = Regex("""(?:const|let|var)\s+\w+\s*=\s*"(https?:(?:\\?/){2}[^"]+?\.(?:mp4|mkv|m3u8)[^"]*)"""")
 
     /** El video de la página (ya bajada) de uno de esos servidores: dirección y si es una lista HLS. null si no lo trae. */
     internal fun pageVideo(host: String, html: String): Pair<String, Boolean>? = when (host) {
@@ -256,6 +261,7 @@ object EmbedHosts {
             if (s.startsWith("http")) s to s.contains(".m3u8") else null
         }
         "yourupload" -> OG_VIDEO.find(html)?.let { unescape(it.groupValues[1]) to false }
+        "vidsst" -> VIDS_URL.find(html)?.groupValues?.get(1)?.replace("\\/", "/")?.let { it to it.contains(".m3u8") }
         else -> (VIDEO_SRC.find(html) ?: SRC_JS.find(html) ?: OG_VIDEO.find(html))?.let { unescape(it.groupValues[1]) to false }
     }
 
@@ -296,6 +302,7 @@ object EmbedHosts {
 
     // Dirección de un reproductor → (servidor, código), para los que la app sabe abrir (GnulaHD entrega direcciones)
     private val BY_URL = listOf(
+        "vidsst" to Regex("""//(?:www\.)?vids\.st/(?:e|v)/(\d{4,12})""", RegexOption.IGNORE_CASE),
         "vidara" to Regex("""//(?:www\.)?vidara+\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE),
         "filemoon" to Regex("""//(?:www\.)?(?:byse[a-z0-9]*|filemoon)\.[a-z]+/(?:e|d)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE),
         "okru" to Regex("""//(?:www\.|m\.)?ok\.ru/video(?:embed)?/(\d{5,20})""", RegexOption.IGNORE_CASE),
