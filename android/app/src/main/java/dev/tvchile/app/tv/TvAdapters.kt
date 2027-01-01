@@ -27,7 +27,10 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
     private var spring: Spring? = null
     private var dist = 0
     private var startedAt = 0L
-    private val omega = if (orientation == VERTICAL) 17f else 19f
+    // 01-01-2027 (el usuario: «extremadamente rápido, tipo Netflix»): un paso suelto llega en ~0,18 s (antes 0,38: la mitad de los
+    // cuadros que dibujar y el foco listo antes); con la flecha mantenida sigue el ritmo parejo de siempre
+    private val step = if (orientation == VERTICAL) 28f else 30f
+    private val run = if (orientation == VERTICAL) 17f else 19f
     /** 07-12: la fila del Catálogo con tarjetas que se abren se mueve sola (TvCardsAdapter.open): aquí no se desliza. */
     var manual = false
     /** 30-12: TV que dibuja lento (CatalogMotion): se mueve al instante, sin deslizar */
@@ -65,6 +68,7 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
         if (d == 0 || !(if (orientation == VERTICAL) rv.canScrollVertically(dir) else rv.canScrollHorizontally(dir))) { if (gliding) rv.stopScroll(); return false }
         if (instant) { rv.stopScroll(); move(d) { x, y -> rv.scrollBy(x, y) }; return false }
         val now = SystemClock.uptimeMillis()
+        val omega = if (flow && gliding) run else step
         var u = spring?.takeIf { gliding }?.let { it.speed((now - startedAt) / 1000f) * dist / d } ?: 0f
         if (!flow || !gliding) u = maxOf(u, Spring.KICK * omega)
         val s = Spring(omega, u)
@@ -102,6 +106,8 @@ class TvCardsAdapter(
     private val onLong: ((Card) -> Unit)? = null,
     // 30-12: fila «Top 10»: el puesto en un número gigante a la izquierda de cada carátula (TopCell)
     private val ranked: Boolean = false,
+    // 01-01-2027: fila sobre negro puro: la carátula ya trae sus esquinas (BlackCorners), sin recortarla en cada cuadro
+    private val baked: Boolean = false,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), Reorderable {
     // 13-12: «Reordenar» de «Continuar viendo» (CwReorder)
     override var moving: String? = null
@@ -196,6 +202,7 @@ class TvCardsAdapter(
         val c = cards[position]
         if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
         holder.itemView.setTag(R.id.poster, c) // la tarjeta que muestra ahora (la leen las escuchas de foco y clic)
+        if (holder is Poster && (holder.itemViewType == 0 || holder.itemViewType == 4)) frameOf(holder.itemView).let { b -> if (b.clipToOutline == baked) b.clipToOutline = !baked } // el depósito de tarjetas es de todas las filas
         if (holder is Poster) bindPoster(holder, c)
         if (ranked && holder is Poster) TopCell.bind(holder.itemView, position + 1, holder.itemView.context.dp(tall * 2 / 3), holder.itemView.context.dp(tall))
         if (holder is Poster && (badges.isNotEmpty() || holder.itemView.findViewById<View>(R.id.posterBadge) != null)) bindBadge(holder.itemView, badges[c.id])
@@ -250,7 +257,7 @@ class TvCardsAdapter(
         // 15-12 (el usuario: «las carátulas aparecen y desaparecen según me muevo»): el tamaño es SIEMPRE el mismo para la
         // fila (alto de la fila y 2:3). En la 1.9.455 salía de lo medido o de lo pedido según la tarjeta (142 o 143 px) y
         // Glide lo tomaba como otra imagen: no la encontraba en memoria y la volvía a leer, con un parpadeo al moverse
-        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, h.itemView.context.dp(tall * 2 / 3), hp)
+        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, h.itemView.context.dp(tall * 2 / 3), hp, if (baked) h.itemView.context.dp(radius) else 0)
         if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE // 15-12: sin el nombre mientras carga
     }
     // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una
@@ -632,7 +639,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         holder.list.clipChildren = !r.ranked // en el «Top 10» crece solo la carátula, dentro de su celda: que no se recorte
         // 08-12 (el usuario: «no resulta bien eso de que abra en horizontal»): pósters fijos, la enfocada crece un poco con el
         // anillo blanco (sin sombras: TV box lentas)
-        holder.list.adapter = cardsAdapter(r.cards, if (r.title == CW_ROW) onLongCw else onLong, r.ranked) // 30-12: mantener OK en cualquier título abre su panel
+        holder.list.adapter = cardsAdapter(r.cards, if (r.title == CW_ROW) onLongCw else onLong, r.ranked, position > 0 && !r.ranked) // 30-12: mantener OK en cualquier título abre su panel
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
     }
 
@@ -648,9 +655,9 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // sombra: TV box lentas) y la fila se desliza suave por debajo (AnchorLayoutManager, 190 ms; con la flecha mantenida,
     // sin animación). Cambiar el ancho de dos tarjetas en cada paso obligaba a rearmar la fila entera; ahora un paso es
     // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
-    private fun cardsAdapter(cards: List<Card>, long: ((Card) -> Unit)? = null, ranked: Boolean = false) =
+    private fun cardsAdapter(cards: List<Card>, long: ((Card) -> Unit)? = null, ranked: Boolean = false, baked: Boolean = false) =
         TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = GAP_H, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
-            radius = CATALOG_RADIUS, onLong = long, ranked = ranked) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
+            radius = CATALOG_RADIUS, onLong = long, ranked = ranked, baked = baked) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
 
     override fun onViewRecycled(holder: VH) {
         holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }

@@ -118,31 +118,39 @@ class CatalogoTest {
         assertTrue(bannerMeta(a).contains("IMDb"))
     }
 
-    // 31-12 (el usuario: «haz que todo consuma casi nada del chip gráfico»): las filas sin foco van como una imagen ya
-    // hecha (capa); la fila con el foco se dibuja directo. Al bajar, la de arriba pasa a imagen y la nueva deja de serlo.
-    // De fábrica el movimiento es suave (el usuario lo prefiere): bajar desliza la lista
-    @Test fun tvFilasSinFocoComoImagen() {
+    // 01-01-2027 (el usuario: «la app está ultrapegada en el catálogo»): desde la 2.ª fila la carátula ya trae sus esquinas
+    // (BlackCorners) y no se recorta en cada cuadro; la 1.ª, que asoma sobre el banner, sí se recorta. Sin capas por fila
+    @Test fun tvCaratulasConSusEsquinas() {
         abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
             assertFalse("de fábrica debe ser suave", CatalogMotion.instant(a))
             val rows = a.findViewById<RecyclerView>(R.id.tvRows)
-            fun check(tag: String) {
-                assertTrue("$tag: no hay filas", rows.childCount > 1)
+            fun baja() { for (k in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) a.dispatchKeyEvent(android.view.KeyEvent(k, android.view.KeyEvent.KEYCODE_DPAD_DOWN)); loop.idleFor(java.time.Duration.ofMillis(900)) }
+            var vistas = 0
+            repeat(4) {
+                baja()
+                assertTrue("el foco no está en una fila", (0 until rows.childCount).any { rows.getChildAt(it).hasFocus() })
                 for (i in 0 until rows.childCount) {
-                    val c = rows.getChildAt(i)
-                    val want = if (c.hasFocus()) View.LAYER_TYPE_NONE else View.LAYER_TYPE_HARDWARE
-                    assertEquals("$tag: fila $i (foco ${c.hasFocus()})", want, c.layerType)
+                    val c = rows.getChildAt(i); val p = rows.getChildAdapterPosition(c)
+                    assertEquals("fila $p con capa", View.LAYER_TYPE_NONE, c.layerType)
+                    val list = (rows.getChildViewHolder(c) as TvRowsAdapter.VH).list
+                    for (k in 0 until list.childCount) if (list.findContainingViewHolder(list.getChildAt(k))?.itemViewType == 0) { assertEquals("recorte en la fila $p", p == 0, list.getChildAt(k).clipToOutline); vistas++ }
                 }
             }
-            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
-            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
-            loop.idleFor(java.time.Duration.ofMillis(900))
-            assertTrue("el foco no está en una fila", (0 until rows.childCount).any { rows.getChildAt(it).hasFocus() })
-            check("1.ª fila")
-            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
-            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
-            loop.idleFor(java.time.Duration.ofMillis(900))
-            check("2.ª fila")
+            assertTrue("no se vio ninguna carátula", vistas > 10)
         }
+    }
+
+    @Test fun tamanoDeLasCaratulas() {
+        fun fit(u: String?, h: Int) = dev.tvchile.app.phone.posterFit(u, h)
+        val t = "https://image.tmdb.org/t/p/"
+        assertEquals(t + "w185/a.jpg", fit(t + "w500/a.jpg", 267)) // TV de 720p
+        assertEquals(t + "w342/a.jpg", fit(t + "w500/a.jpg", 401)) // 1080p
+        assertEquals(t + "w342/a.jpg", fit(t + "w342/a.jpg", 401))
+        assertEquals(t + "w780/a.jpg", fit(t + "original/a.jpg", 820))
+        assertEquals("https://images.metahub.space/poster/small/tt1/img", fit("https://images.metahub.space/poster/medium/tt1/img", 401))
+        assertEquals("https://images.metahub.space/poster/medium/tt1/img", fit("https://images.metahub.space/poster/medium/tt1/img", 600))
+        assertEquals("http://x/y.jpg", fit("http://x/y.jpg", 200)); assertEquals(null, fit(null, 200))
+        assertTrue(dev.tvchile.app.phone.isImdbId("tt0903747")); assertFalse(dev.tvchile.app.phone.isImdbId("va-novel-1")); assertFalse(dev.tvchile.app.phone.isImdbId("tt")); assertFalse(dev.tvchile.app.phone.isImdbId("tt12x"))
     }
 
     // 30-12 (el usuario: el Catálogo «sigue lento» en la TV box): en una TV que dibuja lento cada paso es directo: sin

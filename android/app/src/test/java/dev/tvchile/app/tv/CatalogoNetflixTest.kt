@@ -87,30 +87,18 @@ class CatalogoNetflixTest {
     private fun fila(rows: RecyclerView, p: Int) = rows.findViewHolderForAdapterPosition(p) as TvRowsAdapter.VH
     private fun top(rows: RecyclerView) = (0 until rows.adapter!!.itemCount).first { (rows.adapter as TvRowsAdapter).ranked(it) }
 
-    // 30-12 (el usuario: «no sé si me gusta que cada vez que enfocas un título aparezca… quizá está bien para el top»)
-    @Test fun datosDelTituloSoloEnElTop10() = tv(real = true) { a, rows ->
-        val info = a.findViewById<View>(R.id.tvInfo); val nombre = a.findViewById<TextView>(R.id.tvInfoTitle)
-        fun aLaVista() = info.visibility == View.VISIBLE && info.alpha > 0f
+    // 01-01-2027 (pedido del usuario: «quiero que el top no muestre esa metadata abajo»)
+    @Test fun top10SinDatosAbajo() = tv(real = true) { a, rows ->
         val t = top(rows); assertTrue("la fila Top 10 de prueba", t in 1 until rows.adapter!!.itemCount - 1)
-        assertFalse("con el banner a la vista no van", aLaVista())
-        for (p in 0 until t) {
-            tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
-            assertFalse("datos en la fila $p", aLaVista()); assertEquals(0f, fila(rows, p + 1).itemView.translationY, 0.5f)
-        }
-        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN)
-        hasta("no salieron los datos") { info.visibility == View.VISIBLE && info.alpha == 1f }
-        val c = (a.window.decorView.findFocus().getTag(R.id.poster) as dev.tvchile.app.phone.Card)
-        hasta("no llegó la ficha") { a.findViewById<TextView>(R.id.tvInfoText).text.isNotEmpty() }
-        assertEquals("el nombre latino de la ficha", Api.detailsCached(c.type, c.id)!!.title, nombre.text.toString())
-        assertFalse("nunca con puntos suspensivos", a.findViewById<TextView>(R.id.tvInfoText).text.contains("…"))
-        esperar(500)
-        val abajo = fila(rows, t + 1).itemView
-        assertTrue("tapa la fila de abajo", info.bottom <= abajo.top + abajo.translationY + fila(rows, t + 1).title.top)
+        repeat(t + 1) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900) }
+        val c = a.window.decorView.findFocus().getTag(R.id.poster) as dev.tvchile.app.phone.Card
+        hasta("no llegó la ficha") { Api.detailsCached(c.type, c.id) != null }; esperar(600)
+        val sinopsis = Api.detailsCached(c.type, c.id)!!.overview!!.take(20)
+        fun textos(v: View): List<String> = if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { textos(v.getChildAt(it)) }
+            else if (v is TextView && v.isShown) listOf(v.text.toString()) else emptyList()
+        assertFalse("sinopsis debajo del Top 10", textos(rows).any { it.startsWith(sinopsis) } || textos(a.findViewById(R.id.tvRoot)).any { it.startsWith(sinopsis) && a.findViewById<View>(R.id.tvHero).visibility != View.VISIBLE })
+        for (i in 0 until rows.childCount) assertEquals("fila corrida", 0f, rows.getChildAt(i).translationY, 0.5f)
         assertTrue("el título de la otra fila va más tenue", fila(rows, t + 1).title.alpha < fila(rows, t).title.alpha)
-        // Al pasar a la siguiente, los datos se van y nada queda corrido
-        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(900)
-        assertFalse(aLaVista())
-        for (i in 0 until rows.childCount) assertEquals(0f, rows.getChildAt(i).translationY, 0.5f)
         a.onBackPressedDispatcher.onBackPressed(); esperar(900)
         assertEquals(R.id.tvBanner, a.window.decorView.findFocus().id)
         assertEquals("arriba del todo", 0, (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition())

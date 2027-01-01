@@ -25,16 +25,4 @@
         android:layout_marginStart="84dp" android:clipToPadding="true" android:paddingTop="28dp"
         android:descendantFocusability="afterDescendants" android:overScrollMode="never"/>
 
-    <!-- 30-12 (como Netflix): los datos del título enfocado, justo debajo de su fila. Una sola vista fija (la fila enfocada
-         queda siempre en el mismo lugar): cambia solo el texto. La fila de abajo se corre para dejarle espacio (RowInfo) -->
-    <LinearLayout android:id="@+id/tvInfo" android:layout_width="900dp" android:layout_height="wrap_content" android:layout_gravity="top|start"
-        android:layout_marginStart="114dp" android:orientation="vertical" android:focusable="false" android:visibility="invisible" android:alpha="0">
-        <TextView android:id="@+id/tvInfoTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
-            android:includeFontPadding="false" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold"/>
-        <TextView android:id="@+id/tvInfoMeta" android:layout_width="match_parent" android:layout_height="26dp" android:layout_marginTop="6dp" android:maxLines="1"
-            android:gravity="center_vertical" android:includeFontPadding="false" android:textColor="#FFFFFF" android:textSize="17sp"/>
-        <TextView android:id="@+id/tvInfoText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
-            android:includeFontPadding="false" android:lineSpacingMultiplier="1.15" android:textColor="#D6D6DA" android:textSize="17sp"/>
-    </LinearLayout>
-
 </FrameLayout>

@@ -26,20 +26,30 @@ import dev.tvchile.app.phone.posterFit
  * video). Cada carátula una vez por apertura. Consumo: 0 peticiones a la API; ~30–40 KB por carátula, una sola vez (después
  * salen del disco).
  */
-class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
+class PosterAhead(ctx: Context, private val w: Int, private val h: Int, private val corner: Int = 0, private val tv: Boolean = false) {
     private class Job(val url: String, val alt: String?, val mem: Boolean)
 
     private val app = ctx.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var near = ArrayDeque<Job>()
-    private var far = ArrayDeque<Job>()
+    // 01-01-2027: lo lejano se saca de a una, recién cuando le toca (antes, en CADA cambio de fila se armaba de nuevo la lista de
+    // todas las carátulas del Catálogo —más de mil— en el hilo de la pantalla: era lo que lo trababa)
+    private var far: Iterator<Card> = emptyList<Card>().iterator()
+    private var farOf = 0 to 0
     private val onDisk = HashSet<String>()
     // Lo último puesto en memoria (con tope: lo más viejo ya lo pudo soltar Glide y se vuelve a poner al acercarse)
     private val inMem = LinkedHashSet<String>()
     private val memMax = if (BackSize.tight) 40 else 80
     private var running = 0
     private var paused = false
-    private val max = if (BackSize.tight) 3 else 4
+    private val calm = tv && Calm.device(app)
+    private val max = if (calm) 2 else if (BackSize.tight) 3 else 4
+    // 01-01-2027 (el usuario: «ultrapegada»): lo LEJANO (abrir, achicar y guardar cientos de carátulas) competía con lo que se
+    // estaba moviendo. En la TV solo avanza con el control quieto y de a pocas; lo cercano sigue siempre
+    private val born = android.os.SystemClock.uptimeMillis()
+    private val farRest = if (calm) 4_000L else 1_200L
+    private val farMax = if (calm) 1 else if (tv) 2 else max
+    private val again = Runnable { pump() }
     private val metered by lazy { runCatching { (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered }.getOrDefault(true) }
 
     /** [rows]: las filas de tarjetas; [at]: la última a la vista; [right]: hasta qué tarjeta se ve en esa fila; [seen]: cuántas caben. */
@@ -47,11 +57,12 @@ class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
         if (rows.isEmpty()) return
         val a = at.coerceIn(0, rows.lastIndex)
         near = ArrayDeque(plan(rows, a, right, seen).mapNotNull { job(it, true) })
-        if (!metered && far.isEmpty()) far = ArrayDeque(farPlan(rows, a, seen).mapNotNull { job(it, false) })
+        val of = rows.size to System.identityHashCode(rows.last())
+        if (of != farOf && !metered) { farOf = of; far = farPlan(rows, a, seen).iterator() }
         pump()
     }
 
-    fun pause() { paused = true }
+    fun pause() { paused = true; main.removeCallbacks(again) }
     fun resume() { paused = false; inMem.clear(); pump() } // al volver, la memoria pudo soltarse: lo cercano se vuelve a poner (del disco)
 
     private fun job(c: Card, mem: Boolean): Job? {
@@ -64,7 +75,14 @@ class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
 
     private fun pump() {
         while (!paused && running < max) {
-            val j = near.removeFirstOrNull() ?: far.removeFirstOrNull() ?: return
+            val j = near.removeFirstOrNull() ?: run {
+                if (!far.hasNext() || running >= farMax) return
+                val left = if (tv) farRest - minOf(Calm.restMs(), android.os.SystemClock.uptimeMillis() - born) else 0L
+                if (left > 0) { main.removeCallbacks(again); main.postDelayed(again, left + 50); return }
+                var f: Job? = null; var n = 0
+                while (f == null && far.hasNext() && n++ < 200) f = job(far.next(), false)
+                f ?: return
+            }
             if (j.url in inMem || (!j.mem && j.url in onDisk)) continue
             onDisk.add(j.url); if (j.mem) { inMem.add(j.url); while (inMem.size > memMax) inMem.remove(inMem.first()) }
             running++
@@ -79,8 +97,18 @@ class PosterAhead(ctx: Context, private val w: Int, private val h: Int) {
 
     private fun load(j: Job, end: () -> Unit) {
         val g = Glide.with(app)
-        fun req(url: String): com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> = g.load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().override(w, h).priority(Priority.LOW)
-            .let { if (j.mem) it else it.skipMemoryCache(true) }
+        // Lo lejano solo se BAJA (sin abrirla ni achicarla: eso es procesador); se abre al acercarse
+        if (!j.mem) {
+            fun get(url: String, last: Boolean) { g.downloadOnly().load(url).priority(Priority.LOW).listener(object : RequestListener<java.io.File> {
+                override fun onLoadFailed(e: GlideException?, model: Any?, t: Target<java.io.File>, first: Boolean): Boolean {
+                    if (!last && j.alt != null) main.post { runCatching { get(j.alt, true) }.onFailure { end() } } else end()
+                    return false
+                }
+                override fun onResourceReady(r: java.io.File, model: Any, t: Target<java.io.File>?, ds: DataSource, first: Boolean): Boolean { end(); return false }
+            }).submit() }
+            get(j.url, false); return
+        }
+        fun req(url: String): com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> = BlackCorners.crop(g.load(url).diskCacheStrategy(DiskCacheStrategy.ALL), corner).override(w, h).priority(Priority.LOW)
         fun watch(last: Boolean): RequestListener<android.graphics.drawable.Drawable> = object : RequestListener<android.graphics.drawable.Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, t: Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
                 if (!last && j.alt != null) main.post { runCatching { req(j.alt).listener(watch(true)).preload(w, h) }.onFailure { end() } } else end()

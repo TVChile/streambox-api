@@ -73,6 +73,39 @@ object MemWatch {
         }
     }
 
+    /**
+     * 01-01-2027 (el usuario: «la app está ultrapegada»): la TV box de Entel se congeló en el Catálogo con la app ocupando 495 MB
+     * y todos sus hilos esperando memoria. La medición de siempre mira solo la memoria de Java (40 MB en ese momento): esto
+     * anota de qué es TODA la memoria de la app (Java, nativa, tarjeta gráfica, código) y cuánta le queda al equipo. Si al
+     * equipo le queda poca, suelta lo que no se está viendo. De fondo, con la pantalla quieta, como mucho 1 cada 20 min
+     * ([que]: la pantalla). 0 peticiones nuevas (va en el paquete del reporte de tiempos).
+     */
+    private var lastSnap = 0L
+    fun snapshot(que: String) {
+        val ctx = app ?: return
+        if (android.os.Build.FINGERPRINT == "robolectric") return
+        val now = SystemClock.elapsedRealtime()
+        if (lastSnap > 0 && now - lastSnap < 20 * 60_000L) return
+        lastSnap = now
+        Bg.thread("memoria") { runCatching {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST)
+            val sys = android.app.ActivityManager.MemoryInfo().also { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+            val tight = sys.lowMemory || sys.availMem < sys.threshold * 3 / 2
+            val mi = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+            fun mb(k: String) = (mi.getMemoryStat("summary.$k")?.toLongOrNull() ?: 0L) / 1024
+            TimingReport.add(ctx, "memoria", JSONObject().put("aviso", "foto").put("que", que).put("totalMb", mi.totalPss / 1024)
+                .put("javaMb", mb("java-heap")).put("nativaMb", mb("native-heap")).put("graficaMb", mb("graphics")).put("codigoMb", mb("code"))
+                .put("otraMb", mb("private-other")).put("swapMb", mb("total-swap")).put("equipoMb", sys.totalMem shr 20).put("libreMb", sys.availMem shr 20)
+                .put("pocaMemoria", tight).put("hilos", Thread.activeCount()).put("abiertaMin", (now - born) / 60_000)
+                .put("pantallas", JSONArray(CrashLog.screensNow().takeLast(6))))
+            if (tight) ui.post { runCatching {
+                dev.tvchile.app.tv.EpgArt.trim(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+                dev.tvchile.app.tv.WhiteLogos.trim()
+                for (f in listeners) runCatching { f() } // En vivo tapado: suelta su canal
+            } }
+        } }
+    }
+
     fun usedPct(): Int {
         val rt = Runtime.getRuntime()
         return (((rt.totalMemory() - rt.freeMemory()) * 100) / rt.maxMemory()).toInt()

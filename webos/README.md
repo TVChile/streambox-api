@@ -413,6 +413,8 @@ anota aquí abajo y se avisa al usuario.
 
 ### Catálogo «como Netflix» (30-12, publicado en la 1.11.104)
 
+01-01-2027 (1.11.114): el Top 10 ya no muestra nombre, datos ni sinopsis abajo (pedido del usuario); `infoFocus` pasó a `rowDim` (solo el título de la fila) y los pasos son más cortos (filas 0,2 s, tarjetas 0,18 s).
+
 30-12, 2.ª vuelta (1.11.104): los datos del título solo en el Top 10; con la flecha mantenida las filas corren parejo bajo un marco fijo (`hold`, `#catFrame` en `catalog.js`); banner con curva más suave y sin corte entre tarjetas; golpecito en los topes.
 
 Como Android (`TopCell.kt`, `RowInfo.kt`, `CwPanel.openTitle`): fila «Top 10» con números gigantes (`js/ranks.js`), datos del

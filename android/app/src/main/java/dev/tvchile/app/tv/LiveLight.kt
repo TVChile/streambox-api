@@ -34,7 +34,7 @@ object LiveLight {
         return (mi.totalMem in 1 until 1_700_000_000L).also { weak = it }
     }
     /** Solo para las pruebas que simulan otro equipo. */
-    internal fun forgetWeak() { weak = null; CatalogMotion.forget() }
+    internal fun forgetWeak() { weak = null; CatalogMotion.forget(); Calm.forget() }
 
     fun isOn(ctx: Context): Boolean = when (mode(ctx)) {
         "on" -> true

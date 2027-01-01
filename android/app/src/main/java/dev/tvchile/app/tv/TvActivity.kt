@@ -45,7 +45,7 @@ class TvActivity : FragmentActivity() {
     private lateinit var hold: HoldFrame // 30-12: el marco fijo mientras se corre con la flecha mantenida
     private val glide get() = rows.layoutManager as AnchorLayoutManager
     private val motionInstant by lazy { CatalogMotion.instant(this) }
-    private lateinit var info: RowInfo // 30-12: los datos del título enfocado, debajo de su fila
+    private lateinit var dim: RowDim // títulos de las filas en que no se está, más tenues
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
     private val ui = Handler(Looper.getMainLooper())
@@ -81,8 +81,10 @@ class TvActivity : FragmentActivity() {
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
-        dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
-        dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
+        dev.tvchile.app.NetMirror.init(this)
+        // 01-01-2027: cuando el Catálogo ya se ve y está quieto (antes, en el mismo momento de abrirlo: cifrado, Cronet y red
+        // peleándole el procesador al banner y a las carátulas). Si se abre una ficha antes, cada fuente lo saca sola
+        ui.postDelayed({ if (!gone()) { dev.tvchile.app.NetMirror.warmUp(); dev.tvchile.app.GnulaNet.warm() } }, if (Calm.device(this)) 12_000 else 4_000)
         famPid = Family.activeId(this); Family.listen(famListener)
         rows = findViewById(R.id.tvRows)
         banner = TvBanner(this) { moveToRow(0) }
@@ -92,14 +94,17 @@ class TvActivity : FragmentActivity() {
         rows.setHasFixedSize(true); rows.setItemViewCacheSize(4)
         rows.itemAnimator = null
         rows.adapter = adapter
-        info = RowInfo(this, rows) { glide.gliding }
+        dim = RowDim(rows)
         hold = HoldFrame(this, findViewById(R.id.tvRoot), rows)
-        RowLayers(rows) // 31-12: las filas sin foco van como una imagen ya hecha (casi nada del chip gráfico al deslizar)
+        // 01-01-2027: sin RowLayers aquí (1.9.589): con las esquinas ya puestas en la carátula (BlackCorners) dibujar una fila es pegar
+        // rectángulos; la capa por fila costaba armarla en cada paso y ~4 MB de la tarjeta gráfica cada una en una TV de 1080p
         if (android.os.Build.VERSION.SDK_INT >= 26) rows.defaultFocusHighlightEnabled = false // guarda el foco mientras las filas corren
         glide.onIdle = { rows.post { landed() } }
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
+        // 01-01-2027: la portada se apaga pieza por pieza, sin armar una capa del tamaño de la pantalla (8 MB en 1080p) en cada paso
+        if (android.os.Build.VERSION.SDK_INT >= 24) for (v in listOf(hero, findViewById(R.id.tvBanner), findViewById(R.id.tvBannerList))) v.forceHasOverlappingRendering(false)
         // 11-12: el banner arriba (13-12: en 16:9, la imagen entera)
         val root = findViewById<View>(R.id.tvRoot)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -118,13 +123,12 @@ class TvActivity : FragmentActivity() {
             // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
             heroOffset = (bTop + bh + dp(28) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
-            info.measure(h)
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (!rv.isInTouchMode) return
-                info.clear(false) // con el dedo no hay título enfocado
+                dim.clear() // con el dedo no hay fila enfocada
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
                 val last = (rv.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
@@ -184,7 +188,7 @@ class TvActivity : FragmentActivity() {
 
     private fun posterAhead(row: Int) {
         if (gone() || row < 0 || stopped) return
-        val a = ahead ?: adapter.posterSize(rows.context).let { (w, h) -> PosterAhead(this, w, h) }.also { ahead = it }
+        val a = ahead ?: adapter.posterSize(rows.context).let { (w, h) -> PosterAhead(this, w, h, dp(TvRowsAdapter.CATALOG_RADIUS), tv = true) }.also { ahead = it }
         a.update(adapter.allCards(), row, spotCardPos.coerceAtLeast(0) + 7, 8)
     }
     private fun prefetchRows() { ui.removeCallbacks(prefetchRun); ui.postDelayed(prefetchRun, 300) }
@@ -229,7 +233,7 @@ class TvActivity : FragmentActivity() {
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) feed.used = true
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) { feed.used = true; dev.tvchile.app.FrameWatch.key() }
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
         if (rowKeys(event)) return true
@@ -317,7 +321,7 @@ class TvActivity : FragmentActivity() {
     // Android mandaría el foco a cualquier parte (y con filas nuevas al final, RecyclerView lo pondría en otra tarjeta)
     private fun parked(on: Boolean) { rows.preserveFocusAfterLayout = !on; if (on && !rows.isFocused) rows.requestFocus() }
 
-    private fun stopRun() { pendingRow = -1; parked(false); hold.end(); info.clear(); glide.glideTo(rows, 0, true) }
+    private fun stopRun() { pendingRow = -1; parked(false); hold.end(); dim.clear(); glide.glideTo(rows, 0, true) }
 
     private fun moveToRow(to: Int) {
         // 30-12: en una TV que dibuja lento (CatalogMotion) cada paso es directo: la fila queda arriba y el foco entra al tiro
@@ -333,7 +337,7 @@ class TvActivity : FragmentActivity() {
         ui.removeCallbacksAndMessages(TOKEN); ui.removeCallbacks(prefetchRun) // de paso no se prepara nada
         if (!motionInstant) hold.start(to, adapter.spotOf(to) ?: 0)
         parked(true)
-        info.clear()
+        dim.focus(to)
         moreRows(to)
         if (to % 2 == 0) posterAhead(to)
         if (!glide.glideTo(rows, to, rapid)) { if ((glide.offsetOf(to) ?: 1) != 0) glide.scrollToPositionWithOffset(to, 0); focusRow(to, 0) }
@@ -407,6 +411,7 @@ class TvActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
+        ui.removeCallbacks(memSnap); ui.postDelayed(memSnap, 25_000)
         TvSidebar.noteSection(this, false) // 13-12: «donde lo dejé» (la próxima vez abre en el Catálogo)
         if (isTaskRoot) TvSidebar.setLiveBase(false)
         if (home.isNotEmpty()) render()
@@ -423,6 +428,7 @@ class TvActivity : FragmentActivity() {
     private var heroAway = false
     private var heroOffset = 0f
 
+    private val calm by lazy { Calm.device(this) }
     private fun onCardFocus(c: Card) {
         val v = window.decorView.findFocus()
         rememberSpot(v, c)
@@ -431,14 +437,16 @@ class TvActivity : FragmentActivity() {
         // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
         moreRows(row)
         setHeroAway(row > 0 || TvRowsAdapter.look != "A") // 13-12: también en la 1.ª fila (se veía cortada bajo el banner)
-        if (row >= 0) info.focus(row, c, adapter.ranked(row))
+        if (row >= 0) dim.focus(row)
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
             // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título
             // 12-12: con prioridad baja y solo si el foco sigue en ese título cuando llega la ficha (antes cada título por el
             // que se pasaba dejaba bajando su fondo grande y los pósters a la vista esperaban)
-            ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id, low = true) { spotCard == c.id && !isFinishing } }, TOKEN, SystemClock.uptimeMillis() + 500)
-            ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
+            // 01-01-2027: en un equipo lento, nada de esto mientras se navega (abrir un fondo grande por cada título y buscar su
+            // video en todas las fuentes a la vez era lo que más procesador gastaba): parte al abrir la ficha
+            if (!calm) ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id, low = true) { spotCard == c.id && !isFinishing } }, TOKEN, SystemClock.uptimeMillis() + 500)
+            if (!calm) ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
             // 31-12: con el foco quieto 2,8 s, también lo esencial del video (mantener OK → Reproducir parte sin pasar por la ficha)
             ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareStart(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + 2_800)
         }
@@ -451,19 +459,19 @@ class TvActivity : FragmentActivity() {
         hero.animate().cancel(); rows.animate().cancel()
         if (motionInstant) { // 30-12: TV que dibuja lento: de una vez
             if (away) { hero.alpha = 0f; hero.translationY = -dp(48).toFloat(); hero.visibility = View.INVISIBLE; rows.translationY = 0f }
-            else { info.clear(); hero.visibility = View.VISIBLE; hero.alpha = 1f; hero.translationY = 0f; rows.translationY = heroOffset }
+            else { dim.clear(); hero.visibility = View.VISIBLE; hero.alpha = 1f; hero.translationY = 0f; rows.translationY = heroOffset }
             return
         }
         val ease = android.view.animation.DecelerateInterpolator(1.6f)
         if (away) {
-            hero.animate().alpha(0f).translationY(-dp(48).toFloat()).setDuration(220).setInterpolator(ease).withLayer()
+            hero.animate().alpha(0f).translationY(-dp(48).toFloat()).setDuration(180).setInterpolator(ease)
                 .withEndAction { if (heroAway) hero.visibility = View.INVISIBLE }.start()
-            rows.animate().translationY(0f).setDuration(220).setInterpolator(ease).start()
+            rows.animate().translationY(0f).setDuration(180).setInterpolator(ease).start()
         } else {
-            info.clear()
+            dim.clear()
             hero.visibility = View.VISIBLE
-            hero.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(ease).withLayer().withEndAction(null).start()
-            rows.animate().translationY(heroOffset).setDuration(240).setInterpolator(ease).start()
+            hero.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(ease).withEndAction(null).start()
+            rows.animate().translationY(heroOffset).setDuration(200).setInterpolator(ease).start()
         }
     }
 
@@ -558,6 +566,7 @@ class TvActivity : FragmentActivity() {
     private val feed = dev.tvchile.app.tv.HomeHold() // 31-12: las filas no cambian mientras se usa (tampoco al volver de una ficha)
     private var pendingBg = false // llegó algo de fondo mientras se navegaba: se pone al dejar la pantalla
     private var stopped = false
+    private var modelsOf: List<Api.Row>? = null; private var models: List<RowModel> = emptyList()
     private fun render(bg: Boolean = false) {
         if (gone()) return
         val home = feed.home(this.home); val because = feed.because(this.because) // 31-12: fijas mientras se usa
@@ -572,7 +581,9 @@ class TvActivity : FragmentActivity() {
         bc?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         // 1.9.449 (el usuario: «que no tenga nombres como "Destacados"… Netflix no lo hace así»): la portada del día es el
         // banner; no se repite debajo como una fila más
-        home.filterNot { Api.isBillboard(it) }.mapTo(list) { RowModel.of(it) }
+        // 01-01-2027: las tarjetas de un mismo inicio se arman una vez (antes, más de mil cada vez que se volvía al Catálogo)
+        if (modelsOf !== home) { models = home.filterNot { Api.isBillboard(it) }.map { RowModel.of(it) }; modelsOf = home }
+        list.addAll(models)
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode() + "|" + more.version
@@ -592,7 +603,7 @@ class TvActivity : FragmentActivity() {
         base = list
         adapter.submit(list + HomeMore.without(more.rows, list))
         pulse(false)
-        afterLayout { info.refresh() }
+        afterLayout { dim.refresh(window.decorView.findFocus()) }
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 1200) // lo de abajo, cuando lo de la pantalla ya se pidió
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
@@ -628,7 +639,8 @@ class TvActivity : FragmentActivity() {
     }
 
     private var paused = false
-    override fun onPause() { paused = true; if (::banner.isInitialized) banner.active = false; super.onPause() }
+    private val memSnap = Runnable { if (!paused && !gone()) dev.tvchile.app.MemWatch.snapshot("catalogo") }
+    override fun onPause() { paused = true; ui.removeCallbacks(memSnap); if (::banner.isInitialized) banner.active = false; super.onPause() }
     // 14-12 (familias): otro perfil → otro inicio; lo del mismo perfil que llegó de otro equipo → se redibuja
     private var famPid: String? = null
     private val famListener: () -> Unit = {
@@ -639,7 +651,7 @@ class TvActivity : FragmentActivity() {
         }
     }
 
-    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); pulsing?.cancel(); if (::info.isInitialized) info.release(); if (::banner.isInitialized) banner.release(); super.onDestroy() }
+    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); pulsing?.cancel(); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
         val TOKEN = Any()

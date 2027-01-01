@@ -35,10 +35,11 @@ data class Card(
  *  «hay títulos que tienen portadas raras»: el índice a veces guardaba otra imagen de TMDB, no el póster).
  *  1.9.238: en TODAS las filas (inicio, Mi lista, sugerencias, búsqueda), no solo en la búsqueda (pedido del usuario con
  *  foto: «La edad dorada» mostraba una imagen apaisada de la serie, 342x192, en vez de su carátula). */
-private val TT = Regex("tt\\d+") // armada una vez (antes, una por tarjeta)
+/** «tt» + números, a mano (01-01-2027: se llama por cada tarjeta del Catálogo en el hilo de la pantalla). */
+fun isImdbId(s: String): Boolean { if (s.length < 3 || s[0] != 't' || s[1] != 't') return false; for (i in 2 until s.length) if (s[i] !in '0'..'9') return false; return true }
 fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
     // 1.9.229: un póster cambiado a mano en /mifuente manda sobre el oficial
-    val official = if (!it.posterEdited && TT.matches(it.id)) "https://images.metahub.space/poster/medium/${it.id}/img" else null
+    val official = if (!it.posterEdited && isImdbId(it.id)) "https://images.metahub.space/poster/medium/${it.id}/img" else null
     // 22-11: la copia liviana de Pages (PosterMirror: WebP del tamaño de la tarjeta) y, si falla, el oficial
     val light = if (official != null) dev.tvchile.app.tv.PosterMirror.url(it.id) else null
     // 01-12 (pedido del usuario: «portadas en español por defecto»): la de TMDB que entrega la API (la API elige la
@@ -54,11 +55,22 @@ fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
  * pósters de TMDB en w500 (~65 KB) y la tarjeta mide ~400–500 px de alto: con w342 (~39 KB, 513 px de alto) se ve igual y
  * pesa 40 % menos. Solo en pantallas que dibujan la tarjeta más alta (TV en 4K) se pide w500 o w780.
  */
-private val RX_TMDB_POSTER = Regex("image\\.tmdb\\.org/t/p/(w\\d+|original)/")
+private const val TMDB_P = "image.tmdb.org/t/p/"
+private const val META_MEDIUM = "metahub.space/poster/medium/"
 fun posterFit(url: String?, heightPx: Int): String? {
-    if (url == null || !url.contains("image.tmdb.org/t/p/")) return url
-    val size = when { heightPx <= 560 -> "w342"; heightPx <= 800 -> "w500"; else -> "w780" }
-    return url.replace(RX_TMDB_POSTER, "image.tmdb.org/t/p/$size/")
+    if (url == null) return null
+    // 01-01-2027 (el usuario: «ultrapegada»): sin expresión regular: se llama por cada carátula al moverse y era lo que más
+    // trabajo le daba al hilo de la pantalla. En una TV de 720p la carátula mide ~270 px de alto: w185 (278 px, ~20 KB) en vez de w342
+    val at = url.indexOf(TMDB_P)
+    if (at >= 0) {
+        val from = at + TMDB_P.length; val to = url.indexOf('/', from)
+        if (to < 0) return url
+        val size = when { heightPx <= 280 -> "w185"; heightPx <= 560 -> "w342"; heightPx <= 800 -> "w500"; else -> "w780" }
+        return if (url.regionMatches(from, size, 0, size.length) && to - from == size.length) url else url.substring(0, from) + size + url.substring(to)
+    }
+    // El póster oficial de Cinemeta: 300x450 (~40 KB) en vez de 500x750 (~100 KB) si la carátula no es más grande que eso
+    if (heightPx <= 450 && url.contains(META_MEDIUM)) return url.replace(META_MEDIUM, "metahub.space/poster/small/")
+    return url
 }
 
 // Fila de inicio. heroes != null -> es la portada (carrusel de destacados); si no, una fila de tarjetas.
@@ -128,7 +140,7 @@ object NetFade : com.bumptech.glide.request.transition.TransitionFactory<android
         else com.bumptech.glide.request.transition.NoTransition.getFactory<android.graphics.drawable.Drawable>().build(dataSource, isFirstResource)
 }
 
-fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable>? = null, w: Int = 0, h: Int = 0) {
+fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable>? = null, w: Int = 0, h: Int = 0, corner: Int = 0) {
     // 29-11 (pedido del usuario): sin imagen propia (p. ej. un capítulo sin foto) se usa directo la de respaldo
     val url = url0?.takeIf { it.isNotBlank() } ?: alt0?.takeIf { it.isNotBlank() }
     val alt = alt0?.takeIf { it.isNotBlank() && it != url }
@@ -148,10 +160,10 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
         override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, isFirst: Boolean) =
             listener.onResourceReady(r, model, t, ds, isFirst)
     } else listener
-    if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.with(NetFade))
+    if (url != null) dev.tvchile.app.tv.BlackCorners.crop(Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL), corner).transition(DrawableTransitionOptions.with(NetFade))
         .let { r -> if (sized) r.override(w, h) else r }
         .let { r -> if (first != null) r.listener(first) else r }
-        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().let { e -> if (sized) e.override(w, h) else e }
+        .let { r -> if (alt != null) r.error(dev.tvchile.app.tv.BlackCorners.crop(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL), corner).let { e -> if (sized) e.override(w, h) else e }
             .let { e -> if (listener != null) e.listener(listener) else e }) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }

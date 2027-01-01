@@ -26,7 +26,7 @@ class Spring(private val omega: Float, u: Float) : Interpolator {
     fun speed(t: Float) = if (t >= sec) 0f else (omega * (1f + (omega - u) * t) - (omega - u)) * exp(-omega * t) / end
 
     companion object {
-        private const val SETTLE = 6.5f
+        private const val SETTLE = 5.2f // 01-01-2027: sin la cola final (antes 6,5: el último tercio no se veía moverse, pero se dibujaba igual)
         /** Con qué fuerza parte un paso suelto (parte de la velocidad máxima): responde al tiro, sin arrancar de golpe. */
         const val KICK = 0.5f
     }

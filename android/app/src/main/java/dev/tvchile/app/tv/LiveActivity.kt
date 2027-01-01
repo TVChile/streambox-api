@@ -2705,17 +2705,17 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val base = playing
         // Canal simulado atrasado (pausa o retroceso): al volver sigue igual de atrasado, sumando lo que se estuvo fuera
         if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
-        if (away > 60_000L) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
+        if (away > bgMs) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
         // 16-12 (el usuario: «tras una suspensión anda extremadamente pegada»): al volver después de más de 1 min, lo pesado
         // de fondo (imágenes de la franja y del recuadro de todos los canales, pantallas de carga, logos, la guía por
         // internet) espera a que el canal se vea, como al abrir la app (afterStart). Antes, al volver, todo partía junto con
         // la recarga del canal y las imágenes a la vista
-        if (away > 60_000L) { heavyOk = false; heavyStaging = false; heavyTimer = false; heavySince = 0L; ui.removeCallbacks(heavyRun); ui.removeCallbacks(heavyStep) }
+        if (away > bgMs) { heavyOk = false; heavyStaging = false; heavyTimer = false; heavySince = 0L; ui.removeCallbacks(heavyRun); ui.removeCallbacks(heavyStep) }
         startedAt = SystemClock.elapsedRealtime()
         if (surfaceHidden) showSurfaceAfterDraw()
         // 04-12 (el usuario: «sigue glitcheando al ir de Catálogo a En vivo»): la pantalla de carga sale ya, pero el canal se
         // vuelve a abrir recién después del primer cuadro (antes, en el mismo momento en que la pantalla volvía a dibujarse)
-        if (away > 60_000L && base != null && main != null) {
+        if (away > bgMs && base != null && main != null) {
             showLoadCard(base)
             android.view.Choreographer.getInstance().postFrameCallback { ui.post { if (playing === base && stoppedAt == 0L && !isFinishing) play(base) } }
         }
@@ -2776,7 +2776,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         // 29-12: con la guía abierta, su reloj seguía corriendo con la app atrás (30 veces por segundo, para siempre)
         ui.removeCallbacks(guideTick); guideTicking = false
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
-        ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
+        ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, bgMs + 5_000L)
     }
     // 1.9.174 (menos RAM): pasado 1 min atrás, al volver el canal se recarga igual (onStart), así que se suelta ya el
     // video guardado y el decodificador (queda el reproductor vacío, listo para volver a cargar)
@@ -2793,6 +2793,9 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         LivePreheat.stop()
         loadBlur.evictAll(); loadSig = ""
     } }
+    // 01-01-2027 (la TV box de Entel, sin memoria libre con el Catálogo abierto): en un equipo lento el canal tapado por otra
+    // sección suelta su video y su decodificador a los 20 s (antes 65); al volver pasado ese rato se recarga al vivo
+    private val bgMs by lazy { if (calmSlow) 15_000L else 60_000L }
     private val bgRelease = Runnable { if (stoppedAt > 0) { player?.stop(); loadBlur.evictAll(); loadSig = ""; WhiteLogos.trim() } }
 
     // Android pide memoria (1.9.152): se suelta lo que se puede rearmar sin cortar lo que suena ni la reserva

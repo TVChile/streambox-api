@@ -287,12 +287,14 @@ class SearchActivity : FragmentActivity() {
         }
     }
 
+    private val calm by lazy { Calm.device(this) }
     private fun cardsAdapter(cards: List<Card>) = TvCardsAdapter(cards, onFocus = { c ->
         // 1.9.193: foco quieto 1,2 s en un resultado → su video se prepara de fondo (al abrirlo parte antes)
         prepUi.removeCallbacksAndMessages(null)
-        prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, 800) // 22-11: 0,8 s (antes 1,2)
+        // 01-01-2027: en un equipo lento nada de esto mientras se navega (Calm): parte al abrir la ficha
+        if (!calm) prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, 800) // 22-11: 0,8 s (antes 1,2)
         // 1.9.246: a los 0,5 s su ficha queda lista (datos, fondo elegido y logo): al abrirla sale al instante
-        prepUi.postDelayed({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, 500)
+        if (!calm) prepUi.postDelayed({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, 500)
     }, onClick = { open(it) }, tall = tall, gapV = 8, gapH = NF_GAP_H, badges = badges, radius = POSTER_RADIUS,
         lift = 0) // 16-12: sin sombra (sobre el negro no se ve y la tarjeta gráfica la recalculaba en cada cuadro del agrandado)
 

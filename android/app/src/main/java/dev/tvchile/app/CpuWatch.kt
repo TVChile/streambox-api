@@ -71,6 +71,10 @@ object CpuWatch {
     }
 
     private fun scheduleLater() {
+        // 01-01-2027: medir también cuesta (0,6 s de procesador en una TV box): «luego» como mucho 1 vez cada 12 h
+        val p = app.getSharedPreferences("crashlog", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() - p.getLong("cpuLater", 0L) < 12 * 3600_000L) return
+        p.edit().putLong("cpuLater", System.currentTimeMillis()).apply()
         main.postDelayed({ if (open == null && tvFront()) begin("luego") }, LATER_FROM_MS - WINDOW_MS)
     }
 

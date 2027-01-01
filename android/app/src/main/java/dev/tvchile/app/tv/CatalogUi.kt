@@ -25,10 +25,9 @@ object CatalogUi {
     private val RX_META_POSTER = Regex("images\\.metahub\\.space/poster/(small|medium)/")
     private val RX_TMDB_SIZE = Regex("image\\.tmdb\\.org/t/p/w\\d+/")
     private val RX_ISO = Regex("^(\\d{4})-(\\d{2})-(\\d{2})")
-    private val IMDB = Regex("^tt\\d+$")
     const val GOLD = 0xFFFFD54A.toInt()
 
-    fun isImdb(id: String) = IMDB.matches(id)
+    fun isImdb(id: String) = dev.tvchile.app.phone.isImdbId(id)
 
     /** Fondo apaisado del título (solo ids de IMDb); los demás lo traen en su ficha. */
     // 1.9.193: los fondos de TMDB en 1280 (no el original, que puede ser 4K: ~2–5 veces más datos y mucho más

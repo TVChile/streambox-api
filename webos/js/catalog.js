@@ -74,7 +74,7 @@ var Catalog = (function () {
     rows.forEach(function (r, i) { placeRow(r, true); });
     bSet(bannerItems());
     built = true; shownSig = rowsSig(); pending = false;
-    ciCur = null; ciDown = []; ciCard = null;
+    ciCur = null;
     // La 1.ª vez, sin nada guardado: tarjetas vacías que laten mientras llega el inicio
     if (!home) rowsIn.insertAdjacentHTML('beforeend', [0, 1].map(function () { return '<div class="cRow"><div class="cSk"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>'; }).join(''));
     if (rows.length) focusCard(true, true);
@@ -247,7 +247,7 @@ var Catalog = (function () {
     setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(instant);
     placeFrame(r, c);
-    infoFocus(r, c);
+    rowDim(r);
     loadNear();
     moreNear();
     clearTimeout(farT); farT = setTimeout(farNext, 1200);
@@ -280,50 +280,12 @@ var Catalog = (function () {
     frame.className = 'on' + (c.wide ? ' wide' : '');
   }
 
-  // ---------- datos del título enfocado (30-12, como Netflix; Android RowInfo.kt) ----------
-  // Debajo de la fila enfocada: el nombre, «2026 [+13] 2 h 25 min [IMDb] 8.0  Acción • Aventura» y la sinopsis en 2 líneas; las
-  // filas de abajo se corren (transform). Cambia cuando el foco se queda quieto un instante. 0 peticiones nuevas: usa las
-  // fichas que ya se piden juntas al enfocar una fila. «Continuar viendo» ya lleva todo escrito en la tarjeta
-  var ciBox = $('catInfo'), ciT = null, ciCard = null, ciFits = {}, ciCur = null, ciDown = [];
-  function infoFocus(r, c) {
-    var on = zone === 'rows', gap = on && !!r.ranked && !!c.id && !holdOn; // 30-12: solo en el «Top 10» (pedido del usuario)
-    rowsIn.classList.toggle('nav', on);
+  // La fila en que se está lleva su título blanco y las demás más tenue (Android RowDim.kt). 01-01-2027 (pedido del usuario:
+  // «quiero que el top no muestre esa metadata abajo»): sin nombre, datos ni sinopsis debajo del «Top 10». No volver a ponerlos
+  var ciCur = null;
+  function rowDim(r) {
+    rowsIn.classList.toggle('nav', zone === 'rows');
     if (ciCur !== r.el) { if (ciCur) ciCur.classList.remove('cur'); ciCur = r.el; ciCur.classList.add('cur'); }
-    var down = gap ? rows.slice(rowIdx + 1, rowIdx + 4).map(function (x) { return x.el; }) : [];
-    ciDown.forEach(function (e) { if (down.indexOf(e) < 0) e.classList.remove('down'); });
-    down.forEach(function (e) { e.classList.add('down'); }); ciDown = down;
-    clearTimeout(ciT);
-    if (gap && ciCard === c && ciBox.className === 'on full') return;
-    ciBox.className = ''; ciCard = gap ? c : null;
-    if (gap) ciT = setTimeout(function () { infoFill(c, false); }, 260); // con la fila ya en su lugar
-    else if (on && r.ranked && holdOn) ciT = setTimeout(function () { if (curCard() === c) infoFocus(r, c); }, 260);
-  }
-  function infoFill(c, retry) {
-    if (ciCard !== c || zone !== 'rows') return;
-    var d = Cat.detailsCached(c.type, c.id);
-    $('ciName').textContent = (d && d.title) || c.title;
-    if (d) {
-      var g = d.genres.slice(0, 3).join(' • ');
-      $('ciMeta').innerHTML = Cat.badgesHtml(d) + (g ? '&emsp;<span class="g">' + Cat.esc(g) + '</span>' : '');
-      if (ciFits[c.id] == null) ciFits[c.id] = infoText($('ciText'), d.overview);
-      $('ciText').textContent = ciFits[c.id];
-    } else {
-      $('ciMeta').innerHTML = (c.year ? Cat.esc(c.year) + '<span class="sep">   ·   </span>' : '') + Cat.kind(c.type);
-      $('ciText').textContent = '';
-      // La ficha ya viene en camino con las de la fila: se une a ese pedido
-      if (!retry) ciT = setTimeout(function () { if (ciCard === c) Cat.getDetail(c.type, c.id).then(function () { infoFill(c, true); }, function () {}); }, 220);
-    }
-    ciBox.className = d ? 'on full' : 'on';
-  }
-  // Todas las frases enteras que quepan en 2 líneas; si no cabe ninguna, un corte natural; nunca con «…» (OverviewFit.kt)
-  function infoText(el, text) {
-    var full = String(text || '').trim().replace(/\s+/g, ' ');
-    if (!full) return '';
-    el.style.maxHeight = 'none';
-    var e = Cat.visibleEnd(el, full, 2);
-    el.style.maxHeight = '';
-    if (e >= full.length) return full;
-    return cutText(full, e);
   }
   function cutText(text, e) {
     var full = String(text || '').trim().replace(/\s+/g, ' ');

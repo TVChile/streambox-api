@@ -335,7 +335,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
 
 #catRows { position: absolute; left: 84px; right: 0; top: 28px; bottom: 0; overflow: hidden;
   -webkit-transition: -webkit-transform .24s cubic-bezier(.2,.8,.3,1); transition: transform .24s cubic-bezier(.2,.8,.3,1); }
-#catRowsIn { -webkit-transition: -webkit-transform .3s cubic-bezier(.2,.75,.25,1); transition: transform .3s cubic-bezier(.2,.75,.25,1); }
+#catRowsIn { -webkit-transition: -webkit-transform .2s cubic-bezier(.2,.75,.25,1); transition: transform .2s cubic-bezier(.2,.75,.25,1); }
 .cRow { position: relative; height: 343px; }
 /* 30-12: con la flecha mantenida las filas corren parejo bajo un marco fijo (catalog.js, hold) */
 .hold #catRowsIn, .hold .cTrack { -webkit-transition-duration: .34s; transition-duration: .34s; -webkit-transition-timing-function: cubic-bezier(.25,.45,.45,1); transition-timing-function: cubic-bezier(.25,.45,.45,1); }
@@ -353,7 +353,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
    ~13 px por lado y el recorte quedaba a 8 px; ahora la franja parte 6 px antes (la tarjeta queda donde estaba) y deja
    14 px de aire; la tarjeta anterior termina 16 px antes, así que sigue sin asomarse */
 .cStrip { position: absolute; left: 16px; right: 0; top: 56px; height: 287px; padding: 16px 0 0 6px; overflow: hidden; }
-.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .28s cubic-bezier(.2,.75,.25,1); transition: transform .28s cubic-bezier(.2,.75,.25,1); }
+.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .18s cubic-bezier(.2,.75,.25,1); transition: transform .18s cubic-bezier(.2,.75,.25,1); }
 .cTrack.live { will-change: transform; } /* solo la fila enfocada en su propia capa */
 .card { position: relative; -webkit-box-flex: 0; flex: none; height: 251px; margin: 0 8px; border-radius: 8px; background: #15181c; overflow: hidden; }
 /* 09-12 (opción «A»): pósters de ancho fijo; la enfocada crece 10 % (transform: lo hace la tarjeta gráfica, la fila no se rearma) */
@@ -377,15 +377,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
   -webkit-transition: -webkit-transform .16s cubic-bezier(.2,.8,.3,1); transition: transform .16s cubic-bezier(.2,.8,.3,1); }
 .card.top.focus .cBox { -webkit-transform: scale(1.1); transform: scale(1.1); }
 .card.top.focus .cBox::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 8px; z-index: 5; }
-/* 30-12: datos del título enfocado debajo de su fila; las filas de abajo se corren 112 y su título se ve más tenue */
-#catInfo { position: absolute; left: 114px; top: 372px; width: 900px; height: 104px; opacity: 0; }
-#catInfo.on { opacity: 1; -webkit-transition: opacity .14s; transition: opacity .14s; }
-#ciName { font-size: 22px; font-weight: 700; line-height: 28px; height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#ciMeta { margin-top: 4px; font-size: 17px; line-height: 26px; height: 26px; white-space: nowrap; overflow: hidden; }
-#ciMeta .g { color: #D6D6DA; }
-#ciText { margin-top: 4px; font-size: 17px; line-height: 23px; max-height: 46px; overflow: hidden; color: #D6D6DA; }
-.cRow { -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
-.cRow.down { -webkit-transform: translateY(112px); transform: translateY(112px); }
+/* Los títulos de las filas en que no se está, más tenues */
 #catRowsIn.nav .cRowT { opacity: .7; }
 #catRowsIn.nav .cRow.cur .cRowT { opacity: 1; }
 /* La 1.ª vez, mientras llega el inicio: tarjetas vacías que laten */

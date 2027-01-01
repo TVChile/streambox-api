@@ -32,6 +32,7 @@ object FrameWatch {
     // redibuja la pantalla sin parar mientras no se toca nada
     @Volatile private var lastKeyAt = 0L
     fun key() { lastKeyAt = android.os.SystemClock.uptimeMillis() }
+    fun restMs() = android.os.SystemClock.uptimeMillis() - lastKeyAt
 
     // 16-12 (el usuario: «optimiza al máximo la navbar»): los cuadros dibujados mientras el menú lateral se abre, está
     // abierto o se cierra van además aparte (`menu` en el reporte: cuántos, lentos, mediana y 90 %). Se comparan por la hora
@@ -149,6 +150,7 @@ object FrameWatch {
         if (s.name == "LiveActivity" || s.name == "TvActivity") runCatching {
             val p50 = pct(s, 0.5)
             val p = ctx.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+            if (p50 >= 25) p.edit().putLong("uiSlowAt", System.currentTimeMillis()).apply() // Calm
             val slow = if (p50 >= 25) true else if (p50 <= 12) false else null
             if (slow != null && (!p.contains("uiSlow") || p.getBoolean("uiSlow", false) != slow)) p.edit().putBoolean("uiSlow", slow).apply()
         }
@@ -168,6 +170,7 @@ object FrameWatch {
             .put("enLentos", en).put("peores", peores)
             .put("px", "${dm.widthPixels}x${dm.heightPixels}")
             // 16-12: cuadros por segundo sin tocar nada (algo que redibuja solo), tarjeta gráfica y espera antes de cada cuadro
+            .put("calma", dev.tvchile.app.tv.Calm.device(ctx)) // 01-01-2027: navegando sin preparar videos ni fondos
             .put("quietos", s.quiet).put("quietosPorSeg", "%.1f".format(java.util.Locale.US, s.quiet * 1000.0 / (android.os.SystemClock.uptimeMillis() - s.since).coerceAtLeast(1)))
             .put("demoraMedia", s.delaySum / s.frames.coerceAtLeast(1) / 1000)
             .also { if (s.gpuN > 0) it.put("graficaMedia", s.gpuSum / s.gpuN / 1000).put("graficaN", s.gpuN) }

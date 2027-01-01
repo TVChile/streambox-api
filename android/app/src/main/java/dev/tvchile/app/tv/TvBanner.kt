@@ -93,7 +93,8 @@ class TvBanner(
     private fun current() = if (active && !gone() && SystemClock.uptimeMillis() - maxOf(lastTouch, seenAt) < 60_000) items.getOrNull(logical()) else null
     private fun prepSoon() {
         ui.removeCallbacks(prepLink); ui.removeCallbacks(prepBytes)
-        if (active) { ui.postDelayed(prepLink, 1_200); ui.postDelayed(prepBytes, 3_200) }
+        // 01-01-2027: en un equipo lento espera más (buscar el video en todas las fuentes trababa lo que se movía)
+        if (active) { ui.postDelayed(prepLink, if (Calm.device(act)) 4_000 else 1_200); ui.postDelayed(prepBytes, 3_200) }
     }
 
     private val lm = object : LinearLayoutManager(act, HORIZONTAL, false) {
@@ -580,7 +581,7 @@ class TvBanner(
         const val FAR_WARM_MS = 4000L // 16-12: fondos de las tarjetas que no se ven, después de lo de la pantalla
         const val PARALLAX = 0.22f // cuánto se queda atrás la imagen respecto de su tarjeta
         // Rapidez del resorte: un paso, la tecla mantenida y el paso solo de cada 8 s (parte quieto, más calmado)
-        const val STEP = 13f
+        const val STEP = 20f // 01-01-2027: 0,26 s por paso (antes 0,5)
         const val FLOW = 12f
         const val AUTO = 6.5f
         const val HELD_MS = 260L // con la tecla mantenida, un título cada tanto
