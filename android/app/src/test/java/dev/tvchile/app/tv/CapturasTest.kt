@@ -1161,6 +1161,17 @@ class CapturasTest {
     }
 
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    // 01-01: demos de espacios de la ficha (pedido del usuario: «está como muy cerca todo»)
+    @Test fun tvFichaDemos() {
+        try {
+            for (l in listOf("A", "B", "C", "D")) {
+                DetailLook.look = l
+                guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tv-ficha-demo-$l-serie")
+                guardar(abrir(DetailActivity::class.java, ficha("movie", "tt22084616")), "tv-ficha-demo-$l-pelicula")
+            }
+        } finally { DetailLook.look = "" }
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tv-ficha-serie") }
 
     // Los episodios: abajo desde los botones (como con el control)

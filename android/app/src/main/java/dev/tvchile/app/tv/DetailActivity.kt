@@ -482,6 +482,9 @@ class DetailActivity : FragmentActivity() {
     // mide un 18 %, las etiquetas, los datos y la sinopsis son chicos, los botones bajos y las pestañas van al final
     // con una raya fina de lado a lado. Mínimos de letra para que se lea de lejos.
     // 1.9.213: un 25 % más grande que la foto (el usuario: «todo es como muy chico»)
+    // Demos de espacios (01-01, pedido del usuario: «está como muy cerca todo»). Solo para capturas; de fábrica "".
+    private val lk get() = DetailLook.params()
+    private fun g(px: Float) = u(px) * lk.gap
     private fun u(px: Float) = px * resources.displayMetrics.heightPixels / resources.displayMetrics.density / 600f
     private fun sp(px: Float, min: Float) = maxOf(u(px), min)
     private var stripListener = false
@@ -510,26 +513,29 @@ class DetailActivity : FragmentActivity() {
                 if (keep >= 0) (rv.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(keep, 0)
             }
         } }
-        findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
+        // Espacio de abajo (entre los botones y las pestañas) respecto del de arriba: solo cambia en las demos
+        findViewById<View>(R.id.tabs).let { t -> (t.parent as ViewGroup).let { p -> p.getChildAt(p.indexOfChild(t) - 1) } }
+            ?.let { sp -> (sp.layoutParams as LinearLayout.LayoutParams).let { if (it.weight != lk.tabs) { it.weight = lk.tabs; sp.layoutParams = it } } }
+        findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f * lk.logo).toInt()); maxWidth = dp(u(300f * lk.logo).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
-        findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
+        findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(g(22f).toInt()) }
         // Pegada a las etiquetas y en blanco puro (pedido del usuario)
-        findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); setTextColor(0xFFFFFFFF.toInt()); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(7f).toInt()) }
+        findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); setTextColor(0xFFFFFFFF.toInt()); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(g(7f).toInt()) }
         findViewById<TextView>(R.id.soonLine).apply { textSize = sp(16f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(12f).toInt()) }
         findViewById<TextView>(R.id.overview).apply {
-            textSize = sp(19f, 15f); setLineSpacing(0f, 1.25f)
+            textSize = sp(lk.ov, 15f); setLineSpacing(0f, lk.line)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) // un poco más gruesa (pedido del usuario)
-            layoutParams = layoutParams.apply { width = dp(minOf(u(560f), wDp * 0.5f).toInt()) }
-            (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(20f).toInt())
+            layoutParams = layoutParams.apply { width = dp(minOf(u(lk.ovW), wDp * 0.55f).toInt()) }
+            (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(g(20f).toInt())
         }
         val resumeOn = findViewById<View>(R.id.resumeBox).visibility == View.VISIBLE
-        (findViewById<View>(R.id.resumeBox).layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(30f).toInt()) // harto aire arriba y abajo (pedido del usuario)
-        (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(if (resumeOn) 26f else 22f).toInt())
+        (findViewById<View>(R.id.resumeBox).layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(g(30f).toInt()) // harto aire arriba y abajo (pedido del usuario)
+        (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(g(if (resumeOn) 26f else 22f).toInt())
         for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
-            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(47f).toInt()) /* ni tan altos ni tan bajos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
+            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(lk.btn).toInt()) /* ni tan altos ni tan bajos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
             if ((b.tag as? Pill)?.iconOnly == true) {
                 // Botón redondo solo con icono (tráiler, como Disney+): tan ancho como alto
-                b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { width = dp(u(47f).toInt()) }
+                b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { width = dp(u(lk.btn).toInt()) }
                 b.setPadding(0, 0, 0, 0)
                 (b.tag as Pill).icon?.layoutParams = LinearLayout.LayoutParams(dp(u(24f).toInt()), dp(u(24f).toInt()))
                 return@let
@@ -1017,5 +1023,19 @@ class DetailActivity : FragmentActivity() {
         val DEPTH_EASE = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
         const val PEEK_ALPHA = 1f // lo que se asoma, sin apagar (pedido del usuario)
         val EASE = DecelerateInterpolator(1.8f)
+    }
+}
+
+
+/** Demos de espacios de la ficha de la TV (solo capturas). */
+object DetailLook {
+    @JvmField var look = ""
+    class P(val gap: Float = 1f, val logo: Float = 1f, val ov: Float = 19f, val line: Float = 1.25f, val ovW: Float = 560f, val btn: Float = 47f, val tabs: Float = 1f)
+    fun params(): P = when (look) {
+        "A" -> P(gap = 1.5f)
+        "B" -> P(gap = 1.7f, logo = 0.82f, ov = 17f, line = 1.35f, btn = 44f)
+        "C" -> P(gap = 1.35f, logo = 0.9f, ov = 18f, line = 1.35f, tabs = 2.2f)
+        "D" -> P(gap = 1.45f, logo = 1.05f, ov = 18f, line = 1.3f, ovW = 680f, tabs = 1.4f)
+        else -> P()
     }
 }
