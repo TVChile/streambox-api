@@ -29,10 +29,12 @@ const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob
 
 // ---------- Armar (con la base andando) ----------
 
-export async function respaldoMake(c) {
+// 01-01: «pronto» (304) solo si quien pide YA tiene una copia (`have`): si no, la publicación de la web se quedaba sin
+// nada que publicar cuando otro había pedido la copia hace menos de 2 h. Sin copia, como mucho una cada 15 min.
+export async function respaldoMake(c, have = true) {
   if (dbDown()) return null;
   const at = Number(await c.db.prepare("SELECT value FROM state WHERE key = 'respaldo:at'").first('value').catch(() => 0)) || 0;
-  if (Date.now() - at < EVERY) return 'pronto';
+  if (Date.now() - at < (have ? EVERY : 15 * 60 * 1000)) return 'pronto';
   const like = KV_PREFIXES.map(() => '(key >= ? AND key < ?)').join(' OR ');
   const range = KV_PREFIXES.flatMap((p) => [p, p.slice(0, -1) + String.fromCharCode(p.charCodeAt(p.length - 1) + 1)]);
   const [kv, st, videos, live] = await c.db.batch([

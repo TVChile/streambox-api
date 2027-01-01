@@ -501,7 +501,7 @@ async function route(req, c) {
   }
   // Copia de respaldo cifrada de lo esencial de la base (respaldo.js): la guarda la publicación de la web en Pages
   if (path === '/v1/respaldo') {
-    const r = await respaldoMake(c).catch((e) => { console.error('[respaldo]', e.message); return null; });
+    const r = await respaldoMake(c, url.searchParams.get('have') !== '0').catch((e) => { console.error('[respaldo]', e.message); return null; });
     if (r === 'pronto') return new Response(null, { status: 304, headers: CORS });
     if (!r) return fail(503, 'db', 'La base descansa');
     return new Response(r, { headers: { ...CORS, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });

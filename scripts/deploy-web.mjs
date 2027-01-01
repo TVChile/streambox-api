@@ -101,8 +101,14 @@ await (async () => {
   const kept = '.home-copias/respaldo.bin';
   mkdirSync('.web-dist/respaldo', { recursive: true });
   let buf = null;
+  // 01-01: si no hay ninguna copia (ni guardada ni en la web), se le dice a la API (have=0) para que la arme aunque
+  // alguien la haya pedido hace menos de 2 h
+  let have = existsSync(kept);
+  if (!have) {
+    try { const r = await fetch('https://tvchile.pages.dev/respaldo/datos.bin', { method: 'HEAD' }); have = r.ok && /octet-stream/.test(r.headers.get('content-type') || ''); } catch { /* no hay */ }
+  }
   try {
-    const r = await fetch(`${vars.API_BASE.replace(/\/$/, '')}/v1/respaldo?key=${encodeURIComponent(vars.API_KEY)}`);
+    const r = await fetch(`${vars.API_BASE.replace(/\/$/, '')}/v1/respaldo?key=${encodeURIComponent(vars.API_KEY)}${have ? '' : '&have=0'}`);
     if (r.status === 200 && /octet-stream/.test(r.headers.get('content-type') || '')) buf = Buffer.from(await r.arrayBuffer());
     else console.log(`[respaldo] la API respondió ${r.status}: se usa la guardada`);
   } catch (err) { console.warn('[respaldo] sin copia nueva:', err.message); }
