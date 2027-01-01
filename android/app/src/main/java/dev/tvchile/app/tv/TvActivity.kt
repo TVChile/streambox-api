@@ -350,7 +350,17 @@ class TvActivity : FragmentActivity() {
 
     // Mientras las filas corren el foco lo guarda la lista misma: la tarjeta enfocada se recicla al salir de la pantalla y
     // Android mandaría el foco a cualquier parte (y con filas nuevas al final, RecyclerView lo pondría en otra tarjeta)
-    private fun parked(on: Boolean) { rows.preserveFocusAfterLayout = !on; if (on && !rows.isFocused) rows.requestFocus() }
+    // 01-01-2027 (el usuario: «al mantener la flecha derecha se va para la fila de arriba, y la izquierda igual»): la lista de filas
+    // reparte el foco a sus tarjetas primero (afterDescendants), así que pedirle el foco se lo daba a la primera tarjeta armada, que
+    // está en una fila de ARRIBA: esa tarjeta quedaba como «dónde estaba» y al detenerse el foco podía caer ahí. Mientras guarda el
+    // foco, lo toma ella misma
+    private fun parked(on: Boolean) {
+        rows.preserveFocusAfterLayout = !on
+        if (on) {
+            rows.isFocusable = true; rows.descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            if (!rows.isFocused) rows.requestFocus()
+        } else rows.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+    }
 
     private fun stopRun() { sideOff(); pendingRow = -1; parked(false); hold.end(); dim.clear(); glide.glideTo(rows, 0, true) }
 
@@ -360,7 +370,9 @@ class TvActivity : FragmentActivity() {
         // 13-12 (el usuario: «Continuar viendo queda cortado abajo… lo enfocado debería estar enfocado bien»): con el banner
         // alto, la 1.ª fila no cabe entera debajo; al enfocarla el banner se va como en las demás filas (vuelve al subir)
         if (TvRowsAdapter.look != "A") setHeroAway(true)
-        if (!rapid && pendingRow < 0 && !rows.isLayoutRequested) {
+        // 01-01-2027: al instante (TV lenta) el foco entra aunque haya un acomodo pendiente (el de la portada que se va): antes lo
+        // hacía de casualidad la lista al guardar el foco, que se lo daba a su primera tarjeta
+        if (!rapid && pendingRow < 0 && (motionInstant || !rows.isLayoutRequested)) {
             val t = cardIn(to)
             if (t != null && t.requestFocus()) return // requestFocus ya la desliza (AnchorLayoutManager)
         }

@@ -109,11 +109,13 @@ class CatalogoNetflixTest {
         // Un cuadro cada 16 ms del reloj (de fábrica Robolectric adelanta el reloj en cada cuadro que dibuja)
         org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
         val t0 = android.os.SystemClock.uptimeMillis(); var rep = 0
-        a.dispatchKeyEvent(KeyEvent(t0, t0, KeyEvent.ACTION_DOWN, code, 0)).let { if (!it) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus() }
+        // Lo que la pantalla no toma lo mueve Android, como en la TV (en la dirección de la flecha)
+        val dir = when (code) { KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT; KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP; KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN; else -> View.FOCUS_RIGHT }
+        a.dispatchKeyEvent(KeyEvent(t0, t0, KeyEvent.ACTION_DOWN, code, 0)).let { if (!it) a.window.decorView.findFocus()?.focusSearch(dir)?.requestFocus() }
         while (true) {
             val at = (android.os.SystemClock.uptimeMillis() - t0).toInt()
             if (at > ms) break
-            while (400 + rep * 50 <= at) { rep++; if (!a.dispatchKeyEvent(KeyEvent(t0, t0 + 350 + rep * 50, KeyEvent.ACTION_DOWN, code, rep))) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_RIGHT)?.requestFocus() }
+            while (400 + rep * 50 <= at) { rep++; if (!a.dispatchKeyEvent(KeyEvent(t0, t0 + 350 + rep * 50, KeyEvent.ACTION_DOWN, code, rep))) a.window.decorView.findFocus()?.focusSearch(dir)?.requestFocus() }
             loop.idleFor(java.time.Duration.ofMillis(16)); mirar()
         }
         a.dispatchKeyEvent(KeyEvent(t0, t0 + ms, KeyEvent.ACTION_UP, code, 0))
@@ -185,6 +187,31 @@ class CatalogoNetflixTest {
         while (tarjeta() > 0) { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT); esperar(250) }
         tecla(a, KeyEvent.KEYCODE_DPAD_LEFT); esperar(300)
         assertFalse("una pulsación nueva en la primera tarjeta abre el menú", enFila())
+    }
+
+    // 01-01-2027 (el usuario: «al mantener la flecha derecha se va para la fila de arriba, y si mantengo la izquierda igual»):
+    // en TODAS las filas, la flecha mantenida a los dos lados nunca saca el foco de su fila
+    @Test fun flechaMantenidaNoCambiaDeFila() = tv(real = true) { a, rows ->
+        val n = minOf(rows.adapter!!.itemCount, 7)
+        val fuera = mutableSetOf<String>()
+        fun filaFoco(): Int { val f = a.window.decorView.findFocus() ?: return -9; if (f === rows) return -2
+            return rows.findContainingViewHolder(f)?.bindingAdapterPosition ?: run { fuera += (runCatching { a.resources.getResourceEntryName(f.id) }.getOrNull() ?: f.javaClass.simpleName); -3 } }
+        val malas = mutableListOf<String>()
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(700)
+        for (r in 0 until n) {
+            if (r > 0) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(700) }
+            val fr = filaFoco(); if (fr != r) { malas += "fila $r: al llegar el foco quedó en $fr"; continue }
+            fun tarjeta() = fila(rows, r).list.let { l -> a.window.decorView.findFocus()?.let { l.findContainingItemView(it) }?.let { l.getChildAdapterPosition(it) } ?: -1 }
+            for ((code, nom) in listOf(KeyEvent.KEYCODE_DPAD_RIGHT to "derecha", KeyEvent.KEYCODE_DPAD_LEFT to "izquierda")) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT && tarjeta() <= 0) continue // en la primera, una pulsación nueva abre el menú (así debe ser)
+                val vistas = mutableSetOf<Int>()
+                mantener(a, code, if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1600 else 2400) { filaFoco().let { if (it != -2) vistas += it } }
+                esperar(700)
+                val fin = filaFoco()
+                if (fin != r || vistas.any { it != r }) malas += "fila $r «${(rows.adapter as TvRowsAdapter).titleAt(r)}» ($nom): pasó por $vistas y terminó en $fin"
+            }
+        }
+        assertTrue(malas.joinToString("\n") + "\nfuera de las filas: $fuera", malas.isEmpty())
     }
 
     // 30-12 (el usuario con Frozen 2: «la info al principio carga mal: sin descripción y otra imagen; luego al abrir la
