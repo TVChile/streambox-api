@@ -501,6 +501,33 @@ class CatalogoTest {
         assertFalse(a.isFinishing)
     }
 
+    // 01-01-2027 (el usuario: «optimiza a full las fichas, episodios, sugerencias»; «al mantener la flecha izquierda para volver…»)
+    @Test fun tvFichaEpisodiosSinTrabajoDeMas() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
+        val strip = a.findViewById<RecyclerView>(R.id.strip)
+        fun tecla(code: Int, rep: Int = 0, ms: Long = 600) { a.dispatchKeyEvent(android.view.KeyEvent(0L, android.os.SystemClock.uptimeMillis(), android.view.KeyEvent.ACTION_DOWN, code, rep)).let { if (!it) a.window.decorView.findFocus()?.focusSearch(if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) View.FOCUS_RIGHT else View.FOCUS_LEFT)?.requestFocus() }; loop.idleFor(java.time.Duration.ofMillis(ms)) }
+        fun pos() = a.window.decorView.findFocus()?.let { strip.findContainingItemView(it) }?.let { strip.getChildAdapterPosition(it) } ?: -1
+        a.findViewById<android.view.ViewGroup>(R.id.actions).getChildAt(0).requestFocus()
+        var puestas = 0 // veces que se cambian los episodios de la tira
+        strip.adapter!!.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() { override fun onChanged() { puestas++ } })
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN); tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("los episodios ya puestos se rearmaron al abrirlos", 0, puestas)
+        assertTrue(pos() >= 0)
+        // Derecha mantenida y después izquierda mantenida: vuelve al primero, sin salirse nunca de la tira
+        repeat(40) { tecla(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, it, 50) }
+        loop.idleFor(java.time.Duration.ofMillis(600)); assertTrue("avanzó poco: ${pos()}", pos() >= 10)
+        repeat(40) { tecla(android.view.KeyEvent.KEYCODE_DPAD_LEFT, it, 50); assertTrue("el foco salió de los episodios en el paso $it", pos() >= 0) }
+        loop.idleFor(java.time.Duration.ofMillis(600)); assertEquals(0, pos())
+        // Pasando rápido por las temporadas se arma solo la última
+        val barra = a.findViewById<android.view.ViewGroup>(R.id.seasonBar)
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_UP); puestas = 0
+        for (i in 0 until barra.childCount) { barra.getChildAt(i).requestFocus(); loop.idleFor(java.time.Duration.ofMillis(40)) }
+        loop.idleFor(java.time.Duration.ofMillis(400)); assertTrue("se armaron $puestas temporadas", puestas <= 1)
+        assertTrue(barra.getChildAt(barra.childCount - 1).isSelected)
+        // Abajo antes de que se arme: se arma en el momento y el foco entra a un episodio
+        barra.getChildAt(0).requestFocus(); tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue("el foco no entró a los episodios", pos() >= 0); assertTrue(barra.getChildAt(0).isSelected)
+    }
+
     @Test fun tvFichaPelicula() = abrir(DetailActivity::class.java, ficha("movie", "pp22084616")) { a ->
         assertTrue(a.findViewById<TextView>(R.id.meta).text.contains("2 h 25 min"))
         assertTrue(a.findViewById<TextView>(R.id.meta).text.contains("IMDb"))

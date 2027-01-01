@@ -37,6 +37,13 @@ object FocusWall {
         findBar(root)?.let { TvSidebar.keyOutside(it) } // 16-12: la imagen de atrás del menú se suelta si ya se salió de él
         // 13-12: en el banner del Catálogo la izquierda la decide el banner (desliza; dos toques o mantenida, al menú)
         if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && f.id == dev.tvchile.app.R.id.tvBanner) return false
+        // 01-01-2027 (el usuario: «al mantener la flecha izquierda para volver enfoca todo el tiempo la navbar»): con la fila corriendo,
+        // la tarjeta anterior todavía no estaba armada y lo más cercano a la izquierda era el menú. Dentro de una fila la izquierda va
+        // SIEMPRE a la tarjeta anterior (si falta, se arma) y con la tecla mantenida nunca se entra al menú: hay que soltar y apretar
+        if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (stepBack(f)) return true
+            if (e.repeatCount > 0) { val bar = findBar(root); if (bar != null && !isInside(f, bar) && (atRowStart(f) || leadsTo(root, f, bar))) return true }
+        }
         // Izquierda: primero el salto deseado al menú lateral (desde la primera tarjeta de una fila junto al menú)
         if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && toSidebar(w, f)) return true
         // 04-12 (el usuario: «al abrir la navbar desde En vivo queda enfocado Configuración»): entrar al menú con la
@@ -61,6 +68,30 @@ object FocusWall {
         if (dir == View.FOCUS_RIGHT && lastInHorizontalRow(f)) return true
         if (dir == View.FOCUS_DOWN && lastInWall(f)) return true
         return wrongWay(root, f, dir, strictRow = dir == View.FOCUS_RIGHT && insideList(f))
+    }
+
+    private fun rowOf(f: View): Pair<RecyclerView, Int>? {
+        var child: View = f; var p = f.parent
+        while (p is ViewGroup) {
+            if (p is RecyclerView && (p.layoutManager as? LinearLayoutManager)?.orientation == RecyclerView.HORIZONTAL) return p to p.getChildAdapterPosition(child)
+            child = p; p = p.parent
+        }
+        return null
+    }
+    private fun atRowStart(f: View) = rowOf(f)?.second == 0
+    private fun leadsTo(root: ViewGroup, f: View, bar: View) = FocusFinder.getInstance().findNextFocus(root, f, View.FOCUS_LEFT)?.let { isInside(it, bar) } == true
+
+    /** Izquierda en una fila cuya tarjeta anterior no está armada: se corre hasta ella y toma el foco. */
+    private fun stepBack(f: View): Boolean {
+        val (rv, pos) = rowOf(f) ?: return false
+        if (pos <= 0) return false
+        val lm = rv.layoutManager as LinearLayoutManager
+        if (lm.findViewByPosition(pos - 1) != null) return false // está: lo hace la pantalla como siempre
+        val d = (lm as? AnchorLayoutManager)?.offsetOf(pos - 1) ?: -f.width
+        rv.scrollBy(-1, 0) // con eso se arma la de al lado; al tomar el foco la fila se desliza sola
+        if (lm.findViewByPosition(pos - 1) == null) { rv.stopScroll(); rv.scrollBy(d, 0) }
+        lm.findViewByPosition(pos - 1)?.requestFocus()
+        return true
     }
 
     private fun outOfSidebar(w: Window, f: View): Boolean {

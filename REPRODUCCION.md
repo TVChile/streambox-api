@@ -113,6 +113,10 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   una), la parte se pide otra vez y el adelanto le deja siempre una al reproductor. Con una sola conexión el rechazo es de
   verdad (enlace vencido) y se avisa en < 5 s. Medido (servidor que acepta 3, 12 MB a 5,6 Mb/s por conexión): 8 s, sin que
   el reproductor vea un error. mp4upload parte en 3. Reporte de trabadas: `tope`, `pista`, `salto`, `vuelta`.
+- **Equipos lentos: bajar lo justo** (01-01-2027, 1.9.601; TV box de Entel: la película partía a tirones por procesador, con 82 MB
+  bajados en 30 s). Con la película andando, 6 s guardados y un servidor que entrega el doble de lo que pide el video, 4 conexiones a la
+  vez (`HostGate.ease`); el adelanto al disco, al doble de lo que se ve (`ReadAhead.paced`); los hilos que bajan, con menos prioridad que el
+  decodificador. Si falta video, tras un salto o si el servidor no alcanza, todo como siempre. Nunca baja la calidad ni cambia de fuente.
 - **Todos los archivos por partes compartidas** (`FileParts`, 29-12): abrir y cerrar el archivo ya no bota lo que viene en
   camino (antes solo en los servidores lentos).
 - **Adelanto al disco** (`ReadAhead`): con wifi el video ENTERO por delante (si cabe), con datos 5 min. Trozos HLS

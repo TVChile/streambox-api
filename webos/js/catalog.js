@@ -654,7 +654,8 @@ var Catalog = (function () {
     var r = curRow();
     if (!r) { if (k === 'left') { zone = 'side'; Sidebar.enter(); } else if (k === 'back') App.backHome(); return true; }
     if (k === 'left') {
-      if (r.idx === 0) { zone = 'side'; sideFrom = 'rows'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
+      // 01-01-2027 (el usuario): al volver con la flecha mantenida se queda en la primera; una pulsación nueva abre el menú
+      if (r.idx === 0) { if (e && e.repeat) return true; zone = 'side'; sideFrom = 'rows'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
       else if (step(e, 65)) { r.idx--; focusCard(); }
     } else if (k === 'right') { if (r.idx < r.cards.length - 1) { if (step(e, 65)) { r.idx++; focusCard(); } } else if (!e.repeat) nudge(r.track.parentNode, 'nudgeX'); }
     else if (k === 'down') { if (rowIdx < rows.length - 1) { if (step(e, 100)) { rowIdx++; focusCard(); } } else if (!e.repeat) nudge(rowsBox, 'nudgeY'); }

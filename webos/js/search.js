@@ -367,7 +367,7 @@ var Search = (function () {
     if (k === 'back') { App.backHome(); return true; }
     if (zone === 'keys') {
       var row = keys[kr];
-      if (k === 'left') { if (kc > 0) kc--; else { zone = 'side'; paint(); Sidebar.enter(); return true; } }
+      if (k === 'left') { if (kc > 0) kc--; else if (e && e.repeat) return true; else { zone = 'side'; paint(); Sidebar.enter(); return true; } }
       else if (k === 'right') { if (kc < row.length - 1) kc++; else toResults(); }
       else if (k === 'up') { if (kr > 0) { kc = nearestKey(kr - 1, row[kc].el); kr--; } }
       else if (k === 'down') { if (kr < keys.length - 1) { kc = nearestKey(kr + 1, row[kc].el); kr++; } else if (listRows.length) { zone = 'list'; li = 0; } }
@@ -377,7 +377,7 @@ var Search = (function () {
       if (k === 'up') { if (li > 0) li--; else { zone = 'keys'; kr = keys.length - 1; kc = 0; } }
       else if (k === 'down') { if (li < listRows.length - 1) li++; }
       else if (k === 'right') toResults();
-      else if (k === 'left') { zone = 'side'; paint(); Sidebar.enter(); return true; }
+      else if (k === 'left') { if (e && e.repeat) return true; zone = 'side'; paint(); Sidebar.enter(); return true; }
       else if (k === 'ok') listRows[li].fn();
       else return false;
     } else if (zone === 'chips') {

@@ -62,6 +62,9 @@ class DetailActivity : FragmentActivity() {
     private val tabViews = ArrayList<Pair<Tab, View>>()
     private var tab = Tab.MORE
     private var similar: List<Api.Item>? = null
+    private val calm by lazy { Calm.device(this) } // TV box lenta: primero la pantalla
+    private var stopped = false
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,7 +95,7 @@ class DetailActivity : FragmentActivity() {
         strip.isFocusable = false
         // 1.9.213: ya no se asoma nada abajo; en su lugar van las pestañas
         page1.setPadding(page1.paddingLeft, page1.paddingTop, page1.paddingRight, dp(if (roomy) 40 else 26))
-        strip.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.HORIZONTAL)
+        strip.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.HORIZONTAL).apply { behind = dp(if (roomy) 440 else 370) * 2 }
         strip.itemAnimator = null
         // Carátulas menos pegadas entre sí (pedido del usuario): 8 dp más de aire a cada lado
         strip.addItemDecoration(object : RecyclerView.ItemDecoration() {
@@ -125,12 +128,15 @@ class DetailActivity : FragmentActivity() {
             Api.ensureConfig(this@DetailActivity)
             // 21-11 («tarda mucho en abrir las fichas»): primero los datos de la ficha y después la preparación del video
             // (antes partía la preparación y la ficha salía detrás de ella)
-            PlayLauncher.prepareQuick(this@DetailActivity, type, id, precache = false) // 29-12: el enlace, a la vez que la ficha
+            if (!calm) PlayLauncher.prepareQuick(this@DetailActivity, type, id, precache = false) // 29-12: el enlace, a la vez que la ficha
             if (!::detail.isInitialized) {
                 tNetAt = android.os.SystemClock.elapsedRealtime()
                 try { val d = Api.details(type, id); tNet = android.os.SystemClock.elapsedRealtime() - tNetAt; if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada
                 catch (e: Exception) { Toast.makeText(this@DetailActivity, dev.tvchile.app.tv.Api.openError(this@DetailActivity), Toast.LENGTH_LONG).show(); finish(); return@launch }
             }
+            // 01-01-2027 («optimiza a full las fichas»): sacar el video de varias fuentes a la vez copaba los 4 núcleos de una TV box justo
+            // mientras la ficha aparecía: en un equipo lento parte recién con la ficha ya puesta y el control quieto
+            if (calm) { kotlinx.coroutines.delay(900); while (Calm.restMs() < 500) kotlinx.coroutines.delay(200); if (isFinishing || isDestroyed || stopped) return@launch }
             PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */
         }
     }
@@ -148,7 +154,7 @@ class DetailActivity : FragmentActivity() {
         if (k == resumeKey) return
         resumeKey = k
         buildButtons(false)
-        season?.let { showSeason(it, false) }
+        if (strip.adapter is EpisodesAdapter) season?.let { showSeason(it, false) }
     }
 
 
@@ -176,8 +182,10 @@ class DetailActivity : FragmentActivity() {
         dev.tvchile.app.TimingReport.add(this, "ficha", ev)
     }
 
+    override fun onStart() { super.onStart(); stopped = false }
+    override fun onDestroy() { super.onDestroy(); ui.removeCallbacksAndMessages(null) }
     override fun onStop() {
-        super.onStop()
+        super.onStop(); stopped = true
         fichaTiming(force = true)
     }
 
@@ -427,7 +435,9 @@ class DetailActivity : FragmentActivity() {
                 isClickable = true; isFocusable = true; tag = s
                 setOnClickListener { showSeason(s, true) }
                 // Con el control, al pasar por una temporada ya se ven sus episodios (sin tener que apretar OK)
-                setOnFocusChangeListener { _, h -> if (h && season !== s) showSeason(s, true) }
+                // 01-01-2027: el botón se marca al tiro y los episodios se arman al detenerse en él (pasando rápido por 8
+                // temporadas se armaban las 8, con todas sus imágenes)
+                setOnFocusChangeListener { _, h -> if (h) { ui.removeCallbacks(seasonRun); if (season !== s) { seasonNext = s; markSeason(s); ui.postDelayed(seasonRun, SEASON_MS) } else { seasonNext = null; markSeason(s) } } }
             }
             chips.add(chip)
             bar.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
@@ -443,6 +453,11 @@ class DetailActivity : FragmentActivity() {
     // reproductor): al cambiar la lista de episodios, el episodio enfocado desaparece, el foco cae en el botón de otra
     // temporada y su escucha llamaba a showSeason DENTRO de showSeason; el adaptador viejo se soltaba dos veces y la app
     // se cerraba. Ahora una llamada que llega mientras otra está a la mitad se hace en el cuadro siguiente.
+    private var seasonNext: Api.Season? = null
+    private val seasonRun = Runnable { flushSeason() }
+    /** La temporada marcada que aún no se armaba (true = se armó recién: sus tarjetas salen en el cuadro siguiente). */
+    private fun flushSeason(): Boolean { ui.removeCallbacks(seasonRun); val s = seasonNext ?: return false; seasonNext = null; if (season === s || isFinishing || isDestroyed) return false; showSeason(s, true); return true }
+    private fun markSeason(s: Api.Season) { for (c in chips) { val on = c.tag === s; if (c.isSelected != on) c.isSelected = on; c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) } }
     private var inShowSeason = false
     private fun showSeason(s: Api.Season, reposition: Boolean) {
         if (inShowSeason) { window.decorView.post { if (!isFinishing && !isDestroyed && season !== s) showSeason(s, reposition) }; return }
@@ -451,8 +466,7 @@ class DetailActivity : FragmentActivity() {
     }
 
     private fun showSeasonNow(s: Api.Season, reposition: Boolean) {
-        season = s
-        for (c in chips) { val on = c.tag === s; c.isSelected = on; c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) }
+        season = s; markSeason(s)
         findViewById<TextView>(R.id.sectionTitle).text = if (detail.seasons.size > 1) "Episodios" else "Episodios  ·  ${s.episodes.size}"
         val cw = cw()?.takeIf { it.optInt("season") == s.number }
         val current = cw?.optInt("episode") ?: -1
@@ -460,19 +474,24 @@ class DetailActivity : FragmentActivity() {
         val progress = if (cw != null && dur > 0) (cw.optDouble("pos", 0.0) / dur).toFloat() else 0f
         val keep = if (reposition) null else strip.layoutManager?.onSaveInstanceState()
         val focused = if (reposition) -1 else strip.focusedChild?.let { strip.getChildAdapterPosition(it) } ?: -1
-        val ad = EpisodesAdapter(s.episodes, current, progress, detail.soonNow()?.takeIf { s.number > 0 && s.number == detail.seasons.maxOf { x -> x.number } })
-        strip.adapter = ad
+        val soon = detail.soonNow()?.takeIf { s.number > 0 && s.number == detail.seasons.maxOf { x -> x.number } }
+        // 01-01-2027: cambiar de temporada usa las mismas tarjetas (antes un adaptador nuevo botaba todas y las armaba desde el XML:
+        // la pantalla quedaba detenida al pasar por cada temporada)
+        val same = epAd?.takeIf { it === strip.adapter }
+        val ad = epAd ?: EpisodesAdapter().also { epAd = it; strip.recycledViewPool.setMaxRecycledViews(0, 10) }
+        ad.set(s.episodes, current, progress, soon)
+        if (same == null) strip.adapter = ad
         // 10-12 («sigue faltando fluidez en TV box lentas»): las tarjetas de episodio que van apareciendo al ir a la derecha
         // se dejan armadas de antemano, de a una con la pantalla libre (antes se armaban desde el XML en plena flecha)
-        if (s.episodes.size > 3) android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
+        if (same == null && s.episodes.size > 3) android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
             override fun queueIdle(): Boolean {
                 if (isFinishing || isDestroyed || strip.adapter !== ad || strip.recycledViewPool.getRecycledViewCount(0) >= 4) return false
                 strip.recycledViewPool.putRecycledView(ad.createViewHolder(strip, 0))
                 return true
             }
         })
-        if (keep != null) strip.layoutManager?.onRestoreInstanceState(keep)
-        else s.episodes.indexOfFirst { it.episode == current }.takeIf { it > 0 }?.let { (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(it, 0) }
+        if (keep != null) { if (same == null) strip.layoutManager?.onRestoreInstanceState(keep) }
+        else s.episodes.indexOfFirst { it.episode == current }.let { if (it < 0 && same != null) 0 else it }.takeIf { it > 0 || (it == 0 && same != null) }?.let { (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(it, 0) }
         if (focused >= 0) strip.post { strip.findViewHolderForAdapterPosition(focused)?.itemView?.requestFocus() }
     }
 
@@ -638,6 +657,7 @@ class DetailActivity : FragmentActivity() {
             val v = TextView(this).apply {
                 text = t.label; textSize = 16f; letterSpacing = 0.14f; setTypeface(typeface, Typeface.BOLD); includeFontPadding = false
                 setPadding(0, dp(6), 0, dp(14)); background = TabLine(dp(3).toFloat())
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false // 01-01-2027: sin el recuadro gris de Android detrás de la palabra
                 isFocusable = true; isClickable = true; contentDescription = t.label
                 setOnClickListener { openTab(t) }
                 setOnFocusChangeListener { _, _ -> paintTabs() }
@@ -679,6 +699,7 @@ class DetailActivity : FragmentActivity() {
         page2.post { go(1, force = true) }
     }
 
+    private var warmRun: Runnable? = null
     // Pone en el nivel 2 lo de la pestaña (también en la portada: ahí se asoma abajo, como en Disney+)
     private fun fillTab(t: Tab) {
         tab = t; paintTabs()
@@ -695,7 +716,13 @@ class DetailActivity : FragmentActivity() {
             Tab.EPISODES -> {
                 title.text = "Episodios"; seasons.visibility = if (detail.seasons.size > 1) View.VISIBLE else View.INVISIBLE
                 strip.visibility = View.VISIBLE; panel.visibility = View.GONE
-                season?.let { showSeason(it, true) }
+                // 01-01-2027: ya están puestos (se asoman en la portada): no se rearman, solo vuelven a su lugar
+                season?.let { s ->
+                    val ad = strip.adapter as? EpisodesAdapter
+                    if (ad == null || ad.list !== s.episodes) showSeason(s, true)
+                    else { markSeason(s); (strip.layoutManager as LinearLayoutManager).let { lm -> val at = s.episodes.indexOfFirst { it.episode == ad.current }.coerceAtLeast(0); if (lm.findFirstCompletelyVisibleItemPosition() != at) lm.scrollToPositionWithOffset(at, 0) }
+                        title.text = if (detail.seasons.size > 1) "Episodios" else "Episodios  ·  ${s.episodes.size}" }
+                }
             }
             Tab.MORE -> {
                 title.text = "También te puede gustar"; seasons.visibility = View.INVISIBLE; panel.visibility = View.GONE
@@ -705,7 +732,10 @@ class DetailActivity : FragmentActivity() {
                 strip.adapter = TvCardsAdapter(items.map { dev.tvchile.app.phone.searchCard(it) }, onFocus = { c ->
                     // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
                     // 1.9.246: y su ficha entera (datos, fondo elegido, logo)
-                    strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.warm(this@DetailActivity, c.type, c.id) }, 500)
+                    // 01-01-2027: la espera anterior no se cancelaba nunca (`removeCallbacks(null)`): cada sugerencia por la que se
+                    // pasaba bajaba y abría su fondo de pantalla completa. Ahora solo la última, sin apuro; en un equipo lento, en el clic
+                    warmRun?.let { ui.removeCallbacks(it) }
+                    if (!calm) warmRun = Runnable { if (!isFinishing) CatalogUi.warm(this@DetailActivity, c.type, c.id, low = true) { !isFinishing && !stopped } }.also { ui.postDelayed(it, 500) }
                 }, onClick = { c ->
                     // 07-12: el fondo de la sugerencia en memoria en el clic (sale en el mismo cuadro)
                     Api.detailsCached(c.type, c.id)?.let { d -> BackPick.known(this@DetailActivity, d)?.let { CatalogUi.preloadBackUrl(this@DetailActivity, it) } } ?: CatalogUi.warm(this@DetailActivity, c.type, c.id)
@@ -809,7 +839,8 @@ class DetailActivity : FragmentActivity() {
     // 14-12 (el usuario: «si abro varias fichas el parallax marea» → «que lo haga cada vez más suave»): cada ficha que
     // se abre seguida tiene la mitad de movimiento que la anterior (1, ½, ¼, ⅛…; bajo 0,1 ya no se mueve, solo aparece);
     // cada 30 s sin abrir fichas se recupera un paso. Se calcula una vez al abrir la ficha.
-    private val depth: Float by lazy { DetailDepth.strength(android.os.SystemClock.elapsedRealtime()) }
+    // 01-01-2027: en una TV box lenta la ficha solo aparece (el acercamiento eran 1,8 s redibujando la pantalla entera a tirones)
+    private val depth: Float by lazy { DetailDepth.strength(android.os.SystemClock.elapsedRealtime()).let { if (calm) 0f else it } }
 
     private fun backDepth() {
         if (backEntered) return
@@ -887,7 +918,13 @@ class DetailActivity : FragmentActivity() {
     // El control: abajo desde los botones pasa al nivel 2; arriba desde las temporadas (o desde los episodios, si no
     // hay temporadas que elegir) vuelve a la portada; arriba desde un episodio va a la temporada elegida y abajo desde
     // una temporada al primer episodio (nunca "al que quede más cerca", que cambiaría la temporada sin querer)
+    private var sideAt = 0L
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 01-01-2027: con la flecha mantenida, ~11 tarjetas por segundo (el control manda 20: se alcanzan a ver y la TV las alcanza a dibujar)
+        if (event.action == KeyEvent.ACTION_DOWN && (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            if (event.repeatCount > 0 && event.eventTime - sideAt < SIDE_MS) return true
+            sideAt = event.eventTime
+        }
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == KeyEvent.KEYCODE_GUIDE) { if (event.action == KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
@@ -899,7 +936,7 @@ class DetailActivity : FragmentActivity() {
                     if (level == 0 && inside(f, actions)) { (tabView(tab) ?: tabViews.firstOrNull()?.second)?.requestFocus(); return true }
                     if (level == 0 && tabViews.any { it.second === f }) { openTab(tabViews.first { it.second === f }.first); return true }
                     if (level == 1 && f?.id == R.id.detailsPanel) return true
-                    if (level == 1 && f in chips) { stripFocusTarget()?.requestFocus(); return true }
+                    if (level == 1 && f in chips) { if (flushSeason()) strip.post { stripFocusTarget()?.requestFocus() } else stripFocusTarget()?.requestFocus(); return true }
                     if (level == 1 && inside(f, strip)) return true // no hay nada más abajo
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
@@ -919,7 +956,26 @@ class DetailActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private inner class EpisodesAdapter(val list: List<Api.Episode>, val current: Int, val progress: Float, val soon: Api.Soon?) : RecyclerView.Adapter<EpisodesAdapter.VH>() {
+    private var epAd: EpisodesAdapter? = null
+    private inner class EpisodesAdapter : RecyclerView.Adapter<EpisodesAdapter.VH>() {
+        var list: List<Api.Episode> = emptyList(); private set
+        var current = -1; private set
+        private var progress = 0f
+        private var soon: Api.Soon? = null
+        fun set(l: List<Api.Episode>, cur: Int, pr: Float, s: Api.Soon?) { list = l; current = cur; progress = pr; soon = s; back = epFallback; notifyDataSetChanged() }
+        // 01-01-2027: la imagen del tamaño justo (w500 en una TV de 720p: la mitad de lo que baja y abre w780) y pedida con su medida
+        // (sin ella Glide esperaba a que la tarjeta se volviera a medir)
+        private val w = dp(if (roomy) 400 else 330); private val ih = w * 9 / 16 // un poco más grandes (pedido del usuario)
+        private var back: String? = null
+        private fun img(e: Api.Episode) = if (w > 540) e.thumbnail else e.thumbnail?.replace("/w780", "/w500")
+        /** Las que siguen a la derecha quedan abiertas antes de llegar. */
+        private val aheadRun = Runnable {
+            if (isFinishing || isDestroyed || stopped) return@Runnable
+            for (i in aheadFrom + 3..aheadFrom + 6) { val u = list.getOrNull(i)?.let { img(it) }?.takeIf { it.isNotBlank() } ?: continue
+                runCatching { Glide.with(this@DetailActivity).load(u).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).override(w, ih).centerCrop().priority(com.bumptech.glide.Priority.LOW).preload(w, ih) } }
+        }
+        private var aheadFrom = 0
+        private fun ahead(at: Int) { aheadFrom = at; ui.removeCallbacks(aheadRun); ui.postDelayed(aheadRun, 200) }
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
             val frame: View = v.findViewById(R.id.epFrame); val thumb: ImageView = v.findViewById(R.id.epThumb)
             val num: TextView = v.findViewById(R.id.epNum); val track: View = v.findViewById(R.id.epTrack); val bar: View = v.findViewById(R.id.epBar)
@@ -933,9 +989,8 @@ class DetailActivity : FragmentActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_episode, parent, false)
             // En la TV 16:9 hay más alto: tarjetas más grandes
-            val w = dp(if (roomy) 400 else 330) // un poco más grandes (pedido del usuario)
             v.layoutParams = v.layoutParams.apply { width = w }
-            v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 }; clipToOutline = true } // el del XML solo vale desde Android 12
+            v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = ih }; clipToOutline = true } // el del XML solo vale desde Android 12
             if (android.os.Build.VERSION.SDK_INT >= 26) v.defaultFocusHighlightEnabled = false // 29-12: sin el rectángulo gris de Android (el foco lo marca el anillo)
             val h = VH(v)
             // 07-12: las escuchas se arman UNA vez por tarjeta (antes, dos nuevas cada vez que un episodio aparecía al
@@ -946,7 +1001,8 @@ class DetailActivity : FragmentActivity() {
                 // 1.9.189: el foco quieto 0,9 s sobre un episodio lo deja preparado (si se elige, parte al instante)
                 v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
                 if (has && e != null) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
-                    .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
+                    .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, if (calm) 2_500 else 900) }
+                if (has) h.bindingAdapterPosition.let { if (it >= 0) ahead(it) }
                 h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
                 v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).withEndAction { h.textLayers(false) }.start()
                 h.textLayers(true) // 30-12: solo los textos en capa mientras crece (la imagen se dibuja directo): 1/3 de lo de antes
@@ -965,7 +1021,7 @@ class DetailActivity : FragmentActivity() {
             h.kick.visibility = if (s != null) View.VISIBLE else View.GONE; h.num.visibility = if (s != null) View.GONE else View.VISIBLE
             if (s != null) {
                 h.title.text = s.title; h.overview.text = s.day; h.track.visibility = View.GONE
-                frameOn(h); h.thumb.loadFade(epFallback, null, h.cover); h.itemView.setTag(R.id.epTitle, null)
+                frameOn(h); h.thumb.loadFade(back, null, h.cover, w, ih); h.itemView.setTag(R.id.epTitle, null)
                 return
             }
             val e = list[position]
@@ -973,7 +1029,7 @@ class DetailActivity : FragmentActivity() {
             h.title.text = e.title
             // 1.9.293 (pedido del usuario): la nota de IMDb del capítulo al comienzo de la sinopsis
             h.overview.text = CatalogUi.imdb(e.rating)?.apply { if (!e.overview.isNullOrEmpty()) append("   ").append(e.overview) } ?: e.overview ?: ""
-            frameOn(h); h.thumb.loadFade(e.thumbnail, epFallback, h.cover) // 29-11: sin foto del capítulo, el fondo de la serie
+            frameOn(h); h.thumb.loadFade(img(e), back, h.cover, w, ih) // 29-11: sin foto del capítulo, el fondo de la serie
             val on = e.episode == current
             h.track.visibility = if (on) View.VISIBLE else View.GONE
             if (on) { h.bar.pivotX = 0f; h.bar.scaleX = progress.coerceIn(0.03f, 1f) }
@@ -1003,7 +1059,9 @@ class DetailActivity : FragmentActivity() {
     }
 
     private companion object {
-        const val SLIDE_MS = 280L
+        const val SLIDE_MS = 200L // 01-01-2027: antes 280
+        const val SEASON_MS = 140L
+        const val SIDE_MS = 90L
         // Profundidad al abrir la ficha (14-12)
         const val PICK_WAIT_MS = 2000L
         const val BACK_RETRY_MS = 6000L

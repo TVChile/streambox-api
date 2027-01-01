@@ -161,6 +161,32 @@ class CatalogoNetflixTest {
         assertFalse(TvCardsAdapter.holding); assertNotNull(f.foreground); assertEquals(1.1f, f.scaleX, 0.02f)
     }
 
+    // 01-01-2027 (el usuario: «al mantener la flecha izquierda para volver enfoca todo el tiempo la navbar»): vuelve por la fila
+    // hasta la primera tarjeta y ahí se queda; recién una pulsación nueva abre el menú
+    @Test fun izquierdaMantenidaVuelveSinAbrirElMenu() = tv(real = true) { a, rows ->
+        repeat(2) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(500) }
+        fun enFila() = a.window.decorView.findFocus()?.let { rows.findContainingItemView(it) } != null || rows.isFocused
+        fun tarjeta() = fila(rows, 1).list.let { l -> l.getChildAdapterPosition(l.findContainingItemView(a.window.decorView.findFocus()!!)!!) }
+        mantener(a, KeyEvent.KEYCODE_DPAD_RIGHT, 1100) {}
+        esperar(900)
+        assertTrue("avanzó poco: ${tarjeta()}", tarjeta() >= 5)
+        var fuera = 0; var marcos = 0
+        mantener(a, KeyEvent.KEYCODE_DPAD_LEFT, 2600) { if (!enFila()) fuera++; if (TvCardsAdapter.holding) marcos++ }
+        esperar(900)
+        assertEquals("el foco se fue al menú", 0, fuera)
+        assertTrue("sin marco fijo", marcos > 5)
+        assertEquals(0, tarjeta()); assertEquals(1, rows.findContainingViewHolder(a.window.decorView.findFocus()!!)!!.bindingAdapterPosition)
+        assertFalse(TvCardsAdapter.holding); assertEquals(1.1f, a.window.decorView.findFocus()!!.scaleX, 0.02f)
+        // A mitad de la corrida, abajo: el foco entra a esa fila y baja a la siguiente
+        mantener(a, KeyEvent.KEYCODE_DPAD_RIGHT, 700) {}
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)); esperar(900)
+        assertEquals(2, rows.findContainingViewHolder(a.window.decorView.findFocus()!!)!!.bindingAdapterPosition)
+        tecla(a, KeyEvent.KEYCODE_DPAD_UP); esperar(700)
+        while (tarjeta() > 0) { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT); esperar(250) }
+        tecla(a, KeyEvent.KEYCODE_DPAD_LEFT); esperar(300)
+        assertFalse("una pulsación nueva en la primera tarjeta abre el menú", enFila())
+    }
+
     // 30-12 (el usuario con Frozen 2: «la info al principio carga mal: sin descripción y otra imagen; luego al abrir la
     // ficha carga bien»): con la ficha sin pedir todavía, el panel la espera y sale con los datos y la sinopsis
     @Test fun panelDelTituloConLaFichaSinPedir() = tv(real = true) { a, rows ->

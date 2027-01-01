@@ -310,8 +310,7 @@ var Detail = (function () {
         '<div class="dEpTitle">' + Cat.esc(e.title) + '</div><div class="dEpOv">' + (e.rating != null ? Cat.imdbHtml(e.rating) + '   ' : '') + Cat.esc(e.overview || '') + '</div>';
       var img = el.querySelector('img');
       img.onerror = function () { if (fb && img.src !== fb) img.src = fb; else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
-      img.src = e.thumbnail || fb || '';
-      strip.appendChild(el); items.push({ el: el, e: e, current: e.episode === cur0 });
+      strip.appendChild(el); items.push({ el: el, e: e, current: e.episode === cur0, img: img, src: e.thumbnail || fb || '' });
     });
     var sn = soonNow(), last = Math.max.apply(null, d.seasons.map(function (x) { return x.number; }));
     if (sn && s.number > 0 && s.number === last) {
@@ -325,6 +324,20 @@ var Detail = (function () {
     if (reposition) sIdx = Math.max(0, at);
     else sIdx = Math.min(sIdx, items.length - 1);
     placeStrip(true);
+  }
+
+  // 01-01-2027: las imágenes de los episodios, recién al acercarse (antes las de toda la temporada de una: en una serie larga, cientos)
+  function loadNear() {
+    for (var i = Math.max(0, sIdx - 3); i < Math.min(items.length, sIdx + 8); i++) { var it = items[i]; if (it.img && it.src != null) { it.img.src = it.src; it.src = null; } }
+  }
+  // Pasando rápido por las temporadas se arma solo la última (la marcada cambia al tiro)
+  var seasonTimer = 0;
+  function pickSeason(now) {
+    clearTimeout(seasonTimer);
+    chips.forEach(function (c, i) { c.el.classList.toggle('sel', i === cIdx); });
+    var s = chips[cIdx] && chips[cIdx].s; if (!s || s === season) return;
+    if (now) { showSeason(s, true); return; }
+    seasonTimer = setTimeout(function () { if (d && zone === 'chips' && chips[cIdx]) { showSeason(chips[cIdx].s, true); paint(); } }, 140);
   }
 
   function showMore() {
@@ -386,6 +399,7 @@ var Detail = (function () {
     x = Math.max(0, Math.min(x, total - view));
     strip.classList.toggle('instant', !!instant);
     strip.style.transform = 'translateX(' + (LEFT - x) + 'px)';
+    if (itemKind === 'ep') loadNear();
   }
 
   // ---------- niveles ----------
@@ -465,11 +479,12 @@ var Detail = (function () {
       else if (k === 'down' || k === 'ok') { openTab(tabs[tIdx].t); return true; }
       else return false;
     } else if (zone === 'chips') {
-      if (k === 'left') { if (cIdx > 0) { cIdx--; showSeason(chips[cIdx].s, true); } }
-      else if (k === 'right') { if (cIdx < chips.length - 1) { cIdx++; showSeason(chips[cIdx].s, true); } }
-      else if (k === 'down') zone = 'strip';
-      else if (k === 'up') { go(0); return true; }
-      else if (k !== 'ok') return false;
+      if (k === 'left') { if (cIdx > 0) { cIdx--; pickSeason(); } }
+      else if (k === 'right') { if (cIdx < chips.length - 1) { cIdx++; pickSeason(); } }
+      else if (k === 'down') { pickSeason(true); zone = 'strip'; }
+      else if (k === 'up') { pickSeason(true); go(0); return true; }
+      else if (k === 'ok') pickSeason(true);
+      else return false;
     } else if (zone === 'strip') {
       if (k === 'left') { if (sIdx > 0) { sIdx--; placeStrip(); } }
       else if (k === 'right') { if (sIdx < items.length - 1) { sIdx++; placeStrip(); } }

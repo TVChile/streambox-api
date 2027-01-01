@@ -297,7 +297,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private val decReport: Runnable = Runnable {
         val p = player ?: return@Runnable
         val name = videoDecoder ?: return@Runnable
-        if (!name.contains("dav1d", true)) return@Runnable
+        if (!name.contains("dav1d", true) && (!calmDevice || decStats != null)) return@Runnable // 01-01-2027: en un equipo lento, una vez por video
         val c = p.videoDecoderCounters
         if (c != null) {
             c.ensureUpdated()
@@ -309,7 +309,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 dev.tvchile.app.TimingReport.add(this, "decodificador", org.json.JSONObject()
                     .put("titulo", req.optString("title")).put("decodificador", name)
                     .put("mostradas", now[0] - prev[0]).put("botadas", now[1] - prev[1]).put("saltosAClave", now[2] - prev[2])
-                    .put("saltadas", now[3] - prev[3]).put("entradas", now[4] - prev[4])
+                    .put("saltadas", now[3] - prev[3]).put("entradas", now[4] - prev[4]).put("seguidas", c.maxConsecutiveDroppedBufferCount)
+                    .put("fuente", source ?: "").put("suave", HostGate.ease < HostGate.FREE)
                     .put("fps", f?.frameRate ?: -1f).put("video", "${f?.width}x${f?.height}")
                     .put("abi", android.os.Process.is64Bit().let { if (it) "64" else "32" } + " " + (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""))
                     .put("nucleos", Runtime.getRuntime().availableProcessors())
@@ -3876,6 +3877,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                 p.setSeekParameters(SeekParameters(tol * 1000, tol * 1000))
                 if (tol > 0) snapFallback = longArrayOf(target, target - tol)
             }
+            HostGate.ease = HostGate.FREE
             readAhead?.onSeek(target)
         }
         seekBegin(cur, target, mem)
@@ -3984,6 +3986,23 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         return when { h <= 0 -> 0; h >= 1000 -> 4_500_000; h >= 700 -> 3_000_000; h >= 450 -> 1_500_000; else -> 800_000 }
     }
 
+    // 01-01-2027 (el usuario, TV box de Entel: «puse una película y comenzó con tirones, no por internet, ni loading, sino por memoria o
+    // procesador»): en un equipo lento, apenas la película anda con algo guardado y el servidor entrega de sobra, se baja con pocas
+    // conexiones a la vez (HostGate.ease). Un servidor que da poco por conexión (Vimeos, Vidara) necesita varias: ahí recién con
+    // 25 s guardados. Con menos de 6 s, tras un salto o si deja de alcanzar, todas las de siempre
+    private fun easeUp(p: ExoPlayer) {
+        if (!calmDevice) return
+        ParallelHttpDataSource.polite = startFramed
+        val ahead = p.bufferedPosition - p.currentPosition; val h = link?.headers.orEmpty()
+        val was = HostGate.ease < HostGate.FREE
+        HostGate.ease = if (!loaded || !p.isPlaying || ahead < 6_000) HostGate.FREE else {
+            val r = (maxOf(videoBps(), realBps())).let { b -> if (b <= 0 || paceMs < 1_500) -1.0 else paceBytes / paceMs / ((b + 128_000) / 8_000.0 * maxOf(1f, speed)) }
+            val few = ParallelHttpDataSource.isCrowdShy(h) || ParallelHttpDataSource.isWide(ParallelHttpDataSource.lastHost, h)
+            if (!few && r >= (if (was) 1.5 else 2.0)) 4 else if (ahead >= 25_000) 6 else HostGate.FREE
+        }
+    }
+    private fun easeOff() { HostGate.ease = HostGate.FREE; ParallelHttpDataSource.polite = false }
+
     private var aheadList: Any? = null
     private fun updateProgress() {
         val p = player ?: return
@@ -3991,7 +4010,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         // 1.9.345: se le pasa el bitrate que pide el video (del manifiesto): con un stream pesado abre varias conexiones
         // sin esperar a medir (fuentes con servidor lento que no bajan de calidad, como GnulaHD/Vidara)
         readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, videoBps())
-        if (!req.optBoolean("live")) paceSample(p)
+        if (!req.optBoolean("live")) { paceSample(p); easeUp(p) }
         // 25-12: con menos de 8 s por delante, una parte del video que se queda colgada se pide otra vez antes
         ParallelHttpDataSource.behind = !req.optBoolean("live") && p.playWhenReady && p.bufferedPosition - p.currentPosition < 8_000
         ParallelHttpDataSource.urgent = loaded && !req.optBoolean("live") && p.playWhenReady && p.bufferedPosition - p.currentPosition < 8_000
@@ -4690,6 +4709,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun skipTo(t: Long) {
         val p = player ?: return
         skipIntro?.onSeek()
+        HostGate.ease = HostGate.FREE
         readAhead?.onSeek(t)
         p.setSeekParameters(SeekParameters.EXACT)
         p.seekTo(t)
@@ -4910,7 +4930,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         extAuto?.let { extAuto = null; extOn(it, silent = true) }
         if (p.isPlaying) ext.tick()
         // Con el video andando y harto guardado, los idiomas de afuera se buscan solos: al abrir el panel ya están (solo listas, nada de video)
-        if (extCalm && p.isPlaying && panelReady != itemKey() && kotlin.math.abs(p.currentPosition - position) > 8_000) { panelReady = itemKey(); lookOutside(warm = false) }
+        if (extCalm && p.isPlaying && panelReady != itemKey() && kotlin.math.abs(p.currentPosition - position) > (if (calmDevice) 25_000 else 8_000)) { panelReady = itemKey(); lookOutside(warm = false) }
     }
 
     // ---------- Video de una copia y sonido de otra ----------
@@ -5771,7 +5791,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     override fun onStop() {
         super.onStop()
         if (inPip) { inPip = false; player?.pause(); finish() } // se cerró la ventanita (PiP)
-        started = false
+        started = false; easeOff()
         ui.removeCallbacks(ticker)
         // Fuera de la app no pasa solo al siguiente episodio: al volver, OK lo empieza
         if (countdown > 0) {
@@ -5825,6 +5845,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             if (req.has("path")) { val u = apiUrl("seen") + keyParam().ifEmpty { "?" } + embParams(); BgThread { runCatching { httpGet(u) } }.start() }
         }
         ui.removeCallbacksAndMessages(null)
+        easeOff()
         window.decorView.removeCallbacks(decReport)
         ext.release()
         noteHostSpeed()

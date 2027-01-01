@@ -109,13 +109,29 @@ class ReadAheadTest {
     @Test fun equipoDebilVaTranquiloPeroBajaTodo() {
         VideoStart.testUnmetered = true
         val base = "http://127.0.0.1:${server()}/d/"
-        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua").apply { testWeak = true; testMem = 10 }
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua").apply { testWeak = true; testMem = 10; testPace = 40.0 }
         ra.onPlaylist(base + "v.m3u8", list(base)); ra.progress(0, 20_000, segs * 4_000L); ra.start(); ra.onFirstFrame()
         try {
             assertTrue("listo ${ra.readyMs}", waitFor(40_000) { ra.readyMs >= 140_000L })
             var top = 0
             assertTrue("bajó ${asked.size}", waitFor(60_000) { if (ra.readyMs >= 180_000L) top = maxOf(top, ra.inflightCount); ra.readyMs >= segs * 4_000L })
             assertTrue("a la vez $top", top <= 1)
+        } finally { ra.stop() }
+    }
+
+    // 01-01-2027 (TV box de Entel: «puse una película y comenzó con tirones, no por internet… sino por procesador»): en un equipo débil,
+    // con 30 s por delante baja al doble de lo que se ve (no lo más rápido que dé el internet); si al video le falta, a toda marcha
+    @Test fun equipoDebilNoBajaTodoDeGolpeAlPartir() {
+        VideoStart.testUnmetered = true
+        val base = "http://127.0.0.1:${server()}/g/"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua").apply { testWeak = true; testMem = 10 }
+        ra.onPlaylist(base + "v.m3u8", list(base)); ra.progress(0, 20_000, segs * 4_000L); ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("listo ${ra.readyMs}", waitFor(20_000) { ra.readyMs >= 32_000L })
+            val antes = asked.size; Thread.sleep(6_000); val n = asked.size - antes
+            assertTrue("en 6 s bajó $n trozos de 4 s", n in 1..7) // al doble: 12 s de video = 3 trozos
+            ra.progress(20_000, 22_000, segs * 4_000L) // se quedó con poco: todo el internet
+            val m = asked.size; assertTrue("no aceleró", waitFor(6_000) { asked.size - m >= 12 })
         } finally { ra.stop() }
     }
 

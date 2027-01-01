@@ -87,6 +87,19 @@ class HostGateTest {
         } finally { ra.stop() }
     }
 
+    // 01-01-2027: equipo lento con la película andando: pocas a la vez aunque el servidor acepte muchas, y llega todo igual
+    @Test fun conElVideoAndandoAbrePocas() {
+        allow = 20; HostGate.ease = 3; HostGate.easeTtl = 60_000
+        val d = ds()
+        assertArrayEquals(body, all(d)); d.close(); assertEquals(0, denied.get())
+        // El reproductor, hasta 3; el adelanto, solo si van menos de 2; al soltarse el ritmo entran todos
+        val h = "v.example.com"; val mine = List(3) { HostGate.acquire(h, 0) }
+        val more = AtomicInteger(); val t = listOf(0, 1).map { p -> thread(isDaemon = true) { HostGate.acquire(h, p); more.incrementAndGet() } }
+        Thread.sleep(700); assertEquals("entró uno de más", 0, more.get())
+        HostGate.release(mine[0]); Thread.sleep(700); assertEquals("el del reproductor entra; el adelanto espera", 1, more.get())
+        HostGate.ease = HostGate.FREE; t.forEach { it.join(2_000) }; assertEquals(2, more.get())
+    }
+
     @Test fun enlaceVencidoSeAvisaPronto() {
         ds().let { d -> d.open(DataSpec.Builder().setUri(Uri.parse(url)).setPosition(0).build()); d.read(ByteArray(1000), 0, 1000); d.close() }
         FileParts.clearAll(); Thread.sleep(1500)

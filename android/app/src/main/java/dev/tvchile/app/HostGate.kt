@@ -26,6 +26,18 @@ import java.util.concurrent.ConcurrentHashMap
 object HostGate {
     const val FREE = 20 // lo más que se le abre a un servidor que no se queja (16 del reproductor en modo ancho y algún respaldo)
     private const val LIMITED = 16
+    /**
+     * 01-01-2027 (el usuario en la TV box de Entel: «puse una película y comenzó con tirones, no por internet, sino por memoria o
+     * procesador»; su reporte de ese momento: 82 MB bajados en 30 s, 18 conexiones y 8 trozos del adelanto peleándole los 4
+     * núcleos al decodificador). Cuántas a la vez conviene abrir AHORA en este equipo: en uno débil, con la película andando,
+     * harto guardado y un servidor que entrega de sobra, no hacen falta tantas (lo pone el reproductor, PlayerActivity.easeUp).
+     * No es un tope del servidor: no corta lo que ya va en camino ni frena un pedido de respaldo. [FREE] = como siempre.
+     */
+    @Volatile var ease = FREE
+        set(v) { field = v; easeAt = now() }
+    @Volatile private var easeAt = 0L
+    @Volatile internal var easeTtl = 3_000L // el reproductor lo renueva cada 0,5 s: si se cerró sin avisar, deja de valer solo
+    private fun eased(h: Host, prio: Int) = ease.let { e -> e < FREE && now() - easeAt < easeTtl && (if (prio == 0) h.active.count { it.prio == 0 } >= e else h.active.size >= maxOf(1, e - 1)) }
     private const val KEEP_MS = 24 * 3600_000L
     private val WAITS = longArrayOf(700, 1_500, 2_500, 4_000)
     // Servidores ya conocidos: con cuántas parten (y desde cuántas rechazan)
@@ -104,7 +116,7 @@ object HostGate {
                 while (true) {
                     val t = now()
                     val first = h.waiting.peek() === w
-                    if (first && h.active.size + closing(h, name, t) < limit(name) && (prio == 0 || t >= h.calmUntil)) break
+                    if (first && h.active.size + closing(h, name, t) < limit(name) && (prio == 0 || t >= h.calmUntil) && !eased(h, prio)) break
                     if (first && prio == 0 && h.active.size >= limit(name) && h.active.none { it.preempted }) h.active.lastOrNull { it.prio > 0 }?.preempt()
                     (h as Object).wait(if (first && closing(h, name, t) > 0) 40 else 250)
                 }
@@ -201,5 +213,5 @@ object HostGate {
         }
     }
 
-    @androidx.annotation.VisibleForTesting internal fun forget() { limits.clear(); hosts.clear(); prefs?.edit()?.clear()?.apply() }
+    @androidx.annotation.VisibleForTesting internal fun forget() { ease = FREE; easeTtl = 3_000L; limits.clear(); hosts.clear(); prefs?.edit()?.clear()?.apply() }
 }

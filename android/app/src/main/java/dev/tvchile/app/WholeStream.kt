@@ -104,7 +104,7 @@ internal class WholeStream private constructor(private val spec: DataSpec, priva
     private fun launch(after: Long = 0) {
         synchronized(lock) { if (done || error != null) return; tries++; running++; movedAt = nowMs() + after; askedAt = movedAt }
         pool.execute {
-            runCatching { android.os.Process.setThreadPriority(if (prio > 0) 9 else 2) }
+            runCatching { android.os.Process.setThreadPriority(ParallelHttpDataSource.nice(prio)) }
             if (after > 0) try { Thread.sleep(after) } catch (_: InterruptedException) {}
             var slot: HostGate.Slot? = null
             try {

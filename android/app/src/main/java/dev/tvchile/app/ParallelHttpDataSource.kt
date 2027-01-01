@@ -337,6 +337,11 @@ class ParallelHttpDataSource(
         @Volatile var urgent = false
         @Volatile var behind = false // el video espera (al partir o trabado) o tiene menos de 8 s por delante
         private const val HEDGE_URGENT_MS = 1_500L
+        // 01-01-2027: equipo débil con el video ya a la vista: lo que baja va con menos prioridad que lo que decodifica y dibuja
+        // (18 hilos bajando con casi la misma que el decodificador le ganaban por cantidad: la película partía a tirones)
+        @Volatile var polite = false
+        internal fun nice(prio: Int) = if (prio > 0) 9 else if (!polite) 2 else if (behind) 5 else 9
+        internal fun loaderNice() { if (polite) runCatching { android.os.Process.setThreadPriority(if (behind) 2 else 7) } }
         internal fun hedgeAfterMs(scale: Double = 1.0) = maxOf(if (urgent) HEDGE_URGENT_MS else HEDGE_MIN_MS, (typicalMs * 3 * (if (urgent) scale else 1.0)).toLong())
 
         // 27-12: en modo ancho lo normal se mide aparte y por servidor (lo que de verdad tarda una parte de 256–384 KB, con su
@@ -370,7 +375,7 @@ class ParallelHttpDataSource(
                 hedgePool.execute {
                     // 30-12: iban con la misma prioridad que la pantalla (hasta 16 a la vez en 4 núcleos). 9 y no 10: desde 10 Android
                     // los manda al grupo de los hilos de fondo
-                    runCatching { android.os.Process.setThreadPriority(if (prio > 0) 9 else 2) }
+                    runCatching { android.os.Process.setThreadPriority(nice(prio)) }
                     val r = runCatching { run { c -> if (over.get()) throw InterruptedIOException(); conns.add(c); slot.onCut { c.disconnect() } } }
                     if (r.isSuccess) HostGate.ok(slot)
                     if ((r.exceptionOrNull() as? HttpDataSource.InvalidResponseCodeException)?.responseCode.let { it in REFUSED && !HostGate.firm(slot.host, it ?: 0) }) HostGate.refused(slot)
@@ -617,6 +622,7 @@ class ParallelHttpDataSource(
     private var toSkip = 0L
 
     override fun open(dataSpec: DataSpec): Long {
+        if (prio == 0) loaderNice()
         val path = dataSpec.uri.path.orEmpty()
         if (path.endsWith(".m3u8") || dataSpec.uri.scheme?.startsWith("http") != true) {
             delegate = upstream
@@ -879,6 +885,7 @@ class ParallelFileDataSource(
     private var started = false
 
     override fun open(dataSpec: DataSpec): Long {
+        ParallelHttpDataSource.loaderNice()
         val host = dataSpec.uri.host
         val len = dataSpec.length
         if (!shares(dataSpec.uri.toString(), headers)) return openSerial(dataSpec)

@@ -273,8 +273,10 @@ class TvActivity : FragmentActivity() {
             val t = cardIn(pendingRow) ?: return true
             pendingRow = -1; hold.end(); parked(false); t.requestFocus()
         }
+        // Lo mismo si lo que corre es UNA fila hacia los lados
+        if (sideList != null && down && !side) { if (!landSide(true)) return true }
         val f = window.decorView.findFocus() ?: return false
-        val vh = rows.findContainingViewHolder(f) as? TvRowsAdapter.VH
+        val vh = sideRow.takeIf { it >= 0 }?.let { rows.findViewHolderForAdapterPosition(it) as? TvRowsAdapter.VH } ?: rows.findContainingViewHolder(f) as? TvRowsAdapter.VH
         if (vertical) {
             val from = if (pendingRow >= 0) pendingRow else vh?.bindingAdapterPosition?.takeIf { it >= 0 } ?: return false
             if (!down) return true
@@ -290,17 +292,46 @@ class TvActivity : FragmentActivity() {
             if (tooSoon(e, CARD_REPEAT_MS)) return true
             val list = vh.list; val lm = list.layoutManager as? AnchorLayoutManager ?: return false
             val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
-            val at = list.findContainingViewHolder(f)?.bindingAdapterPosition ?: return false
+            val at = if (sideList != null) sideCard else list.findContainingViewHolder(f)?.bindingAdapterPosition?.takeIf { it >= 0 } ?: return false
             val to = at + if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
-            if (to !in 0 until (list.adapter?.itemCount ?: 0)) { hold.end(); return false }
+            // En la punta de la fila: con la flecha mantenida se queda ahí; una pulsación nueva hace lo de siempre (el menú / el golpecito)
+            if (to !in 0 until (list.adapter?.itemCount ?: 0)) { if (sideList == null) { hold.end(); return e.repeatCount > 0 }; return true }
+            FocusWall.passed(this)
             // Marco fijo solo si la fila corre por debajo (al final de la fila ya no hay más que correr: se mueve el foco)
             val runs = if (to > at) list.canScrollHorizontally(1) else (lm.offsetOf(to) ?: 0) < 0
-            if (rapid && runs && !motionInstant) {
-                hold.start(vh.bindingAdapterPosition, to)
-                lm.onIdle = { list.post { if (!lm.gliding && pendingRow < 0) hold.end() } }
-                list.post { if (!lm.gliding && pendingRow < 0) hold.end() }
-            } else hold.end()
+            // 01-01-2027: con la flecha mantenida la fila corre igual para los dos lados (como las filas al bajar): el foco lo guarda la
+            // lista y entra a la tarjeta al detenerse. Antes iba de tarjeta en tarjeta y, hacia la izquierda, la anterior aún no existía
+            if ((rapid || sideList != null) && runs && !motionInstant) {
+                sideList = list; sideRow = vh.bindingAdapterPosition; sideCard = to
+                hold.start(sideRow, to); parked(true)
+                lm.onIdle = { list.post { if (sideList === list && !lm.gliding) landSide(false) } }
+                if (to % 3 == 0) { spotCardPos = to; posterAhead(sideRow) }
+                if (!lm.glideTo(list, to, true)) landSide(true)
+                return true
+            }
+            if (sideList != null) { sideCard = to; landSide(true); return true }
+            hold.end()
+            val t = lm.findViewByPosition(to) ?: run { list.scrollBy(if (to < at) -1 else 1, 0); lm.findViewByPosition(to) } ?: run { list.stopScroll(); list.scrollBy(lm.offsetOf(to) ?: 0, 0); lm.findViewByPosition(to) } ?: return true
+            t.requestFocus() // la fila se desliza sola (AnchorLayoutManager)
+            return true
         }
+        return false
+    }
+
+    // Una fila corriendo a los lados con la flecha mantenida: cuál es, su lugar y la tarjeta a la que va
+    private var sideList: RecyclerView? = null
+    private var sideRow = -1
+    private var sideCard = -1
+    private fun sideOff() { sideList?.let { (it.layoutManager as? AnchorLayoutManager)?.onIdle = null }; sideList = null; sideRow = -1; sideCard = -1 }
+
+    /** La fila se detuvo ([now]: se la detiene ya): el foco entra a su tarjeta. */
+    private fun landSide(now: Boolean): Boolean {
+        val list = sideList ?: return true; val lm = list.layoutManager as AnchorLayoutManager; val to = sideCard
+        if (now && lm.findViewByPosition(to) == null) { list.stopScroll(); list.scrollBy(lm.offsetOf(to) ?: 0, 0) }
+        val t = lm.findViewByPosition(to)
+        sideOff(); parked(false); hold.end()
+        if (t?.requestFocus() == true) return true
+        if (!focusSpot()) focusFirst()
         return false
     }
 
@@ -321,7 +352,7 @@ class TvActivity : FragmentActivity() {
     // Android mandaría el foco a cualquier parte (y con filas nuevas al final, RecyclerView lo pondría en otra tarjeta)
     private fun parked(on: Boolean) { rows.preserveFocusAfterLayout = !on; if (on && !rows.isFocused) rows.requestFocus() }
 
-    private fun stopRun() { pendingRow = -1; parked(false); hold.end(); dim.clear(); glide.glideTo(rows, 0, true) }
+    private fun stopRun() { sideOff(); pendingRow = -1; parked(false); hold.end(); dim.clear(); glide.glideTo(rows, 0, true) }
 
     private fun moveToRow(to: Int) {
         // 30-12: en una TV que dibuja lento (CatalogMotion) cada paso es directo: la fila queda arriba y el foco entra al tiro
@@ -362,7 +393,7 @@ class TvActivity : FragmentActivity() {
 
     // Arriba del todo (Atrás, o tocar «Catálogo» en el menú): se desliza; desde muy abajo, solo el último tramo
     private fun toTop() {
-        spotCard = ""; pendingRow = -1; parked(false); hold.end()
+        spotCard = ""; sideOff(); pendingRow = -1; parked(false); hold.end()
         val first = glide.findFirstVisibleItemPosition()
         focusFirst()
         rows.post { rows.stopScroll(); if (first > 3) glide.scrollToPositionWithOffset(3, 0); rows.post { if (pendingRow < 0 && !glide.glideTo(rows, 0, false)) rows.scrollToPosition(0) } }
@@ -483,7 +514,7 @@ class TvActivity : FragmentActivity() {
         // 07-12 («sigue optimizando las fichas»): con la ficha ya guardada, el clic igual deja el fondo elegido en memoria
         // (con la receta de la ficha): sale en el mismo cuadro, sin fundido ni espera
         Api.detailsCached(type, id)?.let { d -> BackPick.known(this, d)?.let { CatalogUi.preloadBackUrl(this, it) } } ?: CatalogUi.warm(this, type, id)
-        PlayLauncher.prepareQuick(this, type, id, precache = false) // 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va); 16-12: solo el enlace (el comienzo lo baja la ficha)
+        if (!calm) PlayLauncher.prepareQuick(this, type, id, precache = false) // 01-01-2027: en un equipo lento lo pide la ficha, ya dibujada; 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va); 16-12: solo el enlace (el comienzo lo baja la ficha)
         startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
     }
 

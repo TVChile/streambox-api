@@ -39,6 +39,9 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
         private set
     /** Terminó de deslizarse. */
     var onIdle: (() -> Unit)? = null
+    /** 01-01-2027: cuánto queda armado a la izquierda de lo que se ve (volver con la flecha mantenida encuentra la tarjeta lista). */
+    var behind = 0
+    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extra: IntArray) { super.calculateExtraLayoutSpace(state, extra); if (behind > extra[0]) extra[0] = behind }
 
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         if (manual) return true
