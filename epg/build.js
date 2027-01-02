@@ -52,6 +52,15 @@ function withStops(items) {
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/\(rr\)|\brepeticion\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
+// Siglas que una fuente usa en vez del nombre (channels.json 'titles'; 02-01-2027, TV+: «DTE» → «Después te explico»,
+// «Lo mejor - DTE» → «Después te explico - lo mejor»). Va antes de juntar las fuentes, así el mismo programa se reconoce.
+export const fixTitle = (t, r) => {
+  const k = norm(t);
+  const from = norm(r.from);
+  if (k === from) return r.to;
+  return k === `lo mejor ${from}` || k === `${from} lo mejor` ? `${r.to} - lo mejor` : t;
+};
+
 // Palabras importantes de un título (sin conectores): "Carmen Gloria Fuerte & Claro" y "Carmen Gloria:
 // Fuerte y claro" dan las mismas → {carmen, gloria, fuerte, claro}
 const STOP = new Set(['y', 'e', 'de', 'del', 'la', 'el', 'los', 'las', 'en', 'a', 'al', 'con', 'por', 'para', 'un', 'una']);
@@ -319,6 +328,10 @@ export async function buildEpg() {
         // se juntan en uno solo, así las fuentes se complementan; el id viejo queda como tvg-id (sigue emparejando)
         const to = cfg.unify?.[raw.id];
         const ch = to && to !== raw.id ? { ...raw, id: to, tvgId: [...(raw.tvgId || []), raw.id] } : raw;
+        for (const r of cfg.titles || []) if (r.channel === ch.id) for (const q of Object.values(ch.grid || {}).flat()) {
+          if (norm(q.title) === norm(r.from)) q.image = null; // su imagen es una genérica con la sigla escrita: la pone otra fuente
+          q.title = fixTitle(q.title, r);
+        }
         if (!byId.has(ch.id)) byId.set(ch.id, []);
         byId.get(ch.id).push({ src: srcName, ch });
       }

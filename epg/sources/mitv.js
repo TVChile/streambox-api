@@ -32,6 +32,7 @@ const BASE = 'https://mi.tv/cl';
 const ALIAS = {
   tvn: 'tvn', mega: 'mega', 'canal-13': 'canal13', chilevision: 'chv', 'tvn-24-h': '24horas',
   'senado-tv': 'tvsenado', 'tv-diputados': 'cddtv', 'deutsche-welle-espanol': 'dw', 'canal-13-c': '13c',
+  'ucv-tv': 'tvmas', // 02-01-2027: mi.tv sigue llamando «UCV TV» (su nombre antiguo) a TV+; el UCV de hoy lo trae EPGCL
 };
 
 const DAYS = { lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6, domingo: 7 };

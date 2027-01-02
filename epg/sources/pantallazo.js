@@ -2,7 +2,7 @@
 // T13, TV+, Bío Bío TV, TV Chile, TV Senado, etc.) y es respaldo de Mega y Mega 2.
 //
 // De dónde: la misma API JSON que usa su página para llenar la guía y marcar "AHORA":
-//   https://pantallazo.cl/programacion-tv/<ruta>/?epg_json=<slug>
+//   https://tvdaldia.cl/programacion-tv/<ruta>/?epg_json=<slug>
 // Devuelve { channel, metadata, events: [{ title, beginTime, endTime, synopsis, pictures[], genre,
 // episodeTitle, isLive, ... }] } con ~3 días (desde las 06:00 de hoy), horas con zona de Chile,
 // sin cuenta ni clave. (Antes se leía el HTML, que solo trae lo del servidor y le faltaban
@@ -21,6 +21,8 @@ export const id = 'pantallazo';
 export const name = 'Pantallazo';
 
 const TZ = 'America/Santiago';
+// 02-01-2027: pantallazo.cl se mudó a tvdaldia.cl (la dirección vieja redirige mal y respondía «canal no encontrado»)
+const BASE = 'https://tvdaldia.cl/programacion-tv';
 
 // Canales que se piden. 'id' es el id EPG (con el que se emparejan los canales de /tv en channels.json);
 // 'path' es la ruta de la página en pantallazo y 'slug' el nombre del canal en su API.
@@ -34,8 +36,7 @@ const CHANNELS = [
   { id: 'tvchile', path: 'tv-chile', slug: 'tvchile', name: 'TV Chile' },
   { id: 'biobiotv', path: 'bio-bio-tv', slug: 'biobiotv', name: 'Bío Bío TV' },
   { id: 'chvnoticias', path: 'chv-noticias', slug: 'chvnoticias', name: 'CHV Noticias' },
-  { id: 'tvsenado', path: 'tv-senado', slug: 'tvsenado', name: 'TV Senado' },
-  { id: 'cddtv', path: 'cdtv', slug: 'cddtv', name: 'Cámara de Diputados' },
+  // TV Senado y Cámara de Diputados ya no están en el sitio (02-01-2027): las cubren EPGCL, mi.tv y Zapping
   { id: 'tvn-3', path: 'tvn-3', slug: 'tvn3', name: 'TVN3' }, // 09-12: EPGCL solo trae el día de hoy
   // Respaldo de mega.cl (fuente principal de Mega y Mega 2): completa descripción/imagen y, si mega.cl
   // falla, entra con su parrilla
@@ -58,7 +59,7 @@ function local(iso) {
 const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
 
 async function fetchChannel(ch) {
-  const res = await fetch(`https://pantallazo.cl/programacion-tv/${ch.path}/?epg_json=${ch.slug}`, {
+  const res = await fetch(`${BASE}/${ch.path}/?epg_json=${ch.slug}`, {
     headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'es-CL,es;q=0.9' },
   });
   if (!res.ok) throw new Error(`${ch.slug} HTTP ${res.status}`);
@@ -106,7 +107,7 @@ export async function fetchSource() {
 // si no es una imagen o si es idéntica al logo genérico (misma etiqueta, o mismo tipo y tamaño).
 // Consumo: ~270 cabeceras (sin bajar las imágenes) por vuelta del build, en GitHub Actions.
 async function cleanImages(chans) {
-  const fb = await probe(`https://pantallazo.cl/programacion-tv/tvn/?epg_img=fallback`, { head: true });
+  const fb = await probe(`${BASE}/tvn/?epg_img=fallback`, { head: true });
   if (!fb.ok) { console.error('[epg] pantallazo: no se pudo revisar el logo genérico; las imágenes quedan sin revisar'); return; }
   const urls = [...new Set(chans.flatMap((c) => Object.values(c.grid).flat().map((p) => p.image).filter(Boolean)))];
   const info = await pool(urls, 8, (u) => probe(u, { head: true }));
