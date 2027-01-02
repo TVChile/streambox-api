@@ -116,6 +116,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         // Abierta con el celular ya girado: pantalla completa de una
         if (isPhone() && resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) setFull(true, byRotation = true)
         LiveAudio.active = true // las barritas siempre se ven en el celular
+        dev.tvchile.app.tv.LiveMaster.init(this) // 02-01-2027: listas principales de Mega recordadas, como en la TV
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
         // Último canal page: (TeleClásica): abrir ya su sesión, en paralelo a cargar la lista (LiveWarm, 1.9.96)
@@ -129,7 +130,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
             dev.tvchile.app.tv.LiveImages.preloadLogos(this@PhoneLiveActivity, all, tv = false) // logos al instante
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
-            all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@PhoneLiveActivity, Mega.idOf(it.url)) }
+            megaKeep() // 02-01-2027: todos los de Mega, de a uno (antes solo el primero)
             // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
             all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
                 val r = ch.resolved
@@ -164,7 +165,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dev.tvchile.app.tv.SimMaster.wrap(http, dev.tvchile.app.tv.SimMaster.files(UA, http, null))).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dev.tvchile.app.tv.SimMaster.wrap(dev.tvchile.app.tv.LiveMaster.wrap(dev.tvchile.app.tv.LiveHead.wrap(http)), dev.tvchile.app.tv.SimMaster.files(UA, http, null))).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
@@ -267,6 +268,18 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     }
 
     private val policy = dev.tvchile.app.tv.LiveErrorPolicy()
+    private fun megaKeep() = Mega.prefetchAll(this, all.filter { Mega.isMega(it.url) }.map { Mega.idOf(it.url) })
+    // 02-01-2027: al empezar a deslizar hacia un canal mega: o page:, su comienzo a la memoria (LiveHead)
+    private fun preheat(base: Api.Channel) {
+        val ch = dev.tvchile.app.tv.LiveFallback.pick(this, base).second
+        val app = applicationContext
+        if (Mega.isMega(ch.url)) {
+            val id = Mega.idOf(ch.url); Mega.prefetch(this, id)
+            dev.tvchile.app.tv.LivePreheat.warm(listOf(dev.tvchile.app.tv.LivePreheat.Spec(ch.url, Mega.UA, Mega.headers(), link = { Mega.instant(app, id) }, seg = true)))
+        } else if (LiveResolve.isPage(ch.url)) ch.resolved?.let { r ->
+            dev.tvchile.app.tv.LivePreheat.warm(listOf(dev.tvchile.app.tv.LivePreheat.Spec(ch.url, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), link = { r }, seg = true)))
+        }
+    }
 
     // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
@@ -303,6 +316,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         megaJob?.cancel(); megaJob = null
         pagePost = null
         warmFor = null
+        dev.tvchile.app.tv.LivePreheat.stop()
         // Para precargar la sesión al volver a abrir En vivo: solo si el último canal es page: (LiveWarm)
         if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).apply()
         else prefs.edit().remove("warmPage").apply()
@@ -344,6 +358,10 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
         } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
             if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
             else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            // 02-01-2027: con el enlace ya listo parte en este mismo momento, como cualquier canal
+            val now = if (!fresh && Mega.isMega(ch.url)) Mega.instant(this, Mega.idOf(ch.url)) else null
+            if (now != null) { Mega.used(Mega.idOf(ch.url), now); start(p, now, Mega.UA, Mega.headers()) }
+            else {
             // El enlace se saca aquí, en el equipo (unos segundos)
             p.stop()
             findViewById<View>(R.id.videoLoading).visibility = View.VISIBLE
@@ -361,6 +379,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
                 val hdr = if (Mega.isMega(ch.url)) Mega.headers() else LiveResolve.headers(LiveResolve.pageOf(ch.url))
                 if (LiveResolve.isPage(ch.url) && alt == 0) pagePost = ch.id to u // un respaldo page: no pisa el del principal
                 start(p, u, ua, hdr)
+            }
             }
         } else start(p, dev.tvchile.app.tv.LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm) // con las cabeceras del canal (09-11); sin el salto del redirector si ya se conoce (1.9.163)
         for ((c, v) in rows) paint(v, c.id == ch.id)
@@ -499,6 +518,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     // Cada minuto refresca AHORA / A CONTINUACIÓN de las filas y el hero, para que el programa cambie solo
     private val epgTick = object : Runnable {
         override fun run() {
+            megaKeep() // los enlaces de Mega, al día (solo pide algo si uno pasó los 40 min)
             if (dev.tvchile.app.tv.Epg.ready) {
                 for ((c, v) in rows) bindRowEpg(c, v)
                 playing?.let { setHero(it) }
@@ -916,6 +936,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     private fun fsPeekBind(ch: Api.Channel) {
         if (fsTarget?.id == ch.id) return
         fsTarget = ch
+        preheat(ch)
         val art = findViewById<ImageView>(R.id.fsPeekArt)
         dev.tvchile.app.tv.LiveImages.loadInto(art, findViewById(R.id.fsPeek), ch)
         val lg = findViewById<ImageView>(R.id.fsPeekLogo)
@@ -1057,7 +1078,7 @@ class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watch
     private var simStartedAt = 0L
     private var waitingNet = false
     private var stopNetWatch: (() -> Unit)? = null
-    override fun onStop() { tilt.disable(); tiltPending = false; ui.removeCallbacks(tiltCheck); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    override fun onStop() { tilt.disable(); tiltPending = false; ui.removeCallbacks(tiltCheck); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick); dev.tvchile.app.tv.LivePreheat.stop(); dev.tvchile.app.tv.LiveHead.clear() } // al abrir la pantalla completa o salir, se pausa
     // 29-12: las tareas pendientes de esta pantalla se quitan al cerrarla (la vigilancia de la carga al deslizar se repetía
     // cada 0,4 s y dejaba viva la pantalla cerrada)
     override fun onDestroy() { super.onDestroy(); ui.removeCallbacksAndMessages(null); player?.release(); player = null }

@@ -66,7 +66,7 @@ var LivePlayer = (function () {
     var u = v.url;
     if (/^mega:/i.test(u)) {
       var id = u.replace(/^mega:/i, '').trim();
-      return Mega.resolve(id, fresh).then(function (m) { return m ? hls(m, Mega.headers, ch, { mega: id }) : []; }, function () { return []; });
+      return Mega.resolve(id, fresh).then(function (m) { return m ? hls(m, Mega.headers, ch, { mega: id, url: m }) : []; }, function () { return []; });
     }
     if (/^page:/i.test(u)) {
       var page = u.replace(/^page:/i, '').trim();
@@ -204,7 +204,8 @@ var LivePlayer = (function () {
         if (my !== token) return;
         if (i >= list.length) { failedNow = true; cb.onDown && cb.onDown(why || 'sin enlaces'); return; }
         var v = list[i++];
-        attempts(ch, v, !!opts.fresh).then(function (as) {
+        (function go(fresh) {
+        attempts(ch, v, fresh).then(function (as) {
           if (my !== token) return;
           var j = 0;
           (function nextAttempt(w) {
@@ -215,16 +216,19 @@ var LivePlayer = (function () {
             cur.a = a;
             loadOne(a, my, function () {
               if (a.proxied) Local.markProven();
+              if (a.mega && a.proxied) Mega.opened(a.url);
               altSet(ch.id, v.url);
               cur.shownAt = Date.now();
               startGain(a);
               cb.onFirstFrame && cb.onFirstFrame();
             }, function (w2) {
               if (a.page && !opts.fresh) PageResolve.forget(a.page); // el m3u8 guardado ya no sirve: la próxima vez, otro
+              if (a.mega && !fresh) return go(true); // el enlace de Mega guardado ya no servía: uno nuevo, 1 vez (02-01-2027)
               nextAttempt(w2);
             });
           })();
         });
+        })(!!opts.fresh);
       }
       nextVariant();
     });
@@ -396,20 +400,27 @@ var LivePlayer = (function () {
     for (var i = 0; i < SOLO_HOSTS.length; i++) if (h === SOLO_HOSTS[i]) return true;
     return false;
   }
-  function warm(ch) {
+  function warm(ch, seg) {
     if (!Local.available() || !ch || Sim.isSim(ch.url)) return;
     var v = ordered(ch)[0], u = v.url, h = v.headers;
     if (/^mega:/i.test(u)) {
-      var id = u.replace(/^mega:/i, '').trim(), m = null;
-      try { m = JSON.parse(localStorage.getItem('mega_' + id) || 'null'); } catch (e) {}
-      if (!m || Date.now() - m.at > 50 * 60000) return;
-      u = m.u; h = Mega.headers;
+      u = Mega.link(u.replace(/^mega:/i, '').trim());
+      if (u) Local.warm(u, Mega.headers, 'ch' + ch.id, seg); // 02-01-2027: con su comienzo listo
+      return;
     } else if (/^page:/i.test(u)) {
       var page = u.replace(/^page:/i, '').trim(); u = PageResolve.known(page, v.main ? ch.resolved : null); h = PageResolve.headers(page);
-      if (!u) return;
+      if (u) Local.warm(u, h, 'ch' + ch.id, seg);
+      return;
     } else if (isDash(v) || /\.(flv|mp4)(\?|$)/i.test(u)) return;
     if (soloHost(u)) return;
     Local.warm(u, h);
+  }
+
+  // Los enlaces de Mega de la lista, al día, y su lista principal lista en el servicio
+  function megaKeep(list) {
+    if (!Local.available()) return;
+    Mega.keep(list.filter(function (c) { return /^mega:/i.test(c.url); }).map(function (c) { return c.url.replace(/^mega:/i, '').trim(); }),
+      function (id, u) { Local.warm(u, Mega.headers, 'mega', false); });
   }
 
   // Sin internet (1.9.197): el canal no está caído; se para y se avisa (al volver la conexión lo reabre live.js)
@@ -423,7 +434,7 @@ var LivePlayer = (function () {
   function pause() { try { video.pause(); } catch (e) {} }
 
   return {
-    play: play, stop: stop, pause: pause, warm: warm, failed: function () { return failedNow; },
+    play: play, stop: stop, pause: pause, warm: warm, megaKeep: megaKeep, failed: function () { return failedNow; },
     el: function () { return video; },
     state: state, pauseToggle: pauseToggle, back: back, toLive: toLive, pasts: pasts, pickPast: pickPast,
     playable: function (ch) { return variants(ch).length > 0; },

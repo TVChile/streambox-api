@@ -8,7 +8,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.HttpURLConnection
 import java.net.URL
 
 // Precarga de la "sesión" de un canal en vivo (1.9.96, pedido del usuario: TeleClásica seguía lenta al abrir).
@@ -74,21 +73,25 @@ object LiveWarm {
     }
 
     private fun session(master: String, ua: String, headers: Map<String, String>): String? {
-        val conn = (URL(master).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8000; readTimeout = 20000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", ua)
-            for ((k, v) in headers) setRequestProperty(k, v)
-        }
+        // 02-01-2027: por las conexiones de En vivo (Net.liveClient), que son las que usa el reproductor: antes iba por las de
+        // la app y la que quedaba abierta aquí no le servía (abría otra)
+        val rb = okhttp3.Request.Builder().url(master).header("User-Agent", ua)
+        for ((k, v) in headers) rb.header(k, v)
         return try {
-            if (conn.responseCode / 100 != 2) { conn.disconnect(); return null }
-            // Se lee entera y se cierra SIN disconnect(): así la conexión queda abierta para el reproductor
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            if (!text.contains("#EXT-X-STREAM-INF") || text.contains("#EXT-X-MEDIA:")) return null
+            val (text, final) = client.newCall(rb.build()).execute().use { r ->
+                if (!r.isSuccessful) return null
+                (r.body()?.string() ?: return null) to r.request().url().toString()
+            }
+            // Varias calidades (RT, TV Chile…) o sin calidades: aquí no hay sesión que abrir, pero la lista que ya se bajó se
+            // le entrega al reproductor (antes se botaba y él la pedía otra vez)
+            if (!text.contains("#EXT-X-STREAM-INF")) { dev.tvchile.app.tv.LiveHead.putList(master, text, final); return null }
+            if (text.contains("#EXT-X-MEDIA:") || dev.tvchile.app.tv.LiveHead.variants(text).size > 1) { dev.tvchile.app.tv.LiveMaster.store(master, text, final); return null }
             val uris = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
             if (uris.size != 1) return null
-            URL(conn.url, uris[0]).toString()
-        } catch (_: Exception) { conn.disconnect(); null }
+            URL(URL(final), uris[0]).toString()
+        } catch (_: Exception) { null }
+    }
+    private val client by lazy {
+        Net.liveClient.newBuilder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
     }
 }

@@ -36,13 +36,38 @@ class LiveMasterTest {
         val url = "https://mdstrm.com/live-stream-playlist/abc.m3u8?access_token=x"
         LiveMaster.forget(url)
         assertEquals(master, read(f, url)); assertEquals(1, calls)
-        assertEquals(master, read(f, url)); assertEquals("la 2.ª vez no debía pedirla", 1, calls)
+        assertEquals(master.replace("mid.", "https://mdstrm.com/live-stream-playlist/mid."), read(f, url)); assertEquals("la 2.ª vez no debía pedirla", 1, calls)
         assertTrue(LiveMaster.has(url))
         LiveMaster.forget(url)
         read(f, url); assertEquals(2, calls)
+        // 02-01-2027: bajada aparte y con redirección (Meganoticias): las direcciones quedan completas y las calidades enteras
+        LiveMaster.store(url, master, "https://otro.mdstrm.com/sesion/master.m3u8")
+        assertTrue(read(f, url).contains("https://otro.mdstrm.com/sesion/mid.m3u8")); assertEquals(2, calls)
         // Otro servidor: nunca se recuerda
         val other = "https://otro.cl/live/master.m3u8"
         read(f, other); read(f, other); assertEquals(4, calls)
         assertFalse(LiveMaster.has(other))
+    }
+
+    // El permiso de Mega vence a los 8–17 min, pero la sesión de su lista principal sigue: el enlace vale si es recién
+    // sacado o si esa lista está guardada; uno que falló no se vuelve a usar
+    @Test fun enlaceDeMegaListoSoloSiSirve() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val p = ctx.getSharedPreferences("mega", Context.MODE_PRIVATE)
+        fun saved(id: String, min: Int): String {
+            val u = "https://mdstrm.com/live-stream-playlist/$id.m3u8?access_token=$id$min"
+            p.edit().putString("u_$id", u).putLong("t_$id", System.currentTimeMillis() - min * 60_000L).commit()
+            return u
+        }
+        val recien = saved("a", 2); assertEquals(recien, dev.tvchile.app.Mega.instant(ctx, "a"))
+        saved("b", 20); assertEquals(null, dev.tvchile.app.Mega.instant(ctx, "b"))
+        val conLista = saved("c", 20); LiveMaster.store(conLista, master, conLista)
+        assertEquals(conLista, dev.tvchile.app.Mega.instant(ctx, "c"))
+        val viejo = saved("d", 90); LiveMaster.store(viejo, master, viejo)
+        assertEquals("pasada 1 h se prueba antes", null, dev.tvchile.app.Mega.instant(ctx, "d"))
+        // Otro enlace del mismo canal: la lista del anterior no queda en el equipo
+        val otro = "https://mdstrm.com/live-stream-playlist/c.m3u8?access_token=otro"; LiveMaster.store(otro, master, otro)
+        val keys = ctx.getSharedPreferences("livemaster", Context.MODE_PRIVATE).all.keys
+        assertTrue(otro in keys && conLista !in keys)
     }
 }

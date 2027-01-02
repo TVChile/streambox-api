@@ -34,9 +34,16 @@ var Mega = (function () {
   }
   function keyAge(k) { var m = /(\d{10})$/.exec(k.k || ''); return Date.now() - (m ? +m[1] * 1000 : k.at); }
 
+  // 02-01-2027, MEDIDO: el permiso vence entre los 8 y los 17 min (después mdstrm.com responde 401), pero la sesión de video de
+  // su lista principal sigue sirviendo. Un enlace vale con menos de 5 min o si el servicio tiene guardada su lista
+  // principal (primed: se la pidió la app en esta apertura). Antes se reusaba 1 h y a veces se abría con uno vencido
+  var TOKEN_MS = 5 * 60000, primed = {};
+  function link(id) {
+    var m = load('mega_' + id), age = m ? Date.now() - m.at : Infinity;
+    return m && (age < TOKEN_MS || (age < REUSE_MS && primed[m.u])) ? m.u : null;
+  }
   function resolve(id, fresh) {
-    var hit = load('mega_' + id);
-    if (!fresh && hit && Date.now() - hit.at < REUSE_MS) return Promise.resolve(hit.u);
+    if (!fresh && link(id)) return Promise.resolve(link(id));
     var sk = load('megaKey_' + id);
     var first = sk && keyAge(sk) < KEY_MS ? tokenFor(id, sk.k) : Promise.resolve(null);
     return first.then(function (tok) {
@@ -53,7 +60,22 @@ var Mega = (function () {
       return u;
     });
   }
-  return { resolve: resolve, ua: UA, headers: { Referer: 'https://mdstrm.com/', 'User-Agent': UA } };
+  // 02-01-2027: el enlace de TODOS los canales de Mega siempre al día (de a uno; solo pide algo si falta o pasó los 40 min),
+  // como Mega.prefetchAll de Android: al elegir el canal no se espera el permiso. done(id, enlace) cuando hay uno nuevo
+  var keeping = false, failedAt = {}; // si no se pudo, 10 min de descanso
+  function keep(ids, done) {
+    if (keeping) return;
+    var left = ids.filter(function (id, i) { var m = load('mega_' + id); if (Date.now() - (failedAt[id] || 0) < 600000) return false; return ids.indexOf(id) === i && !(m && primed[m.u] && Date.now() - m.at < 40 * 60000); });
+    if (!left.length) return;
+    keeping = true;
+    (function next() {
+      if (!left.length) { keeping = false; return; }
+      var id = left.shift();
+      resolve(id, true).then(function (u) { if (u) { primed[u] = 1; done(id, u); } else failedAt[id] = Date.now(); next(); }, function () { failedAt[id] = Date.now(); next(); });
+    })();
+  }
+  function opened(u) { primed[u] = 1; } // el canal se vio con este enlace: el servicio guardó su lista principal
+  return { resolve: resolve, keep: keep, opened: opened, link: link, ua: UA, headers: { Referer: 'https://mdstrm.com/', 'User-Agent': UA } };
 })();
 
 // ---------- page:<url> — el m3u8 escrito en la página (o en sus reproductores), como LiveResolve.kt ----------

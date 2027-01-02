@@ -268,7 +268,40 @@ function holdAll(c) {
 
 // ---------- precarga (LivePreheat.kt / LiveMaster.kt) ----------
 var masters = {}; // dirección → {text, final, at}
-function warm(u, h) {
+// 02-01-2027 (como LiveHead.kt de Android 1.9.604, el usuario: «que carguen prácticamente instantáneo los canales tipo Mega 2,
+// Mega Tiempo y Meganoticias»): con `c` (canales mega: y page:) queda listo en memoria lo que el reproductor pide al abrir: la
+// lista principal (la de mdstrm.com sirve lo mismo que su enlace: no se vuelve a pedir en cada vuelta), la lista de la calidad
+// con que parte (la primera) y, con `seg`, el trozo por el que empieza un vivo (3 trozos antes del final). Si el
+// reproductor pide otra cosa, se pide afuera como siempre. 0 Worker/D1
+var liveLists = {}; // dirección → {text, final, at, ttl}: la lista de un canal por abrir (se entrega una vez)
+// Medido: el permiso del enlace vence a los 8–17 min, pero las direcciones de su lista principal siguen sirviendo (dicen 24 h)
+var MEGA_MASTER_MS = 23 * 3600000;
+function masterTtl(u) { return /^https?:\/\/mdstrm\.com\/.*access_token=/i.test(u) ? MEGA_MASTER_MS : MASTER_MS; }
+function warmHead(u, text, final, h, c, seg) {
+  var vars = text.replace(/\r/g, '').split('\n').filter(function (l) { return l && l.charAt(0) !== '#'; });
+  if (vars.length < 2 && !/mdstrm\.com/i.test(u)) { delete masters[u]; return; } // una sola calidad: puede ser una sesión que vence sola (TeleClásica)
+  if (vars[0]) warmList(urlm.resolve(final, vars[0].trim()), h, c, seg);
+}
+function warmList(v, h, c, seg, got) {
+  function use(t, f) {
+    var pl = t && t.indexOf('#EXT-X-ENDLIST') < 0 ? parseMedia(t, f) : null;
+    if (!pl || !pl.segs.length) return;
+    var total = 0; pl.segs.forEach(function (s) { total += s.dur; });
+    var before = total - 3 * pl.td, pos = 0, i, k = 0;
+    for (i = 0; i < pl.segs.length; i++) { if (pos <= Math.max(0, before) + 0.0005) k = i; pos += pl.segs[i].dur; }
+    function ready() { liveLists[v] = { text: t, final: f, at: now(), ttl: Math.max(1500, Math.min(24000, before * 600)) }; }
+    var s = pl.segs[k].uri;
+    if (!seg || cache[s] || !preStart(s)) return ready();
+    getBin(s, h, null, function (b, r) {
+      if (b && b.length < 6 * 1024 * 1024) { cachePut(s, b, c, r.headers['content-type']); ready(); }
+      preEnd(s);
+    });
+  }
+  if (got) use(got.text, got.final); else getText(v, h, use);
+}
+function warm(u, h, c, seg) {
+  var m0 = masters[u];
+  if (c && m0 && masterTtl(u) > MASTER_MS && now() - m0.at < masterTtl(u)) return warmHead(u, m0.text, m0.final, h, c, seg);
   request(u, { headers: h, gzip: true, timeout: 10000 }, function (err, res, final) {
     if (err) return;
     readAll(res, function (e, b) {
@@ -277,10 +310,11 @@ function warm(u, h) {
       if (t.indexOf('#EXTM3U') !== 0) return;
       if (t.indexOf('#EXT-X-STREAM-INF') >= 0) {
         masters[u] = { text: t, final: final, at: now() };
+        if (c) return warmHead(u, t, final, h, c, seg);
         // La calidad más alta también (deja abierta la conexión con su servidor)
         var best = bestOnly(t).split('\n').filter(function (l) { return l && l.charAt(0) !== '#'; })[0];
         if (best) request(urlm.resolve(final, best.trim()), { headers: h, timeout: 10000 }, function (er, r2) { if (!er) r2.resume(); });
-      }
+      } else if (c) warmList(u, h, c, seg, { text: t, final: final });
     });
   });
 }
@@ -610,7 +644,9 @@ function handleV(req, res, p) {
   var pf = preFiles[u];
   if (pf && now() - pf.at < PRE_MS && !c && servePreFile(req, res, u, h, pf)) return;
   var m = masters[u];
-  if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h, ra); }
+  if (m && now() - m.at < masterTtl(u) && !al) { if (masterTtl(u) === MASTER_MS) delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h, ra); }
+  var ll = liveLists[u];
+  if (ll && !al) { delete liveLists[u]; if (now() - ll.at < ll.ttl) return sendList(res, ll.text, ll.final, hq, c, u, h, ra); }
   // «bytes=0-» es el archivo entero (así lo pide el reproductor de la TV): se pide sin rango y se puede guardar
   var range = req.headers.range && !/^bytes=0-$/.test(req.headers.range) ? req.headers.range : null;
   // 12-12 (como Android 1.9.430): las LISTAS se piden comprimidas. Las de Vimeos traen 1.049 trozos con direcciones
@@ -638,6 +674,8 @@ function handleV(req, res, p) {
         if (e) { res.writeHead(502, cors(res)); return res.end(); }
         var t = b.toString('utf8');
         if (up.statusCode !== 200 || t.indexOf('#EXTM3U') !== 0) { var hh = cors(res); hh['Content-Type'] = ct || 'text/plain'; res.writeHead(up.statusCode === 200 ? 502 : up.statusCode, hh); return res.end(b); }
+        // La de Mega queda guardada: volver a abrirla (retroceder, pausar) con el permiso ya vencido daba 401
+        if (masterTtl(u) > MASTER_MS && t.indexOf('#EXT-X-STREAM-INF') >= 0) masters[u] = { text: t, final: final, at: now() };
         if (al) t = onlyLatino(t, al, aq);
         if (aq) t = startFirst(t);
         sendList(res, t, final, hq, c, u, h, ra);
@@ -808,7 +846,7 @@ function onRequest(req, res) {
     if (u.pathname === '/tor/stop') { Tor.stopAll(null); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/tor/status') { var st0 = null; for (var hh0 in Tor.running) st0 = Tor.running[hh0].status(); res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(st0 || {})); }
     if (u.pathname === '/subs') { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(Emb.info(p.u, p.n == null ? null : +p.n, p.v))); }
-    if (u.pathname === '/warm') { if (p.u) warm(p.u, headersOf(p.h)); res.writeHead(204, cors(res)); return res.end(); }
+    if (u.pathname === '/warm') { if (p.u) warm(p.u, headersOf(p.h), p.c || '', p.seg === '1'); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/pause') return handlePause(p, res);
     if (u.pathname === '/delay') return handleDelay(p, res);
     if (u.pathname === '/ping') { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify({ ok: true, port: port, cache: cacheBytes })); }
@@ -819,7 +857,8 @@ function onRequest(req, res) {
 // Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
 setInterval(function () {
   if (now() - lastUse > IDLE_MS) { Tor.stopAll(null); if (Tg) Tg.release(); cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
-  for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
+  for (var m in masters) if (now() - masters[m].at > masterTtl(m)) delete masters[m];
+  for (var l in liveLists) if (now() - liveLists[l].at > 24000) delete liveLists[l];
 }, 60000);
 
 function listen(cb) {

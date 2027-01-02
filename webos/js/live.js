@@ -117,14 +117,16 @@
   // Precarga liviana del zapping (LivePreheat.kt, de fábrica desde 1.9.185): el canal siguiente en la dirección en que
   // se viene cambiando y el anterior quedan con la conexión abierta y su lista principal lista (cada 20 s, por el servicio)
   var zapDir = 1, preheatTimer = null, warmedAt = {}, tunedOnce = false;
-  function warmCh(ch) { if (!ch) return; warmedAt[ch.id] = Date.now(); LivePlayer.warm(ch); }
+  function warmCh(ch, seg) { if (!ch) return; warmedAt[ch.id] = Date.now(); LivePlayer.warm(ch, seg); }
   function preheat(ch) {
+    var turns = 0; // el trozo de video del siguiente (Mega y page:), solo el primer minuto
     clearTimeout(preheatTimer);
     preheatTimer = setTimeout(function run() {
       if (playing !== ch || !all.length) return;
       var i = numOf(ch) - 1, n = all.length;
-      warmCh(all[((i + zapDir) % n + n) % n]);
+      warmCh(all[((i + zapDir) % n + n) % n], turns++ < 3);
       if (n > 2) warmCh(all[((i - zapDir) % n + n) % n]);
+      LivePlayer.megaKeep(all); // los enlaces de Mega, siempre al día
       preheatTimer = setTimeout(run, 20000);
     }, 800);
   }
@@ -442,12 +444,19 @@
     off = Math.max(0, Math.min(off, Math.max(0, total - view)));
     $('list').style.transform = 'translateY(' + (-off) + 'px)';
   }
-  var heroTimer = null;
+  var heroTimer = null, warmTimer = null;
+  // 02-01-2027: un canal de Mega o page: que queda marcado 0,4 s deja listo su comienzo (al apretar OK parte sin esperar)
+  function warmSoon(ch) {
+    clearTimeout(warmTimer);
+    if (!ch || !/^(mega|page):/i.test(ch.url) || (playing && playing.id === ch.id)) return;
+    warmTimer = setTimeout(function () { warmCh(ch, true); }, 400);
+  }
   function moveSel(d) {
     if (!shown.length) return;
     selected = ((selected + d) % shown.length + shown.length) % shown.length;
     repaintRows(); centerList();
     clearTimeout(heroTimer); heroTimer = setTimeout(paintHero, 160); // el recuadro de arriba cuando el foco se detiene (1.9.54)
+    warmSoon(shown[selected]);
   }
   function paintHero() {
     var ch = shown[selected]; if (!ch) return;
@@ -638,6 +647,7 @@
     }
     closeOverlay();
     showZap(typed);
+    warmSoon(all[Math.max(1, Math.min(all.length, parseInt(typed, 10) || 1)) - 1]);
     typedTimer = setTimeout(function () {
       var n = parseInt(typed, 10); typed = '';
       // 0 → canal 1; mayor que el último → el último (1.9.152)

@@ -305,7 +305,8 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             // 1.9.177: cuando el canal que suena ya se ve (afterStart), no mientras arranca: si el camino rápido de Mega falla
             // se abre una ventana web escondida, que en una TV lenta pesa varios segundos
             afterStart("banner") { TvBanner.prewarm(this@LiveActivity) } // 15-12: el banner del Catálogo, listo antes de entrar (17-12: la última tarea; antes +5 s)
-            afterStart("mega") { all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) } }
+            // 02-01-2027: TODOS los canales de Mega (Mega 2, Meganoticias y Megatiempo), de a uno; antes solo el primero
+            afterStart("mega") { megaKeep() }
             // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
             all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
                 val r = ch.resolved
@@ -796,7 +797,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
             // Retroceder lo ya visto en cualquier canal HLS (1.9.305): los HLS van por LiveRewind (lista con lo ya visto delante y
             // trozos guardados en el disco); lo demás como siempre
-            .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(http), SimMaster.files(UA, http, tl)).let { up ->
+            .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(LiveHead.wrap(http)), SimMaster.files(UA, http, tl)).let { up ->
                 LiveRewind.SourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(up), LiveRewind.hlsFactory(this, up) { policy.startup })
                     .setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http))
             })
@@ -878,7 +879,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 if (ch != null && base != null && !everReady && rk != memoRetried && (LiveRedirect.has(ch.url) || LiveMaster.has(ch.url))) {
                     memoRetried = rk; LiveRedirect.forget(ch.url); LiveMaster.forget(ch.url); play(base, fresh = true); return
                 }
-                if (ch != null && warmFor == ch.id && ch.resolved != null) { warmFor = null; start(main!!, Src(ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, null)); return }
+                if (ch != null && warmFor == ch.id && ch.resolved != null) { warmFor = null; LiveMaster.forget(ch.resolved); start(main!!, Src(ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, null)); return }
                 // Servidor que rechazó la conexión mientras otra transmisión de la app estaba ahí (1.9.401): se anota como
                 // «de una transmisión a la vez» para no volver a abrir dos ahí (sin reabrir nada ahora)
                 val su = main?.src?.url ?: ch?.url
@@ -1053,6 +1054,16 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         return Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)
     }
 
+    /** Mega o page: que se puede abrir ya, sin sacar ni esperar nada; o null. */
+    private fun instantSrc(ch: Api.Channel): Src? {
+        if (Mega.isMega(ch.url)) return Mega.instant(this, Mega.idOf(ch.url))?.let { Src(it, Mega.UA, Mega.headers(), null, false, null, token = true) }
+        val r = ch.resolved ?: return null
+        // page: solo si su lista ya está bajada (si no, LiveWarm la abre, con pedido doble si tarda)
+        if (!LiveResolve.isPage(ch.url) || !(LiveMaster.has(r) || LiveHead.hasList(r))) return null
+        return Src(r, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, null)
+    }
+    private fun megaKeep() = Mega.prefetchAll(this, all.filter { Mega.isMega(it.url) }.map { Mega.idOf(it.url) })
+
     // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
@@ -1157,6 +1168,12 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             if (!again || altIdx != null) ui.postDelayed(deadWatch, DEAD_MS)
             refreshRows(); return
         }
+        // Mega / page: con el enlace (y su comienzo) ya listo: parte en este mismo momento, como cualquier canal (02-01-2027)
+        if (!fresh) instantSrc(ch)?.let { src ->
+            start(b, src)
+            if (src.token) Mega.used(Mega.idOf(ch.url), src.url) else warmFor = ch.id // page: si lo guardado no sirve, su lista de siempre
+            refreshRows(); return
+        }
         // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
         val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
         // Sin el aviso «Conectando con …» (1.9.164, pedido del usuario: tapaba el logo de la pantalla de carga, que ya es la carga)
@@ -1189,9 +1206,16 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             // Su pantalla de carga queda lista de fondo (1.9.235: ya no se preparan las de todos los canales)
             loadExtra.remove(ch.id); loadExtra.add(ch.id); while (loadExtra.size > 8) loadExtra.remove(loadExtra.first())
             prepareLoadCards()
-            startStandby(ch)
+            // Mega y page: con precarga liviana ya tienen su comienzo en memoria (megaPre): abrir así es más rápido que pasar
+            // por la reserva (al tomarla había que bajar listas y trozo otra vez: 2,1–4,6 s en los reportes). La reserva se arma
+            // recién cuando está por salir la vista previa
+            val pick = LiveFallback.pick(this, ch).second.url
+            if (LivePreheat.on(this) && (Mega.isMega(pick) || LiveResolve.isPage(pick))) {
+                if (!lightOn) ui.postDelayed(standbyLate, PREVIEW_DELAY_MS - 2000)
+            } else startStandby(ch)
         }
     }
+    private val standbyLate = Runnable { preloadPending?.let { if (it.id != playing?.id) startStandby(it) } }
     private val standbyExpire = Runnable { dropStandby(); zapPreloadLater() }
 
     // ---------- Zapping (guía cerrada: arriba/abajo, CH+/CH−; 1.9.115, pedido del usuario) ----------
@@ -1221,12 +1245,23 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         dropStandby(); spare?.p?.release(); spare = null // fuera el 2.º reproductor (y su memoria)
         LivePreheat.warm(chs.withIndex().mapNotNull { (k, c) -> preheatSpec(c, primary = k == 0) })
     }
-    /** Lo que hay que calentar de [c]. Mega y page: su precarga propia, solo si es el principal (pide permisos). */
+    /**
+     * Lo que hay que calentar de [c]. Mega y page: (02-01-2027; antes quedaban fuera): además del enlace, su comienzo listo en
+     * memoria (LiveHead); el trozo de video, solo del [primary] (el siguiente, el marcado en la guía o con números).
+     */
     private fun preheatSpec(c: Api.Channel, primary: Boolean): LivePreheat.Spec? {
         val ch = LiveFallback.pick(this, c).second
         return when {
-            Mega.isMega(ch.url) -> { if (primary) Mega.prefetch(this, Mega.idOf(ch.url)); null }
-            LiveResolve.isPage(ch.url) -> { if (primary) ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }; null }
+            Mega.isMega(ch.url) -> {
+                val id = Mega.idOf(ch.url); val app = applicationContext
+                Mega.prefetch(this, id)
+                LivePreheat.Spec(ch.url, Mega.UA, Mega.headers(), link = { Mega.instant(app, id) }, seg = primary)
+            }
+            LiveResolve.isPage(ch.url) -> ch.resolved?.let { r ->
+                val hdr = LiveResolve.headers(LiveResolve.pageOf(ch.url))
+                if (primary) LiveWarm.warm(r, LiveResolve.UA, hdr)
+                LivePreheat.Spec(ch.url, LiveResolve.UA, hdr, link = { r }, seg = primary)
+            }
             SimChannel.isSim(ch.url) -> null
             LiveHosts.solo(ch.url) || LiveHosts.solo(LiveRedirect.use(ch.url)) -> null // 1.9.401: GTD, una transmisión a la vez
             ch.drm == null -> LivePreheat.Spec(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
@@ -1246,7 +1281,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
 
     // Se llama al marcar un canal en la guía o en los recientes: si el foco se queda 0,6 s, se carga en reserva
     private fun preloadLater(ch: Api.Channel?) {
-        ui.removeCallbacks(preloadRun)
+        ui.removeCallbacks(preloadRun); ui.removeCallbacks(standbyLate)
         preloadPending = ch
         if (ch == null || ch.id == playing?.id) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
@@ -1484,6 +1519,8 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
     private val megaPre = Runnable { megaPending?.let { ch ->
+        // 02-01-2027: con precarga liviana, su comienzo entero a la memoria (LiveHead)
+        if (LivePreheat.on(this) && ch.id != playing?.id) { preheatSpec(ch, primary = true)?.let { LivePreheat.add(it) }; return@let }
         if (Mega.isMega(ch.url)) Mega.prefetch(this, Mega.idOf(ch.url))
         else if (LiveResolve.isPage(ch.url)) {
             val r = ch.resolved
@@ -2771,7 +2808,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         stopDownSound()
         stopNetWatch?.invoke(); stopNetWatch = null
         LiveBandwidth.save(this)
-        LivePreheat.stop(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
+        LivePreheat.stop(); ui.removeCallbacks(standbyLate); LiveHead.clear(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         // 29-12: con la guía abierta, su reloj seguía corriendo con la app atrás (30 veces por segundo, para siempre)
         ui.removeCallbacks(guideTick); guideTicking = false
@@ -2790,7 +2827,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         if (stoppedAt > 0) bgRelease.run()
         dropPrev(); if (previewing == null) dropStandby()
         spare?.p?.release(); spare = null
-        LivePreheat.stop()
+        LivePreheat.stop(); LiveHead.clear()
         loadBlur.evictAll(); loadSig = ""
     } }
     // 01-01-2027 (la TV box de Entel, sin memoria libre con el Catálogo abierto): en un equipo lento el canal tapado por otra
@@ -2906,6 +2943,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
             findViewById<TextView>(R.id.liveClock).text = LiveClock.text(this@LiveActivity, StringBuilder(6).also { hm(it, h, m) }, ampm(h))
+            if (heavyOk) megaKeep() // los enlaces de Mega, siempre al día (solo pide algo si uno pasó los 40 min)
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {

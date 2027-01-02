@@ -113,7 +113,8 @@ var Local = (function () {
       try { x.send(); } catch (e) { ok(null); }
     });
   }
-  function warm(url, headers) { fire('/warm?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '')); }
+  // c: canal mega: o page:, queda listo también su comienzo; seg: con el primer trozo de video
+  function warm(url, headers, c, seg) { fire('/warm?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') + (c ? '&c=' + encodeURIComponent(c) : '') + (seg ? '&seg=1' : '')); }
   function call(path) {
     return new Promise(function (ok) {
       if (!base) return ok(null);

@@ -56,6 +56,9 @@ import org.json.JSONObject
 //     (1 petición chica a la lista) A LA VEZ que se saca uno nuevo; gana el primero que sirva, y el nuevo queda listo de
 //     fondo: si el viejo vence a mitad, el reproductor lo toma al instante (1.9.113).
 //   - Al marcar Mega en la guía, si el enlace tiene más de 2 min se saca otro de fondo (al apretar OK está fresco).
+// 02-01-2027 (AL INSTANTE, reemplaza lo de «2 min» de arriba): el enlace de TODOS los canales de Mega se tiene siempre al
+// día (`prefetchAll`, se renueva a los 40 min) y se usa sin probarlo (ver `usable`); su lista principal queda lista
+// junto con él (LiveMaster) y el comienzo del video lo deja en memoria la precarga (LiveHead).
 // RESPALDO: si el camino rápido falla (Mega cambió el serverKey, la API o los parámetros del m3u8), se cae a la
 // ventana web escondida que carga la página entera de mega.cl y atrapa el m3u8 (lo validado en la 1.9.59).
 //
@@ -67,9 +70,16 @@ object Mega {
         "Chrome/124.0.0.0 Safari/537.36"
     const val REFERER = "https://mdstrm.com/"
     private const val TIMEOUT_MS = 35_000L
+    // 02-01-2027 (el usuario: «que carguen prácticamente instantáneo»). MEDIDO con Meganoticias: el permiso (access_token)
+    // vence entre los 8 y los 17 min (después mdstrm.com responde 401), pero la sesión de video que entregó su lista
+    // principal sigue sirviendo. Así que un enlace vale solo si tiene menos de 5 min o si su lista principal está guardada
+    // (LiveMaster): con ella el reproductor nunca vuelve a mostrar el permiso. Así se usa hasta 1 h sin probar ni esperar nada
+    // (`instant`); si igual falla, el reproductor lo dice al tiro (failFast) y se saca otro. Se renueva de fondo a los 40 min
     private const val REUSE_MS = 60 * 60_000L
-    private const val FRESH_MS = 2 * 60_000L // enlace de menos de 2 min: se usa sin probarlo
-    private const val PROBE_MS = 6 * 60 * 60_000L // enlace guardado de menos de 6 h: se prueba a la vez que se saca otro
+    private const val TOKEN_MS = 5 * 60_000L
+    private const val REFRESH_MS = 40 * 60_000L
+    private const val PROBE_MS = 23 * 60 * 60_000L // más viejo: se prueba (su sesión, si está guardada) a la vez que se saca otro
+    private fun usable(url: String, age: Long) = age < TOKEN_MS || age < REUSE_MS && dev.tvchile.app.tv.LiveMaster.text(url) != null
     private const val KEY_MS = 20 * 60_000L // serverKey: se usa hasta 20 min de edad (comprobado ≥ 23 min el 08-11; si la API la rechaza, otra)
 
     private val PAGES = mapOf(
@@ -98,7 +108,7 @@ object Mega {
 
     @Synchronized private fun cached(id: String): String? {
         val h = cache[id] ?: return null
-        return if (SystemClock.elapsedRealtime() - h.at < REUSE_MS) h.url else { cache.remove(id); null }
+        return if (usable(h.url, SystemClock.elapsedRealtime() - h.at)) h.url else { cache.remove(id); null }
     }
 
     @Synchronized private fun keep(id: String, url: String, age: Long = 0L) {
@@ -118,12 +128,56 @@ object Mega {
     // (`resolve`), y ahí con la pantalla de carga delante
     fun prefetch(a: Activity, id: String) {
         val h = synchronized(this) { cache[id] }
-        if (h != null && SystemClock.elapsedRealtime() - h.at < FRESH_MS) return
-        startHttp(a, id)
+        val age = h?.let { SystemClock.elapsedRealtime() - it.at } ?: diskOld(a, id)?.second ?: Long.MAX_VALUE
+        val u = h?.url ?: diskOld(a, id)?.first
+        if (u != null && age < REFRESH_MS && usable(u, age)) {
+            // El enlace está al día: que también esté su lista principal (LiveHead)
+            if (h == null) keep(id, u, age)
+            if (dev.tvchile.app.tv.LiveMaster.text(u) == null) scope.async(Dispatchers.IO) { prime(u) }
+            return
+        }
+        startHttp(a, id, bg = true)
+    }
+
+    /** Todos los canales de Mega de la lista, de a uno (al abrir En vivo y cada minuto: solo hace algo si uno falta o está por vencer). */
+    fun prefetchAll(a: Activity, ids: List<String>) {
+        if (allJob?.isActive == true || ids.isEmpty()) return
+        allJob = scope.async {
+            for (id in ids.distinct()) {
+                if (a.isFinishing || a.isDestroyed) return@async
+                // Si no se pudo sacar, no se insiste cada minuto: 10 min de descanso
+                if ((failedAt[id] ?: 0L).let { it > 0 && SystemClock.elapsedRealtime() - it < 10 * 60_000L }) continue
+                prefetch(a, id)
+                synchronized(this@Mega) { inflight[id] }?.let { d -> if (d.await() == null) failedAt[id] = SystemClock.elapsedRealtime() else failedAt.remove(id) }
+            }
+        }
+    }
+    private var allJob: Deferred<Unit>? = null
+    private val failedAt = HashMap<String, Long>()
+
+    /** El enlace listo para usar YA (de menos de 1 h, en memoria o en el equipo), o null. No pide nada a internet. */
+    fun instant(c: Context, id: String): String? {
+        dev.tvchile.app.tv.LiveMaster.init(c)
+        val m = synchronized(this) { cache[id] }
+        val (u, age) = (if (m != null) m.url to SystemClock.elapsedRealtime() - m.at else diskOld(c, id)) ?: return null
+        if (!usable(u, age)) return null
+        if (m == null) keep(id, u, age)
+        return u
+    }
+    /** El reproductor abrió con [url]: si falla, no se le vuelve a entregar ese (ver `resolve`). */
+    fun used(id: String, url: String) { synchronized(this) { given[id] = url } }
+
+    // La lista principal del enlace, lista de antemano: dice qué calidades hay y ya trae la dirección del servidor de video
+    private fun prime(u: String) {
+        runCatching {
+            val g = dev.tvchile.app.tv.LivePreheat.fetch(u, UA, headers())
+            dev.tvchile.app.tv.LiveMaster.store(u, String(g.bytes), g.final)
+        }
     }
 
     // Último enlace entregado al reproductor por canal: si falla (fresh), no se vuelve a entregar ese
     private val given = HashMap<String, String>()
+    private val bad = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     // El m3u8 con token de la transmisión, o null si no se pudo (sin internet, Mega cambió todo…).
     suspend fun resolve(a: Activity, id: String, fresh: Boolean = false): String? {
@@ -139,6 +193,7 @@ object Mega {
             synchronized(this) {
                 val h = cache[id]
                 if (h != null && h.url != given[id]) return h.url
+                given[id]?.let { bad[id] = it } // el que falló no se vuelve a usar sin probar, aunque quede guardado en el equipo
                 cache.remove(id)
             }
             return start(a, id).await()
@@ -147,19 +202,23 @@ object Mega {
         val memHit = synchronized(this) { cache[id] }
         val memAge = memHit?.let { SystemClock.elapsedRealtime() - it.at }
         val (old, age) = when {
-            memHit != null && memAge!! < REUSE_MS -> memHit.url to memAge
+            memHit != null && usable(memHit.url, memAge!!) -> memHit.url to memAge
             else -> diskOld(a, id) ?: (null to Long.MAX_VALUE)
         }
         if (old == null) return start(a, id).await()
-        // Recién sacado (< 2 min): se usa ya, sin probar nada
-        if (age < FRESH_MS) { keep(id, old, age); return old }
+        // Todavía vale: se usa ya, sin probar nada
+        if (usable(old, age)) { keep(id, old, age); return old }
         // Más viejo: se prueba (1 petición chica a la lista) A LA VEZ que se saca uno nuevo; gana el primero que
         // sirva. Si gana el viejo, el nuevo igual termina de fondo y queda listo por si el viejo vence a mitad.
         // 05-12: el nuevo de fondo, solo por HTTP: si el viejo sirve, no se abre la ventana web por las dudas
         val fresh0 = startHttp(a, id)
         val probe = scope.async(Dispatchers.IO) { if (probeOk(old)) old else null }
         while (true) {
-            if (probe.isCompleted) probe.await()?.let { if (cached(id) == null) keep(id, it, age); return it }
+            if (probe.isCompleted) probe.await()?.let {
+                if (cached(id) == null) keep(id, it, age)
+                scope.async(Dispatchers.IO) { fresh0.await()?.let { n -> if (n != old) prime(n) } } // el nuevo, también con su lista
+                return it
+            }
             if (fresh0.isCompleted) {
                 fresh0.await()?.let { return it }
                 // el nuevo falló: queda el viejo si sirve; si tampoco, la ventana web
@@ -172,31 +231,29 @@ object Mega {
     // ¿La lista maestra con ese token responde? (1 petición chica a mdstrm.com; además deja abierta la conexión que
     // después reusa el reproductor). Tope 2,5 s: si tarda, gana el enlace nuevo.
     private fun probeOk(url: String): Boolean {
-        var conn: HttpURLConnection? = null
+        // 02-01-2027: por las conexiones de En vivo (las que usa el reproductor) y la lista que llega se le deja lista
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2500; readTimeout = 2500; instanceFollowRedirects = true
-                setRequestProperty("User-Agent", UA); setRequestProperty("Referer", REFERER)
+            // Con su lista principal guardada se prueba la sesión (la lista de la calidad de partida): el permiso ya venció
+            val m = dev.tvchile.app.tv.LiveMaster
+            m.text(url)?.let { t ->
+                val v = dev.tvchile.app.tv.LiveHead.startVariant(t, m.bps(), m.light()) ?: return@let
+                val l = dev.tvchile.app.tv.LivePreheat.fetch(v.uri, UA, headers())
+                return dev.tvchile.app.tv.LiveHead.putList(v.uri, String(l.bytes), l.final) != null
             }
-            if (conn.responseCode != 200) return false
-            val head = ByteArray(16)
-            val n = conn.inputStream.read(head)
-            n > 0 && String(head, 0, n).startsWith("#EXTM3U")
-        } catch (_: Exception) { false } finally { conn?.disconnect() }
+            val g = dev.tvchile.app.tv.LivePreheat.fetch(url, UA, headers())
+            String(g.bytes).let { t -> t.startsWith("#EXTM3U").also { if (it) dev.tvchile.app.tv.LiveMaster.store(url, t, g.final) } }
+        } catch (_: Exception) { false }
     }
 
     // Abre la conexión con mdstrm.com por adelantado (el reproductor la reusa del mismo pool del sistema: se ahorra el
     // saludo TLS). Sin token responde un error corto; no se usa la respuesta.
     private fun preconnect(id: String) {
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL("https://mdstrm.com/live-stream-playlist/$id.m3u8").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000; readTimeout = 4000
-                setRequestProperty("User-Agent", UA); setRequestProperty("Referer", REFERER)
-            }
-            val code = conn.responseCode
-            (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } // leída entera: vuelve al pool
-        } catch (_: Exception) {} finally { conn?.disconnect() }
+        // 02-01-2027: por Net.liveClient. Desde la 1.9.400 En vivo tiene sus propias conexiones y la que se abría aquí (por las
+        // de la app) no le servía al reproductor
+        runCatching {
+            Net.liveClient.newCall(okhttp3.Request.Builder().url("https://mdstrm.com/live-stream-playlist/$id.m3u8")
+                .header("User-Agent", UA).header("Referer", REFERER).build()).execute().use { it.body()?.bytes() } // leída entera: vuelve al pool
+        }
     }
 
     private fun prefs(c: Context) = c.getSharedPreferences("mega", Context.MODE_PRIVATE)
@@ -205,7 +262,7 @@ object Mega {
     }
     private fun diskOld(c: Context, id: String): Pair<String, Long>? {
         val p = prefs(c)
-        val u = p.getString("u_$id", null) ?: return null
+        val u = p.getString("u_$id", null)?.takeIf { it != bad[id] } ?: return null
         val age = System.currentTimeMillis() - p.getLong("t_$id", 0L)
         return if (age in 0 until PROBE_MS) u to age else null
     }
@@ -233,12 +290,17 @@ object Mega {
     }
 
     // 1) Camino rápido por HTTP (casi instantáneo, en otro hilo: no toca la pantalla)
-    @Synchronized private fun startHttp(a: Activity, id: String): Deferred<String?> {
+    @Synchronized private fun startHttp(a: Activity, id: String, bg: Boolean = false): Deferred<String?> {
         inflight[id]?.takeIf { it.isActive }?.let { return it }
         appCtx = a.applicationContext
         val d = scope.async {
             val u = withContext(Dispatchers.IO) { runCatching { resolveHttp(id) }.getOrNull() }
-            if (u != null) { keep(id, u); persist(a, id, u) }
+            if (u != null) {
+                // De fondo, el enlace nuevo reemplaza al de antes recién con su lista principal lista: nunca hay un rato con
+                // el enlace nuevo «en frío». Para verlo ya, se entrega al tiro (la lista la pide el reproductor)
+                if (bg) withContext(Dispatchers.IO) { prime(u) }
+                keep(id, u); persist(a, id, u)
+            }
             synchronized(this@Mega) { inflight.remove(id) }
             u
         }

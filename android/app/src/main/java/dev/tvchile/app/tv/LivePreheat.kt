@@ -20,8 +20,12 @@ object LivePreheat {
     fun on(ctx: Context) = prefs(ctx).getBoolean("lightPreload", true)
     fun set(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("lightPreload", v).apply() }
 
-    /** Un canal a calentar: dirección del video, agente y cabeceras. */
-    class Spec(val url: String, val ua: String, val headers: Map<String, String>)
+    /**
+     * Un canal a calentar: dirección del video, agente y cabeceras. Con [link] (canales mega: y page:, 02-01-2027) la dirección
+     * del video se pregunta en cada vuelta (el permiso se renueva solo; null = todavía no está) y queda listo su comienzo
+     * (LiveHead); [seg]: también el comienzo del trozo, durante el primer minuto.
+     */
+    class Spec(val url: String, val ua: String, val headers: Map<String, String>, val link: (() -> String?)? = null, val seg: Boolean = false)
 
     private const val MAX = 3 // como mucho 3 canales calientes a la vez (vecinos + el marcado con números)
     private val targets = ConcurrentHashMap<String, Spec>()
@@ -44,14 +48,20 @@ object LivePreheat {
         val want = specs.distinctBy { it.url }.filter { !isVideo(it.url) }.take(MAX)
         val keep = want.map { it.url }.toSet()
         targets.keys.retainAll(keep)
-        for (s in want) if (targets.putIfAbsent(s.url, s) == null) start(s)
+        for (s in want) put(s)
     }
 
     /** Agrega [s] a los calientes sin soltar los demás (al marcar un número). */
     fun add(s: Spec) {
-        if (targets.containsKey(s.url) || isVideo(s.url)) return
-        if (targets.size >= MAX) targets.keys.firstOrNull()?.let { targets.remove(it) }
-        if (targets.putIfAbsent(s.url, s) == null) start(s)
+        if (isVideo(s.url)) return
+        if (!targets.containsKey(s.url) && targets.size >= MAX) targets.keys.firstOrNull()?.let { targets.remove(it) }
+        put(s)
+    }
+    // El que ya está caliente sigue, salvo que ahora haga falta también el comienzo de su trozo
+    private fun put(s: Spec) {
+        val cur = targets[s.url]
+        if (cur != null && (cur.seg || !s.seg)) return
+        targets[s.url] = s; start(s)
     }
 
     /** Compatibilidad: calienta solo [url]. */
@@ -65,7 +75,66 @@ object LivePreheat {
     fun dropHost(url: String?) { targets.keys.removeAll { LiveHosts.sameHost(it, url) } }
 
     private fun start(s: Spec) {
-        dev.tvchile.app.BgThread({ loop(s) }, "precarga").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+        dev.tvchile.app.BgThread({ if (s.link != null) headLoop(s) else loop(s) }, "precarga")
+            .apply { priority = if (s.seg) Thread.NORM_PRIORITY - 1 else Thread.MIN_PRIORITY; isDaemon = true }.start()
+    }
+
+    // Canales mega: y page:: lista principal (recordada), lista de la calidad de partida y comienzo de su trozo, cada 20 s
+    private fun headLoop(s: Spec) {
+        var turns = 0
+        while (targets[s.url] === s) {
+            val u = runCatching { s.link!!() }.getOrNull()
+            if (u != null) { val t = turns++; runCatching { head(u, s, s.seg && t < SEG_TURNS) } }
+            // Sin enlace todavía (se está sacando): se mira cada 0,2 s
+            for (i in 0 until (if (u == null) 1 else 100)) { if (targets[s.url] !== s) return; Thread.sleep(200) }
+        }
+    }
+    private const val SEG_TURNS = 3 // el trozo, solo el primer minuto (después, las listas)
+    private fun head(u: String, s: Spec, seg: Boolean) {
+        var first: LiveHead.Got? = null
+        val master = LiveMaster.text(u) ?: run {
+            val g = fetch(u, s.ua, s.headers); first = g
+            String(g.bytes).also { if (it.contains("#EXT-X-STREAM-INF")) LiveMaster.store(u, it, g.final) }
+        }
+        val get = { x: String, max: Int -> first?.takeIf { x == u && max == 0 } ?: fetch(x, s.ua, s.headers, max) }
+        if (!master.contains("#EXT-X-STREAM-INF")) { LiveHead.prepare(u, 3_000_000L, seg, get); return } // sin calidades: la lista es esta
+        // Una sola calidad con sesión propia que vence sola (TeleClásica): de eso se encarga LiveWarm
+        if (u.contains("mdstrm.com").not() && LiveHead.variants(master).size == 1) { LiveMaster.forget(u); return }
+        val abs = LiveMaster.text(u) ?: return
+        val v = LiveHead.startVariant(abs, LiveMaster.bps(), LiveMaster.light()) ?: return
+        LiveHead.prepare(v.uri, v.bw, seg, get)
+    }
+
+    /** Baja [u] por las conexiones de En vivo; con [max] > 0, solo los primeros [max] bytes (un trozo de video). */
+    internal fun fetch(u: String, ua: String, headers: Map<String, String>, max: Int = 0): LiveHead.Got {
+        val rb = okhttp3.Request.Builder().url(u).header("User-Agent", ua)
+        for ((k, v) in headers) rb.header(k, v)
+        if (max > 0) rb.header("Range", "bytes=0-${max - 1}").header("Accept-Encoding", "identity")
+        val call = quick.newCall(rb.build())
+        call.execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code()}")
+            val ins = r.body()?.byteStream() ?: throw java.io.IOException("vacío")
+            val limit = if (max > 0) max else LIST_MAX
+            val out = java.io.ByteArrayOutputStream(if (max > 0) max else 8 * 1024)
+            val buf = ByteArray(16 * 1024)
+            var ended = false
+            while (out.size() < limit) {
+                val n = ins.read(buf, 0, minOf(buf.size, limit - out.size()))
+                if (n < 0) { ended = true; break }
+                out.write(buf, 0, n)
+                if (max == 0 && out.size() >= 16 && out.size() == n && !looksList(out.toByteArray())) { call.cancel(); throw NotList() }
+            }
+            val range = r.header("Content-Range")
+            // Solo vale si es de verdad el comienzo (hay cachés que entregan otro pedazo que el pedido)
+            if (r.code() == 206 && range?.startsWith("bytes 0-") != true) { call.cancel(); throw java.io.IOException("otro pedazo") }
+            val total = when {
+                r.code() == 206 -> range?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1L
+                ended -> out.size().toLong()
+                else -> r.header("Content-Length")?.toLongOrNull() ?: -1L
+            }
+            if (!ended && (total < 0 || total > out.size()) && r.code() != 206) call.cancel() // entregó el trozo entero: no se baja el resto
+            return LiveHead.Got(out.toByteArray(), r.request().url().toString(), total)
+        }
     }
 
     private fun loop(s: Spec) {
