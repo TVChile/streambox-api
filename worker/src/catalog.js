@@ -785,14 +785,33 @@ async function buildDetails(c, type, id) {
   }
   if (type === 'series') {
     // Episodios disponibles en la fuente, con nombre y sinopsis en latino (TMDB) o, si no hay, de Cinemeta
-    const videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
-    const numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
+    let videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
+    let numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
     const tv = es?.id ? await tmdbSeries(c, es.id, numbers, details.title) : null;
     tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map(); // capítulos de TMDB, con SU numeración ('t:c' de TMDB)
     const firstCall = numbers.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17));
     const fetched = new Set(firstCall.filter((n) => tv?.raw?.[`season/${n}`]));
+    // 02-01-2027 (el usuario con foto de «Dragon Ball» 1986: «No se puede reproducir», sin botón Reproducir): Cinemeta
+    // a veces trae solo los especiales (temporada 0) y ningún capítulo; la ficha quedaba sin episodios. Si Cinemeta no
+    // trae capítulos y TMDB sí, los capítulos salen de TMDB con su numeración (de a 10 temporadas por consulta, hasta 30)
+    if (!videos.length && es?.id && tv?.raw) {
+      const have = (tv.raw.seasons || []).filter((x) => x?.season_number > 0 && x.episode_count > 0).map((x) => x.season_number).slice(0, 30);
+      for (let i = 0; i < have.length; i += 10) {
+        const part = have.slice(i, i + 10);
+        const more = await tmdbGet(c, `/tv/${es.id}`, { language: c.cfg.tmdbLang, append_to_response: part.map((n) => `season/${n}`).join(',') });
+        for (const n of part) {
+          if (more?.[`season/${n}`]) fetched.add(n);
+          for (const e of more?.[`season/${n}`]?.episodes || []) latin.set(`${n}:${e.episode_number}`, e);
+        }
+      }
+      videos = [...latin.entries()].map(([k, e]) => {
+        const [sn, en] = k.split(':').map(Number);
+        return { season: sn, episode: en, released: e.air_date || null, thumbnail: e.still_path ? `https://image.tmdb.org/t/p/w780${e.still_path}` : null };
+      }).filter((v) => v.season > 0);
+      numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
+    }
     // 12-12 (el usuario: «hay muchos errores en casi todas las series de capítulos que no corresponden», Futurama): TMDB
     // a veces numera distinto que Cinemeta/IMDb (epmap.js). Se nota por la cantidad de capítulos de cada temporada o
     // porque la imagen de Cinemeta apunta a otro número de TMDB. Si numera distinto, se piden también las temporadas de
@@ -917,7 +936,7 @@ async function buildDetails(c, type, id) {
   details.ka = KA_V; // 15-12: con la carátula sin texto (keyArt) si TMDB la tiene
   details.lang = LANG_V;
   details.real = REAL_V; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons, wikidataName)
-  if (type === 'series') details.epmap = EPMAP_V; // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
+  if (type === 'series') { details.epmap = EPMAP_V; details.noEps = NOEPS_V; } // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
   // Lo pendiente que ya se tradujo antes se pone al tiro (1 lectura); lo que falta se traduce de fondo
   if (pending.length) {
     details.trPending = pending;
@@ -928,6 +947,9 @@ async function buildDetails(c, type, id) {
 }
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
+const NOEPS_V = 1; // 02-01-2027: capítulos de TMDB si Cinemeta no trae ninguno (Dragon Ball)
+// Una ficha de serie guardada sin capítulos antes de eso se rearma una vez
+const noEpsOld = (type, id, d) => Boolean(type === 'series' && d && !d.seasons?.length && !isVideoapiId(id) && d.noEps !== NOEPS_V);
 const REAL_V = 4; // versión de la búsqueda de lo latino real (1: TMDB por moviedb_id/tvdb y temporadas aparte; 2: + Wikidata; 3: + temporadas pasado el tope)
 // Palabras que solo se usan en España (15-12): una sinopsis con ellas se pasa al latino aunque TMDB la marque latina
 const SPAIN_RX = /\b(vosotr[oa]s|vuestr[oa]s?|chafar|chafa|ordenador|gilipollas|guay|cabrear|cabread[oa]|zumo|m[oó]vil(?:es)?|mola|molar|flipa[rn]?|pillar|pill[oó]|chaval(?:es)?|cutre|majo|maja|currar|curro|pasta gansa|hab[eé]is|ten[eé]is|quer[eé]is|sab[eé]is|est[aá]is|sois|vais|os)\b/i;
@@ -989,7 +1011,7 @@ export function fichaNeedsWork(type, id, d) {
   if (d.trPending?.length && d.lang === LANG_V && d.real === REAL_V) return true;
   const ep = d.seasons?.[0]?.episodes?.[0];
   return Boolean((type === 'series' && ep && !('rating' in ep)) || (!isVideoapiId(id) && d.lang !== LANG_V) ||
-    (d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || renumber(type, id, d));
+    (d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || renumber(type, id, d) || noEpsOld(type, id, d));
 }
 // 12-12: una ficha de serie armada antes del mapa de capítulos (epmap.js) se rearma una vez: los nombres pueden ser de
 // otro capítulo y las fuentes que se buscan por TMDB necesitan el mapa guardado
@@ -1035,6 +1057,7 @@ export function getDetails(c, type, id) {
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
       (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
       renumber(type, id, d) || // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
+      noEpsOld(type, id, d) || // 02-01-2027: serie sin capítulos (Cinemeta solo con especiales): de TMDB
       (d && !isVideoapiId(id) && d.bd !== BD_V) || // 14-12: fondos sin texto primero
       keyArtOld(id, d); // 15-12: carátula sin texto para la portada del celular
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
