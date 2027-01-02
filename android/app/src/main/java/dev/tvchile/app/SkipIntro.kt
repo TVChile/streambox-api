@@ -44,6 +44,8 @@ class SkipIntro(
     private val onSkip: (Long) -> Unit,
 ) {
     companion object {
+        /** Los créditos, como mucho en los últimos 6 min del capítulo (02-01-2027). */
+        const val CREDITS_WINDOW_MS = 6 * 60_000L
         /** El sonido que entra al paso va por delante de lo que se oye (lo que espera en la salida de sonido). */
         private const val LAT_MS = 300.0
         private const val LIVE_SLOTS = 40 // 4 s de huellas para reconocer la intro en el momento
@@ -130,7 +132,11 @@ class SkipIntro(
         if (scenes.isNotEmpty()) return null // con escena después de los créditos, la tarjeta no se adelanta (la taparía)
         val d = durMs.takeIf { it > 0 } ?: return null
         val s = printCredits?.s ?: dbCredits?.s ?: return null
-        return s.takeIf { it >= d / 2 && it < d - 5_000 }
+        // 02-01-2027 (el usuario: «a veces aparece antes de que termine el capítulo y tapa la pantalla»): antes valía
+        // cualquier punto desde la mitad del capítulo, y una huella aprendida de otra copia o un dato equivocado de una
+        // base la adelantaba a pleno capítulo. Ahora los créditos tienen que caer en el tramo final: los últimos 6 min
+        // como mucho, y nunca antes del 80 % del capítulo
+        return s.takeIf { it >= d - minOf(CREDITS_WINDOW_MS, d / 5) && it < d - 5_000 }
     }
 
     val shown get() = button.visibility == View.VISIBLE

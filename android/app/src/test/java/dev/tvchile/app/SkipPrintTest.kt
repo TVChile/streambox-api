@@ -108,6 +108,20 @@ class SkipPrintTest {
         s.detach(); assertNull(s.button.parent)
     }
 
+    // 02-01-2027: «Siguiente episodio» no se adelanta a pleno capítulo por unos créditos que no calzan (solo los últimos 6 min)
+    @Test fun creditosAMitadDeCapituloNoAdelantanLaTarjeta() {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(act); act.setContentView(root)
+                val s = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0903747", 1, 3) { }
+        s.post = { _, _ -> }
+        s.apply(JSONObject("""{"v":1,"fp":1,"credits":{"s":1500000},"want":false}"""))
+        s.tick(5_000, 2_700_000, true)
+        assertNull(s.creditsStart())
+        s.apply(JSONObject("""{"v":1,"fp":1,"credits":{"s":2400000},"want":false}"""))
+        assertEquals(2_400_000L, s.creditsStart())
+        s.detach()
+    }
+
     // 30-12: «Omitir créditos» con una escena después de los créditos (película y serie)
     @Test fun omitirCreditosSaltaALaEscena() {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()

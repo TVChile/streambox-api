@@ -15,7 +15,7 @@
 // Consumo (REGLA 1): 1 play a la API por título (más 1 por cada vuelta si fallan todas), 1 aviso /seen por título visto
 // y /dead solo si TODAS dijeron que no lo tienen. A las fuentes, lo mismo que la app de Android.
 var Vod = (function () {
-  var SKIP = 10, HIDE_MS = 4000, TAP_JOIN = 400, NEXT_SHOW = 40, NEXT_FILL = 15, MIN_EP = 300, PAUSE_SCREEN_MS = 5000;
+  var SKIP = 10, HIDE_MS = 4000, TAP_JOIN = 400, NEXT_SHOW = 20, NEXT_FILL = 15, MIN_EP = 300, PAUSE_SCREEN_MS = 5000;
   // 19-12 (como Android 1.9.492, el usuario: «tarda demasiado en pasar a la otra fuente»): un enlace que en 9 s no
   // mostró imagen y no mandó nada en 7 s, o que a los 30 s no partió, se deja (antes 20 s / 10 s / 45 s)
   var START_QUIET = 9000, START_QUIET_GAP = 7000, START_MAX = 30000, DEAD_MS = 30000;
@@ -957,7 +957,8 @@ var Vod = (function () {
     var c = skipInfo && skipInfo.credits, dur = video.duration; if (!c || !dur) return null;
     if (skipInfo.scenes && skipInfo.scenes.length) return null; // con escena después de los créditos, la tarjeta no se adelanta
     var s = c.s / 1000;
-    return s >= dur / 2 && s < dur - 5 ? s : null;
+    // 02-01-2027: solo en el tramo final (últimos 6 min y nunca antes del 80 %), como CREDITS_WINDOW_MS de Android
+    return s >= dur - Math.min(360, dur / 5) && s < dur - 5 ? s : null;
   }
 
   // ---------- siguiente episodio (NextCard.kt) ----------
@@ -1442,6 +1443,8 @@ var Vod = (function () {
     if (c === K.STOP) { exit(); return true; }
     if (c === K.SUBS) { toggleSubs(); return true; }
     if (k === 'back') {
+      // 02-01-2027 (el usuario: «no se puede ocultar»): Atrás con la tarjeta del siguiente capítulo la cierra (antes salía del video)
+      if (nextShown && zone === 'hidden') { nextDismissed = true; hideNext(); return true; }
       if (zone !== 'hidden' && loaded && !failed) { setControls(false); return true; }
       exit(); return true;
     }
@@ -1455,6 +1458,7 @@ var Vod = (function () {
         if (nextShown) { if (nextFocus === 1) { nextDismissed = true; hideNext(); } else playEpisode(nextEp(), true); return true; }
         togglePlay(); return true;
       }
+      if (k === 'down' && nextShown) { nextDismissed = true; hideNext(); return true; } // 02-01-2027: abajo la cierra
       if (k === 'up' || k === 'down' || c === 457) { setControls(true); return true; }
       return true;
     }

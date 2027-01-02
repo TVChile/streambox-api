@@ -131,7 +131,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
         private const val HIDE_MS = 4_000L
         private const val LOCK_SHOW_MS = 3_000L // candado de la pantalla bloqueada (06-12)
-        private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
+        // El aviso «Siguiente episodio» sin saber dónde empiezan los créditos: en los últimos 20 s (antes 40; 02-01-2027,
+        // el usuario: «aparece antes de que termine el capítulo y tapa la pantalla»). Sabiéndolo, aparece en los créditos
+        private const val NEXT_SHOW_MS = 20_000L
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
         private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
@@ -3634,6 +3636,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             override fun onDown(e: MotionEvent) = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                // 02-01-2027 (el usuario: «la tarjeta del siguiente capítulo no se puede ocultar»): un toque fuera de la
+                // tarjeta la cierra y sigue el capítulo (como «Ver créditos»)
+                if (nextCard.shown && controls.visibility != View.VISIBLE && player?.playbackState != Player.STATE_ENDED) { dismissNext(); return true }
                 setControls(controls.visibility != View.VISIBLE)
                 return true
             }
@@ -4146,7 +4151,9 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
                             else if (nextCard.shown && ep != null) { autoEpisodes = 0; playEpisode(ep) } else togglePlay()
                             return true
                         }
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { setControls(true); return true }
+                        // 02-01-2027: abajo con la tarjeta del siguiente capítulo la cierra (también Atrás y «Ver créditos»)
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { if (nextCard.shown && player?.playbackState != Player.STATE_ENDED) dismissNext() else setControls(true); return true }
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> { setControls(true); return true }
                     }
                 } else {
                     scheduleHide()
