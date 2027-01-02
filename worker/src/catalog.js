@@ -6,7 +6,7 @@ import { cleanTitle, normalize } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 import { latinGenres, savedTranslations, translateDetails } from './translate.js';
-import { buildEpisodeMap, EPMAP_V, mapDiff, saveEpisodeMap } from './epmap.js';
+import { buildEpisodeMap, EPMAP_V, mapDiff, markRenumbered, saveEpisodeMap } from './epmap.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -1065,6 +1065,10 @@ export function getDetails(c, type, id) {
       c.ctx.waitUntil(build().then(async (nd) => {
         if (!nd) return;
         await c.cache.set(`meta:es5:${type}:${id}`, nd, c.cfg.metaTtl, FICHA_KEEP);
+        // 02-01-2027 (el usuario: «la cerré y volví a abrir, sigue igual» con Dragon Ball): una serie que estaba sin
+        // capítulos y ahora los tiene va en /v1/edits (como las renumeradas): las apps borran la ficha vieja guardada
+        // en el equipo (no vence) y la piden de nuevo. 1 lectura y 2 escrituras, una vez por serie
+        if (type === 'series' && !d.seasons?.length && nd.seasons?.length) await markRenumbered(c, id).catch(() => {});
       }).catch(() => {}).finally(() => ratingBusy.delete(id)));
     }
     return d;
